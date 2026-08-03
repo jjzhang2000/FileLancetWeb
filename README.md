@@ -1,0 +1,77 @@
+# FileLancetWeb
+
+基于 Web 的文件预览与分析工具。支持上传/拖拽/URL 导入文件，为 TXT 文件提供编码检测、文本统计和正则搜索高亮，为二进制文件提供 Hex 视图、Base64 展示和哈希校验。
+
+详情参见 [需求文档](.trae/documents/requirements.md) 和 [设计文档](.trae/documents/design.md)。
+
+## 快速开始
+
+```bash
+# 安装依赖
+cd backend && pip install -r requirements.txt
+cd ../frontend && npm install
+
+# 启动开发环境
+# 终端 1
+cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 终端 2
+cd frontend && npm run dev
+```
+
+Windows 用户可直接双击 `run.bat`，自动启动前后端并打开浏览器。
+
+访问 `http://localhost:5173`
+
+## 生产部署
+
+### 前端
+
+```bash
+cd frontend
+npm run build          # 产出 dist/
+```
+
+将 `dist/` 目录部署到任意静态文件服务器（Nginx、Caddy 等）。需配置反向代理，将 `/api` 请求转发到后端。
+
+**Nginx 示例：**
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+    root /path/to/frontend/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}
+```
+
+### 后端
+
+```bash
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+建议使用 systemd（Linux）或 NSSM（Windows）将 uvicorn 注册为系统服务，确保进程持续运行。
+
+## 技术栈
+
+React 18 + TypeScript + Tailwind CSS + shadcn/ui | Python FastAPI + chardet
+
+## 项目结构
+
+```
+frontend/          # React 前端
+backend/           # FastAPI 后端
+.trae/documents/   # 需求与设计文档
+run.bat            # Windows 一键启动
+```
