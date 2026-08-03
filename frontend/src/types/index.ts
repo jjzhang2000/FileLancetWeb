@@ -1,0 +1,69 @@
+/** 文件基本信息 */
+export interface FileInfo {
+  id: string;
+  filename: string;
+  size: number;
+  mime_type: string;
+  md5: string;
+  sha256: string;
+}
+
+/** 文件上传/URL加载响应 */
+export interface FileUploadResponse {
+  id: string;
+  filename: string;
+  size: number;
+}
+
+/** 文本内容 */
+export interface TextContent {
+  content: string;
+  encoding: string;
+}
+
+/** Hex 数据 */
+export interface HexData {
+  offset: number;
+  total_size: number;
+  bytes: number[];
+  ascii: string;
+}
+
+/** 文本统计 */
+export interface TextStats {
+  lines: number;
+  chars: number;
+  words: number;
+}
+
+/** 搜索匹配项 */
+export interface SearchMatch {
+  line: number;
+  col: number;
+  text: string;
+}
+
+/** 搜索请求 */
+export interface SearchRequest {
+  query: string;
+  regex: boolean;
+}
+
+/** 搜索响应 */
+export interface SearchResult {
+  matches: SearchMatch[];
+}
+
+/** 编码检测结果 */
+export interface EncodingResult {
+  encoding: string;
+  confidence: number;
+}
+
+/** URL 加载请求 */
+export interface URLRequest {
+  url: string;
+}
+
+/** 文件类型枚举 */
+export type FileViewMode = "txt" | "binary" | null;

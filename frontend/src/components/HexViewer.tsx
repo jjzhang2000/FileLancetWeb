@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { getFileHex } from "@/services/api";
+import type { HexData } from "@/types";
+
+interface HexViewerProps {
+  fileId: string;
+  fileSize: number;
+}
+
+const BYTES_PER_ROW = 16;
+const ROWS_PER_PAGE = 16;
+const PAGE_SIZE = BYTES_PER_ROW * ROWS_PER_PAGE; // 256
+
+export function HexViewer({ fileId, fileSize }: HexViewerProps) {
+  const [offset, setOffset] = useState(0);
+  const [hexData, setHexData] = useState<HexData | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const loadPage = useCallback(
+    async (newOffset: number) => {
+      setLoading(true);
+      try {
+        const data = await getFileHex(fileId, newOffset, PAGE_SIZE);
+        setHexData(data);
+        setOffset(newOffset);
+      } catch {
+        // ignore
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fileId]
+  );
+
+  useEffect(() => {
+    loadPage(0);
+  }, [loadPage]);
+
+  if (!hexData) {
+    return (
+      <div className="text-sm text-muted-foreground text-center p-8">
+        加载中...
+      </div>
+    );
+  }
+
+  const rows: number[][] = [];
+  for (let i = 0; i < hexData.bytes.length; i += BYTES_PER_ROW) {
+    rows.push(hexData.bytes.slice(i, i + BYTES_PER_ROW));
+  }
+
+  const canPrev = offset > 0;
+  const canNext = offset + PAGE_SIZE < fileSize;
+
+  return (
+    <div className="space-y-2">
+      {/* 分页控制 */}
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-muted-foreground">
+          地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
+          {Math.min(offset + PAGE_SIZE, fileSize)
+            .toString(16)
+            .padStart(8, "0")}{" "}
+          / 0x{fileSize.toString(16).padStart(8, "0")}
+        </span>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
+          >
+            上一页
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canNext || loading}
+            onClick={() => loadPage(offset + PAGE_SIZE)}
+          >
+            下一页
+          </Button>
+        </div>
+      </div>
+
+      {/* Hex 表格 */}
+      <div className="border rounded-lg overflow-hidden font-mono text-sm bg-background">
+        <table className="w-full border-collapse">
+          <tbody>
+            {rows.map((row, rowIdx) => (
+              <tr key={rowIdx} className="hover:bg-muted/30">
+                <td className="text-muted-foreground select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/20 text-right">
+                  {(offset + rowIdx * BYTES_PER_ROW)
+                    .toString(16)
+                    .padStart(8, "0")}
+                </td>
+                <td className="px-2 py-0.5 whitespace-nowrap">
+                  {row.map((b, j) => (
+                    <span key={j}>
+                      {j > 0 && j % 8 === 0 ? "  " : " "}
+                      <span className="text-foreground">
+                        {b.toString(16).padStart(2, "0")}
+                      </span>
+                    </span>
+                  ))}
+                  {/* 填充不足 16 字节的行 */}
+                  {row.length < BYTES_PER_ROW &&
+                    Array.from({ length: BYTES_PER_ROW - row.length }).map(
+                      (_, j) => (
+                        <span key={`pad-${j}`}>
+                          {(row.length + j) % 8 === 0 ? "   " : " "}
+                          <span className="text-muted-foreground/30">  </span>
+                        </span>
+                      )
+                    )}
+                </td>
+                <td className="px-2 py-0.5 border-l text-muted-foreground">
+                  {row.map((b) =>
+                    b >= 32 && b <= 126 ? String.fromCharCode(b) : "."
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {loading && (
+        <p className="text-xs text-muted-foreground text-center">加载中...</p>
+      )}
+    </div>
+  );
+}

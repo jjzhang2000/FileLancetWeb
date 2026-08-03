@@ -1,0 +1,60 @@
+"""Pydantic schemas for request/response models."""
+
+from pydantic import BaseModel
+
+
+class FileInfo(BaseModel):
+    id: str
+    filename: str
+    size: int
+    mime_type: str = ""
+    md5: str = ""
+    sha256: str = ""
+
+
+class FileUploadResponse(BaseModel):
+    id: str
+    filename: str
+    size: int
+
+
+class URLRequest(BaseModel):
+    url: str
+
+
+class TextContent(BaseModel):
+    content: str
+    encoding: str
+
+
+class HexData(BaseModel):
+    offset: int
+    total_size: int
+    bytes: list[int]
+    ascii: str
+
+
+class TextStats(BaseModel):
+    lines: int
+    chars: int
+    words: int
+
+
+class SearchMatch(BaseModel):
+    line: int
+    col: int
+    text: str
+
+
+class SearchRequest(BaseModel):
+    query: str
+    regex: bool = False
+
+
+class SearchResult(BaseModel):
+    matches: list[SearchMatch]
+
+
+class EncodingResult(BaseModel):
+    encoding: str
+    confidence: float

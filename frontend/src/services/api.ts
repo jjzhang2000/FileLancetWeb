@@ -1,0 +1,100 @@
+const BASE_URL = "/api";
+
+import type {
+  FileInfo,
+  FileUploadResponse,
+  TextContent,
+  HexData,
+  TextStats,
+  SearchRequest,
+  SearchResult,
+  EncodingResult,
+  URLRequest,
+} from "../types";
+
+async function request<T>(
+  path: string,
+  options?: RequestInit
+): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, options);
+  if (!res.ok) {
+    throw new Error(`API error: ${res.status} ${res.statusText}`);
+  }
+  return res.json();
+}
+
+/** 上传文件 */
+export async function uploadFile(file: File): Promise<FileUploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<FileUploadResponse>("/file/upload", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+/** 通过 URL 加载文件 */
+export async function loadFromURL(
+  payload: URLRequest
+): Promise<FileUploadResponse> {
+  return request<FileUploadResponse>("/file/url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 获取文件元信息 */
+export async function getFileMeta(id: string): Promise<FileInfo> {
+  return request<FileInfo>(`/file/${id}/meta`);
+}
+
+/** 获取文本内容 */
+export async function getFileText(
+  id: string,
+  encoding?: string
+): Promise<TextContent> {
+  const params = encoding ? `?encoding=${encoding}` : "";
+  return request<TextContent>(`/file/${id}/text${params}`);
+}
+
+/** 获取 Hex 数据 */
+export async function getFileHex(
+  id: string,
+  offset = 0,
+  length = 256
+): Promise<HexData> {
+  return request<HexData>(`/file/${id}/hex?offset=${offset}&length=${length}`);
+}
+
+/** 获取 Base64 编码 */
+export async function getFileBase64(id: string): Promise<{ content: string }> {
+  return request<{ content: string }>(`/file/${id}/base64`);
+}
+
+/** 获取文本统计 */
+export async function getFileStats(id: string): Promise<TextStats> {
+  return request<TextStats>(`/file/${id}/stats`);
+}
+
+/** 搜索文本 */
+export async function searchFile(
+  id: string,
+  payload: SearchRequest
+): Promise<SearchResult> {
+  return request<SearchResult>(`/file/${id}/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 检测文件编码 */
+export async function detectEncoding(id: string): Promise<EncodingResult> {
+  return request<EncodingResult>(`/file/${id}/detect-encoding`);
+}
+
+/** 健康检查 */
+export async function healthCheck(): Promise<{ status: string }> {
+  return request<{ status: string }>("/health");
+}
