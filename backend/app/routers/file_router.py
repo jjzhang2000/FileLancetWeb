@@ -83,17 +83,6 @@ async def get_hex(file_id: str, offset: int = 0, length: int = 256):
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.get("/file/{file_id}/base64")
-async def get_base64(file_id: str, offset: int = 0, length: int = 4096):
-    """获取 Base64 编码"""
-    try:
-        path = file_service.get_file_path(file_id)
-        result = binary_service.get_base64(path, offset, length)
-        return result
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-
 @router.get("/file/{file_id}/stats")
 async def get_stats(file_id: str, encoding: str = "utf-8"):
     """获取文本统计"""

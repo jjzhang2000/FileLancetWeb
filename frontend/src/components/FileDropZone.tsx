@@ -65,7 +65,7 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
     <div className="space-y-4">
       {/* 拖拽上传区域 */}
       <div
-        className={`border-2 border-dashed rounded-lg p-12 text-center transition-colors ${
+        className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
           isDragging
             ? "border-primary bg-primary/5"
             : "border-muted-foreground/25 hover:border-muted-foreground/50"
@@ -77,8 +77,10 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
       >
-        <p className="text-muted-foreground mb-4">
-          {isDragging ? "释放以导入文件" : "拖拽文件到此处，或点击下方按钮选择文件"}
+        <p className="text-muted-foreground mb-3 text-sm">
+          {isDragging
+            ? "释放以导入文件"
+            : "拖拽文件到此处"}
         </p>
         <input
           type="file"
@@ -91,21 +93,29 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
             选择文件
           </label>
         </Button>
-      </div>
 
-      {/* URL 输入 */}
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={urlInput}
-          onChange={(e) => setUrlInput(e.target.value)}
-          placeholder="或输入文件 URL..."
-          className="flex-1 px-3 py-2 border rounded-md bg-background text-sm"
-          onKeyDown={(e) => e.key === "Enter" && handleUrlLoad()}
-        />
-        <Button onClick={handleUrlLoad} disabled={loading || !urlInput.trim()}>
-          加载
-        </Button>
+        {/* URL 输入 */}
+        <div className="flex items-center gap-2 mt-3">
+          <input
+            type="text"
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            placeholder="https://..."
+            className="flex-1 px-2 py-1 border rounded-md bg-background text-xs"
+            onKeyDown={(e) => e.key === "Enter" && handleUrlLoad()}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <Button
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleUrlLoad();
+            }}
+            disabled={loading || !urlInput.trim()}
+          >
+            加载
+          </Button>
+        </div>
       </div>
 
       {loading && (

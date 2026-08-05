@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getFileHex } from "@/services/api";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { HexData } from "@/types";
 
 interface HexViewerProps {
@@ -55,35 +56,6 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
 
   return (
     <div className="space-y-2">
-      {/* 分页控制 */}
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-muted-foreground">
-          地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
-          {Math.min(offset + PAGE_SIZE, fileSize)
-            .toString(16)
-            .padStart(8, "0")}{" "}
-          / 0x{fileSize.toString(16).padStart(8, "0")}
-        </span>
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canPrev || loading}
-            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
-          >
-            上一页
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canNext || loading}
-            onClick={() => loadPage(offset + PAGE_SIZE)}
-          >
-            下一页
-          </Button>
-        </div>
-      </div>
-
       {/* Hex 表格 */}
       <div className="border rounded-lg overflow-hidden font-mono text-sm bg-background">
         <table className="w-full border-collapse">
@@ -104,7 +76,6 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
                       </span>
                     </span>
                   ))}
-                  {/* 填充不足 16 字节的行 */}
                   {row.length < BYTES_PER_ROW &&
                     Array.from({ length: BYTES_PER_ROW - row.length }).map(
                       (_, j) => (
@@ -124,6 +95,35 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* 分页控制 */}
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-muted-foreground">
+          地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
+          {Math.min(offset + PAGE_SIZE, fileSize)
+            .toString(16)
+            .padStart(8, "0")}{" "}
+          / 0x{fileSize.toString(16).padStart(8, "0")}
+        </span>
+        <div className="flex gap-1">
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={!canNext || loading}
+            onClick={() => loadPage(offset + PAGE_SIZE)}
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+        </div>
       </div>
 
       {loading && (

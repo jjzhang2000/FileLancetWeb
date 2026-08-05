@@ -1,6 +1,5 @@
-"""Binary file processing: Hex view, Base64 encoding, and hashing."""
+"""Binary file processing: Hex view and hashing."""
 
-import base64
 import hashlib
 from pathlib import Path
 
@@ -23,21 +22,6 @@ def read_hex(file_path: Path, offset: int = 0, length: int = 256) -> dict:
         "total_size": total_size,
         "bytes": bytes_list,
         "ascii": ascii_str,
-    }
-
-
-def get_base64(file_path: Path, offset: int = 0, length: int = 4096) -> dict:
-    """读取文件并返回 Base64 编码字符串（分页支持）。"""
-    total_size = file_path.stat().st_size
-
-    with open(file_path, "rb") as f:
-        f.seek(offset)
-        data = f.read(length)
-
-    return {
-        "content": base64.b64encode(data).decode("ascii"),
-        "offset": offset,
-        "total_size": total_size,
     }
 
 

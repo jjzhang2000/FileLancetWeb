@@ -25,7 +25,7 @@ export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) 
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索文本 (支持正则)..."
+          placeholder="搜索(支持正则)..."
           className="flex-1 px-3 py-1.5 bg-transparent outline-none text-sm"
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
         />
@@ -36,7 +36,7 @@ export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) 
               : "text-muted-foreground hover:text-foreground"
           }`}
           onClick={() => setIsRegex(!isRegex)}
-          title="正则表达式"
+          title="正则"
         >
           <Regex className="size-4" />
         </button>

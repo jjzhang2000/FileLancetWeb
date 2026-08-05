@@ -67,10 +67,6 @@ export async function getFileHex(
   return request<HexData>(`/file/${id}/hex?offset=${offset}&length=${length}`);
 }
 
-/** 获取 Base64 编码 */
-export async function getFileBase64(id: string): Promise<{ content: string }> {
-  return request<{ content: string }>(`/file/${id}/base64`);
-}
 
 /** 获取文本统计 */
 export async function getFileStats(id: string): Promise<TextStats> {

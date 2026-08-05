@@ -27,7 +27,7 @@ export function EncodingSelector({
 }: EncodingSelectorProps) {
   return (
     <div className="flex items-center gap-3 text-sm">
-      <span className="text-muted-foreground">编码:</span>
+      <span className="text-muted-foreground whitespace-nowrap">编码:</span>
       <select
         className="px-2 py-1 border rounded-md bg-background text-sm"
         value={currentEncoding}
