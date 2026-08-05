@@ -145,7 +145,7 @@ export function MainPage() {
     <div
       className={`space-y-3 overflow-auto p-4 ${
         isLandscape
-          ? "w-[480px] flex-shrink-0"
+          ? "w-[700px] flex-shrink-0"
           : "flex-shrink-0 pb-4"
       }`}
     >
@@ -159,7 +159,7 @@ export function MainPage() {
 
   // 预览面板
   const previewPanel = !fileInfo ? null : (
-    <div className="flex-1 overflow-hidden p-4 space-y-3 max-w-[720px]">
+    <div className={`overflow-hidden p-4 space-y-3 ${isLandscape ? "w-[700px]" : ""}`}>
       {viewMode === "txt" && (
         <>
           <div className="flex items-center justify-between flex-wrap gap-2">

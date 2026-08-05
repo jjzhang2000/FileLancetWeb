@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getFileHex } from "@/services/api";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import type { HexData } from "@/types";
 
 interface HexViewerProps {
@@ -98,8 +98,26 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
       </div>
 
       {/* 分页控制 */}
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-muted-foreground">
+      <div className="flex items-center text-sm">
+        <div className="flex gap-1">
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(0)}
+          >
+            <ChevronsLeft className="size-4" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+        </div>
+        <span className="text-muted-foreground flex-1 text-center">
           地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
           {Math.min(offset + PAGE_SIZE, fileSize)
             .toString(16)
@@ -110,18 +128,18 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
           <Button
             size="icon"
             variant="ghost"
-            disabled={!canPrev || loading}
-            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
+            disabled={!canNext || loading}
+            onClick={() => loadPage(offset + PAGE_SIZE)}
           >
-            <ChevronLeft className="size-4" />
+            <ChevronRight className="size-4" />
           </Button>
           <Button
             size="icon"
             variant="ghost"
             disabled={!canNext || loading}
-            onClick={() => loadPage(offset + PAGE_SIZE)}
+            onClick={() => loadPage(Math.max(0, Math.floor((fileSize - 1) / PAGE_SIZE) * PAGE_SIZE))}
           >
-            <ChevronRight className="size-4" />
+            <ChevronsRight className="size-4" />
           </Button>
         </div>
       </div>
