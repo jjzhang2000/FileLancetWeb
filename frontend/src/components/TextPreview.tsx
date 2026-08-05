@@ -33,7 +33,7 @@ export function TextPreview({
 
   return (
     <div className="border rounded-lg overflow-hidden">
-      <div className="font-mono text-sm bg-background overflow-auto max-h-[60vh]">
+      <div className="font-mono text-sm bg-background overflow-auto h-[400px]">
         <table className="w-full border-collapse">
           <tbody>
             {lines.map((line, i) => {

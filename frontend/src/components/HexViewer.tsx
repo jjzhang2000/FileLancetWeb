@@ -55,48 +55,7 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const canNext = offset + PAGE_SIZE < fileSize;
 
   return (
-    <div className="space-y-2">
-      {/* Hex 表格 */}
-      <div className="border rounded-lg overflow-hidden font-mono text-sm bg-background">
-        <table className="w-full border-collapse">
-          <tbody>
-            {rows.map((row, rowIdx) => (
-              <tr key={rowIdx} className="hover:bg-muted/30">
-                <td className="text-muted-foreground select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/20 text-right">
-                  {(offset + rowIdx * BYTES_PER_ROW)
-                    .toString(16)
-                    .padStart(8, "0")}
-                </td>
-                <td className="px-2 py-0.5 whitespace-nowrap">
-                  {row.map((b, j) => (
-                    <span key={j}>
-                      {j > 0 && j % 8 === 0 ? "  " : " "}
-                      <span className="text-foreground">
-                        {b.toString(16).padStart(2, "0")}
-                      </span>
-                    </span>
-                  ))}
-                  {row.length < BYTES_PER_ROW &&
-                    Array.from({ length: BYTES_PER_ROW - row.length }).map(
-                      (_, j) => (
-                        <span key={`pad-${j}`}>
-                          {(row.length + j) % 8 === 0 ? "   " : " "}
-                          <span className="text-muted-foreground/30">  </span>
-                        </span>
-                      )
-                    )}
-                </td>
-                <td className="px-2 py-0.5 border-l text-muted-foreground">
-                  {row.map((b) =>
-                    b >= 32 && b <= 126 ? String.fromCharCode(b) : "."
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
+    <div className="flex flex-col min-h-0 space-y-2">
       {/* 分页控制 */}
       <div className="flex items-center text-sm">
         <div className="flex gap-1">
@@ -142,6 +101,47 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
             <ChevronsRight className="size-4" />
           </Button>
         </div>
+      </div>
+
+      {/* Hex 表格 */}
+      <div className="border rounded-lg overflow-auto font-mono text-sm bg-background">
+        <table className="w-full border-collapse">
+          <tbody>
+            {rows.map((row, rowIdx) => (
+              <tr key={rowIdx} className="hover:bg-muted/30">
+                <td className="text-muted-foreground select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/20 text-right">
+                  {(offset + rowIdx * BYTES_PER_ROW)
+                    .toString(16)
+                    .padStart(8, "0")}
+                </td>
+                <td className="px-2 py-0.5 whitespace-nowrap">
+                  {row.map((b, j) => (
+                    <span key={j}>
+                      {j > 0 && j % 8 === 0 ? "  " : " "}
+                      <span className="text-foreground">
+                        {b.toString(16).padStart(2, "0")}
+                      </span>
+                    </span>
+                  ))}
+                  {row.length < BYTES_PER_ROW &&
+                    Array.from({ length: BYTES_PER_ROW - row.length }).map(
+                      (_, j) => (
+                        <span key={`pad-${j}`}>
+                          {(row.length + j) % 8 === 0 ? "   " : " "}
+                          <span className="text-muted-foreground/30">  </span>
+                        </span>
+                      )
+                    )}
+                </td>
+                <td className="px-2 py-0.5 border-l text-muted-foreground">
+                  {row.map((b) =>
+                    b >= 32 && b <= 126 ? String.fromCharCode(b) : "."
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       {loading && (

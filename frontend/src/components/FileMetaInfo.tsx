@@ -55,22 +55,41 @@ function CopyButton({ value }: { value: string }) {
 
 interface FileMetaInfoProps {
   info: FileInfo;
+  lines?: number;
+  chars?: number;
 }
 
-export function FileMetaInfo({ info }: FileMetaInfoProps) {
+export function FileMetaInfo({ info, lines, chars }: FileMetaInfoProps) {
+  const hasFormatProps = lines !== undefined || chars !== undefined;
+
   return (
-    <div className="border rounded-lg p-3 space-y-0.5">
-      <Row label="文件名">{info.filename}</Row>
-      <Row label="大小">{formatSize(info.size)}</Row>
-      <Row label="MIME">{info.mime_type || "—"}</Row>
-      <Row label="MD5">
-        <span className="font-mono text-xs">{info.md5 || "—"}</span>
-        <CopyButton value={info.md5} />
-      </Row>
-      <Row label="SHA256">
-        <span className="font-mono text-xs">{info.sha256 || "—"}</span>
-        <CopyButton value={info.sha256} />
-      </Row>
+    <div className="border rounded-lg p-3">
+      <div className="space-y-0.5">
+        <Row label="文件名">{info.filename}</Row>
+        <Row label="大小">{formatSize(info.size)}</Row>
+        <Row label="MIME">{info.mime_type || "—"}</Row>
+        <Row label="MD5">
+          <span className="font-mono text-xs">{info.md5 || "—"}</span>
+          <CopyButton value={info.md5} />
+        </Row>
+        <Row label="SHA256">
+          <span className="font-mono text-xs">{info.sha256 || "—"}</span>
+          <CopyButton value={info.sha256} />
+        </Row>
+      </div>
+      {hasFormatProps && (
+        <>
+          <div className="my-3" />
+          <div className="space-y-0.5">
+            {lines !== undefined && (
+              <Row label="行数">{lines.toLocaleString()}</Row>
+            )}
+            {chars !== undefined && (
+              <Row label="字符数">{chars.toLocaleString()}</Row>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

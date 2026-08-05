@@ -1,6 +1,5 @@
 interface EncodingSelectorProps {
   detectedEncoding: string;
-  confidence: number;
   currentEncoding: string;
   onEncodingChange: (encoding: string) => void;
 }
@@ -21,7 +20,6 @@ const ENCODINGS = [
 
 export function EncodingSelector({
   detectedEncoding,
-  confidence,
   currentEncoding,
   onEncodingChange,
 }: EncodingSelectorProps) {
@@ -40,10 +38,6 @@ export function EncodingSelector({
           </option>
         ))}
       </select>
-      <span className="text-xs text-muted-foreground">
-        检测: {detectedEncoding}
-        {confidence > 0 ? ` (${(confidence * 100).toFixed(0)}%)` : ""}
-      </span>
     </div>
   );
 }
