@@ -68,7 +68,11 @@ export function MainPage() {
       try {
         const meta = await getFileMeta(response.id);
         setFileInfo(meta);
-        const mode = getViewMode(response.filename);
+        let mode = getViewMode(response.filename);
+        // text/plain 的文件也按 TXT 处理
+        if (mode !== "txt" && meta.mime_type === "text/plain") {
+          mode = "txt";
+        }
         setViewMode(mode);
 
         if (mode === "txt") {
