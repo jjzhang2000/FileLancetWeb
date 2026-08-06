@@ -17,6 +17,12 @@ import type {
   FileViewMode,
 } from "@/types";
 
+function isTextMime(mime: string): boolean {
+  if (mime.startsWith("text/")) return true;
+  if (["application/json", "application/xml"].includes(mime)) return true;
+  return false;
+}
+
 function getViewMode(filename: string): FileViewMode {
   const ext = filename.split(".").pop()?.toLowerCase();
   return ext === "txt" ? "txt" : "binary";
@@ -69,8 +75,8 @@ export function MainPage() {
         const meta = await getFileMeta(response.id);
         setFileInfo(meta);
         let mode = getViewMode(response.filename);
-        // text/plain 的文件也按 TXT 处理
-        if (mode !== "txt" && meta.mime_type === "text/plain") {
+        // 所有纯文本类型均按 TXT 处理
+        if (mode !== "txt" && isTextMime(meta.mime_type)) {
           mode = "txt";
         }
         setViewMode(mode);
