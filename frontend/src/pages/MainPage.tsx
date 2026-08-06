@@ -4,6 +4,7 @@ import { FileMetaInfo } from "@/components/FileMetaInfo";
 import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
 import { HexViewer } from "@/components/HexViewer";
+import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { SiteIntro } from "@/components/SiteIntro";
 import {
   getFileMeta,
@@ -25,7 +26,12 @@ function isTextMime(mime: string): boolean {
 
 function getViewMode(filename: string): FileViewMode {
   const ext = filename.split(".").pop()?.toLowerCase();
-  return ext === "txt" ? "txt" : "binary";
+  if (ext === "txt" || ext === "md") return "txt";
+  return "binary";
+}
+
+function isMdFile(filename: string): boolean {
+  return filename.split(".").pop()?.toLowerCase() === "md";
 }
 
 export function MainPage() {
@@ -50,6 +56,7 @@ export function MainPage() {
   const [confidence, setConfidence] = useState(0);
   const [txtLines, setTxtLines] = useState(0);
   const [txtChars, setTxtChars] = useState(0);
+  const [previewTab, setPreviewTab] = useState<"source" | "preview">("source");
 
   const loadTxtContent = useCallback(
     async (fileId: string, encoding: string) => {
@@ -64,6 +71,7 @@ export function MainPage() {
       setTxtChars(statsData.chars);
       setDetectedEnc(encData.encoding);
       setConfidence(encData.confidence);
+      setPreviewTab("source");
     },
     []
   );
@@ -150,12 +158,42 @@ export function MainPage() {
         <>
           {viewMode === "txt" && (
             <>
-              <EncodingSelector
-                detectedEncoding={detectedEnc}
-                currentEncoding={currentEncoding}
-                onEncodingChange={handleEncodingChange}
-              />
-              <TextPreview content={textContent} />
+              <div className="flex items-center justify-between border-b">
+                <div className="flex">
+                  <button
+                    className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
+                      previewTab === "source"
+                        ? "border-foreground"
+                        : "border-transparent text-muted-foreground"
+                    }`}
+                    onClick={() => setPreviewTab("source")}
+                  >
+                    源文
+                  </button>
+                  {fileInfo && isMdFile(fileInfo.filename) && (
+                    <button
+                      className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
+                        previewTab === "preview"
+                          ? "border-foreground"
+                          : "border-transparent text-muted-foreground"
+                      }`}
+                      onClick={() => setPreviewTab("preview")}
+                    >
+                      预览
+                    </button>
+                  )}
+                </div>
+                <EncodingSelector
+                  detectedEncoding={detectedEnc}
+                  currentEncoding={currentEncoding}
+                  onEncodingChange={handleEncodingChange}
+                />
+              </div>
+              {previewTab === "source" || !isMdFile(fileInfo.filename) ? (
+                <TextPreview content={textContent} />
+              ) : (
+                <MarkdownPreview content={textContent} />
+              )}
             </>
           )}
 

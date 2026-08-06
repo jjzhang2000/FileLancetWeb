@@ -1,0 +1,85 @@
+import Markdown from "react-markdown";
+import type { Components } from "react-markdown";
+
+interface MarkdownPreviewProps {
+  content: string;
+}
+
+const components: Components = {
+  h1: ({ children }) => (
+    <h1 className="text-lg font-semibold mb-3 mt-4">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="text-base font-semibold mb-2 mt-4 border-b pb-1">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="text-sm font-semibold mb-2 mt-3">{children}</h3>
+  ),
+  p: ({ children }) => (
+    <p className="mb-2 leading-relaxed">{children}</p>
+  ),
+  ul: ({ children }) => (
+    <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>
+  ),
+  li: ({ children }) => (
+    <li className="text-sm">{children}</li>
+  ),
+  a: ({ href, children }) => (
+    <a href={href} className="text-blue-600 dark:text-blue-400 underline" target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  ),
+  code: ({ className, children, ...props }) => {
+    const isInline = !className;
+    if (isInline) {
+      return <code className="bg-muted px-1 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>;
+    }
+    return (
+      <pre className="bg-muted rounded-md p-3 mb-2 overflow-auto text-xs font-mono">
+        <code className={className} {...props}>{children}</code>
+      </pre>
+    );
+  },
+  pre: ({ children }) => <>{children}</>,
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-2 border-muted-foreground/30 pl-3 italic text-muted-foreground mb-2">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-4 border-muted-foreground/20" />,
+  img: ({ src, alt }) => (
+    <img src={src} alt={alt} className="max-w-full rounded-md my-2" />
+  ),
+  table: ({ children }) => (
+    <div className="overflow-auto mb-2">
+      <table className="w-full border-collapse border text-sm">{children}</table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border bg-muted px-3 py-1 text-left font-semibold">{children}</th>
+  ),
+  td: ({ children }) => (
+    <td className="border px-3 py-1">{children}</td>
+  ),
+};
+
+export function MarkdownPreview({ content }: MarkdownPreviewProps) {
+  if (!content) {
+    return (
+      <div className="text-sm text-muted-foreground text-center p-8">
+        暂无内容
+      </div>
+    );
+  }
+
+  return (
+    <div className="border rounded-lg overflow-auto h-[400px] bg-background">
+      <div className="p-4 text-sm leading-relaxed">
+        <Markdown components={components}>{content}</Markdown>
+      </div>
+    </div>
+  );
+}

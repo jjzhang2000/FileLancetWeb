@@ -70,11 +70,12 @@ App
     │   ├── 拖拽区域
     │   ├── 上传按钮
     │   └── URL 输入框
-    ├── FileMetaInfo          # 文件信息卡片（基础属性 + TXT行数/字符数）
+    ├── FileMetaInfo          # 文件信息卡片（基础属性 + 行数/字符数）
     ├── EncodingSelector      # 编码选择器（TXT模式显示）
     ├── 内容区域（按文件类型切换）
     │   ├── TXT 模式
-    │   │   └── TextPreview   # 文本预览区（固定高度400px）
+    │   │   ├── 源文Tab      → TextPreview   # 等宽字体源文预览
+    │   │   └── 预览Tab      → MarkdownPreview # MD渲染（仅.md文件）
     │   └── 二进制模式
     │       └── HexViewer     # Hex 十六进制视图（分页导航）
     └── SiteIntro             # 网站简介（底部about框，读取about.md）
@@ -85,9 +86,10 @@ App
 | 组件 | 职责 |
 |---|---|
 | `FileDropZone` | 三种文件导入方式；导入后通知 MainPage 切换视图 |
-| `FileMetaInfo` | 展示文件元信息卡片；TXT 文件额外显示行数和字符数 |
+| `FileMetaInfo` | 展示文件元信息卡片；文本文件额外显示行数和字符数 |
 | `EncodingSelector` | 下拉选择编码；切换时请求后端以新编码重新解码 |
-| `TextPreview` | 等宽字体文本预览，固定 400px 高度，超出可滚动 |
+| `TextPreview` | 等宽字体源文预览，固定 400px 高度，超出可滚动 |
+| `MarkdownPreview` | 使用 react-markdown 渲染 Markdown 格式化效果，高度 400px |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
 | `SiteIntro` | 读取 `/about.md` 渲染网站简介，始终在页面底部显示 |
 
@@ -104,12 +106,17 @@ FileDropZone ──(file_id)──→ MainPage
 #### 2.2.4 文件类型判断
 
 ```
-getViewMode(filename) → 扩展名为 .txt → "txt"
+getViewMode(filename) → 扩展名为 .txt / .md → "txt"
                      → 否则 → "binary"
+
+isTextMime(mime):
+  text/* 开头 → true
+  application/json、application/xml → true
+  其他 → false
 
 handleFileLoaded():
   mode = getViewMode(filename)
-  若 mode !== "txt" 且 mime_type === "text/plain" → mode = "txt"
+  若 mode !== "txt" 且 isTextMime(mime_type) → mode = "txt"
 ```
 
 ---
@@ -202,7 +209,8 @@ FileLancetWeb/
 │   │   │   ├── FileDropZone.tsx     # 拖拽上传区域（含点击上传、URL输入）
 │   │   │   ├── FileMetaInfo.tsx     # 文件元信息卡片（含行数/字符数）
 │   │   │   ├── EncodingSelector.tsx # 编码选择器
-│   │   │   ├── TextPreview.tsx      # 文本预览区域
+│   │   │   ├── TextPreview.tsx      # 文本源文预览区域
+│   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染预览（react-markdown）
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   └── SiteIntro.tsx        # 网站简介（Markdown渲染）
 │   │   ├── pages/

@@ -43,7 +43,7 @@ React (TypeScript) + FastAPI (Python) 前后端分离架构。
 | 拖拽上传 | 拖拽文件到页面指定区域 |
 | URL 加载 | 输入文件 URL，由后端代理下载 |
 
-### 3.2 TXT / text/plain 文件处理
+### 3.2 TXT / 纯文本文件处理
 
 #### 3.2.1 编码检测与转换
 - 自动检测文件编码（UTF-8、GBK、GB2312、GB18030、Latin-1 等）
@@ -53,7 +53,12 @@ React (TypeScript) + FastAPI (Python) 前后端分离架构。
 - 行数、字符数在文件属性框中显示
 
 #### 3.2.3 文本预览
-- 等宽字体预览，固定高度 400px，内容超出可滚动
+- 等宽字体"源文"预览，固定高度 400px，内容超出可滚动
+- Markdown 文件额外提供"预览"标签，使用 react-markdown 渲染格式化效果
+
+#### 3.2.4 支持的文本类型
+- `.txt`、`.md` 扩展名直接识别
+- `text/*` MIME 类型及 `application/json`、`application/xml` 均按文本处理
 
 ### 3.3 二进制文件处理
 
