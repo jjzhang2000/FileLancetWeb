@@ -5,14 +5,17 @@ import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
 import { HexViewer } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { ImageViewer } from "@/components/ImageViewer";
 import { SiteIntro } from "@/components/SiteIntro";
 import {
   getFileMeta,
   getFileText,
   getFileStats,
+  getFileExif,
   detectEncoding,
 } from "@/services/api";
 import type {
+  ExifEntry,
   FileInfo,
   FileUploadResponse,
   FileViewMode,
@@ -24,9 +27,16 @@ function isTextMime(mime: string): boolean {
   return false;
 }
 
+/** 支持 EXIF 的图片格式 */
+const IMAGE_EXTS = new Set([
+  "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png",
+  "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
+]);
+
 function getViewMode(filename: string): FileViewMode {
   const ext = filename.split(".").pop()?.toLowerCase();
   if (ext === "txt" || ext === "md") return "txt";
+  if (ext && IMAGE_EXTS.has(ext)) return "image";
   return "binary";
 }
 
@@ -57,6 +67,9 @@ export function MainPage() {
   const [txtLines, setTxtLines] = useState(0);
   const [txtChars, setTxtChars] = useState(0);
   const [previewTab, setPreviewTab] = useState<"source" | "preview">("source");
+
+  // Image 状态
+  const [exifEntries, setExifEntries] = useState<ExifEntry[]>([]);
 
   const loadTxtContent = useCallback(
     async (fileId: string, encoding: string) => {
@@ -94,6 +107,15 @@ export function MainPage() {
             await loadTxtContent(response.id, "utf-8");
           } catch {
             await loadTxtContent(response.id, "gbk");
+          }
+        }
+
+        if (mode === "image") {
+          try {
+            const exifData = await getFileExif(response.id);
+            setExifEntries(exifData.entries);
+          } catch {
+            setExifEntries([]);
           }
         }
       } catch {
@@ -140,6 +162,7 @@ export function MainPage() {
           info={fileInfo}
           lines={viewMode === "txt" ? txtLines : undefined}
           chars={viewMode === "txt" ? txtChars : undefined}
+          exifEntries={viewMode === "image" ? exifEntries : undefined}
         />
       )}
     </>
@@ -199,6 +222,10 @@ export function MainPage() {
 
           {viewMode === "binary" && (
             <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
+          )}
+
+          {viewMode === "image" && (
+            <ImageViewer fileId={fileInfo.id} />
           )}
         </>
       )}

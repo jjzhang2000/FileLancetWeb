@@ -10,6 +10,7 @@ import type {
   SearchResult,
   EncodingResult,
   URLRequest,
+  ExifData,
 } from "../types";
 
 async function request<T>(
@@ -88,6 +89,11 @@ export async function searchFile(
 /** 检测文件编码 */
 export async function detectEncoding(id: string): Promise<EncodingResult> {
   return request<EncodingResult>(`/file/${id}/detect-encoding`);
+}
+
+/** 获取 EXIF 数据 */
+export async function getFileExif(id: string): Promise<ExifData> {
+  return request<ExifData>(`/file/${id}/exif`);
 }
 
 /** 健康检查 */

@@ -2,9 +2,11 @@
 
 import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from app.models.schemas import (
     EncodingResult,
+    ExifData,
     FileInfo,
     FileUploadResponse,
     HexData,
@@ -14,7 +16,7 @@ from app.models.schemas import (
     TextStats,
     URLRequest,
 )
-from app.services import binary_service, file_service, text_service
+from app.services import binary_service, file_service, image_service, text_service
 
 router = APIRouter(tags=["file"])
 
@@ -114,5 +116,61 @@ async def detect_encoding(file_id: str):
         path = file_service.get_file_path(file_id)
         result = text_service.detect_encoding(path)
         return EncodingResult(**result)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/file/{file_id}/exif")
+async def get_exif(file_id: str, debug: bool = False):
+    """获取 JPEG 文件的 EXIF 数据"""
+    try:
+        path = file_service.get_file_path(file_id)
+        entries = image_service.extract_exif(path)
+        result: dict = {"entries": entries}
+        if debug:
+            # 附加原始 Pillow 类型信息用于调试
+            from PIL import Image
+            img = Image.open(path)
+            exif_obj = img.getexif()
+            raw_info = {}
+            for ifd_id, ifd_name in [(0, "IFD"), (0x8769, "Exif"), (0x8825, "GPS"), (0xA005, "Interop")]:
+                try:
+                    if ifd_id == 0:
+                        items = exif_obj.items()
+                    else:
+                        ifd = exif_obj.get_ifd(ifd_id)
+                        items = ifd.items() if ifd else []
+                except Exception:
+                    items = []
+                for tag_id, value in items:
+                    if tag_id is None:
+                        continue
+                    raw_info[f"{ifd_name}/{tag_id}"] = {
+                        "type": type(value).__name__,
+                        "repr": repr(value)[:200],
+                        "str": str(value)[:200],
+                        "is_bytes": isinstance(value, bytes),
+                        "is_str": isinstance(value, str),
+                        "is_int": isinstance(value, int),
+                    }
+            result["_debug"] = raw_info
+        return result
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"无法读取 EXIF: {str(e)}")
+
+
+@router.get("/file/{file_id}/raw")
+async def get_raw(file_id: str):
+    """获取原始文件内容"""
+    try:
+        path = file_service.get_file_path(file_id)
+        info = file_service.get_file_info(file_id)
+        return FileResponse(
+            path,
+            media_type=info.get("mime_type", "application/octet-stream"),
+            filename=info.get("filename", ""),
+        )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))

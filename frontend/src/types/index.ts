@@ -66,4 +66,17 @@ export interface URLRequest {
 }
 
 /** 文件类型枚举 */
-export type FileViewMode = "txt" | "binary" | null;
+export type FileViewMode = "txt" | "binary" | "image" | null;
+
+/** EXIF 条目 */
+export interface ExifEntry {
+  tag_id: number;
+  tag_name: string;
+  value: string;
+  ifd: string;
+}
+
+/** EXIF 数据 */
+export interface ExifData {
+  entries: ExifEntry[];
+}

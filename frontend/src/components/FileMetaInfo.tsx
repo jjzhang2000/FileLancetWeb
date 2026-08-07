@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Copy, Check } from "lucide-react";
-import type { FileInfo } from "@/types";
+import { useMemo, useState } from "react";
+import { Copy, Check, ChevronDown, ChevronRight } from "lucide-react";
+import type { ExifEntry, FileInfo } from "@/types";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -10,34 +10,14 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-function Row({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex gap-3 py-1">
-      <span className="text-muted-foreground text-right w-16 shrink-0 text-sm">
-        {label}
-      </span>
-      <span className="text-sm truncate">{children}</span>
-    </div>
-  );
-}
-
 function CopyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
-
   const handleCopy = async () => {
     await navigator.clipboard.writeText(value);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
-
   if (!value || value === "—") return null;
-
   return (
     <button
       onClick={handleCopy}
@@ -53,43 +33,140 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
+/** 属性表格：所有标签列统一按最宽标签自适应 */
+function PropTable({ items }: { items: { label: string; value: React.ReactNode }[] }) {
+  return (
+    <table className="text-xs">
+      <tbody>
+        {items.map((item, i) => (
+          <tr key={i}>
+            <td className="text-muted-foreground whitespace-nowrap pr-3 py-0.5 align-baseline">
+              {item.label}
+            </td>
+            <td className="break-all py-0.5 align-baseline">{item.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+interface PropSection {
+  name: string;
+  items: { label: string; value: React.ReactNode }[];
+}
+
 interface FileMetaInfoProps {
   info: FileInfo;
   lines?: number;
   chars?: number;
+  exifEntries?: ExifEntry[];
 }
 
-export function FileMetaInfo({ info, lines, chars }: FileMetaInfoProps) {
-  const hasFormatProps = lines !== undefined || chars !== undefined;
+export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoProps) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const sections = useMemo<PropSection[]>(() => {
+    const result: PropSection[] = [];
+
+    // 基础属性
+    const baseItems: PropSection["items"] = [
+      { label: "文件名", value: info.filename },
+      { label: "大小", value: formatSize(info.size) },
+      { label: "MIME", value: info.mime_type || "—" },
+      {
+        label: "MD5",
+        value: (
+          <>
+            <span className="font-mono text-xs">{info.md5 || "—"}</span>
+            <CopyButton value={info.md5} />
+          </>
+        ),
+      },
+      {
+        label: "SHA256",
+        value: (
+          <>
+            <span className="font-mono text-xs">{info.sha256 || "—"}</span>
+            <CopyButton value={info.sha256} />
+          </>
+        ),
+      },
+    ];
+    if (lines !== undefined) {
+      baseItems.push({ label: "行数", value: lines.toLocaleString() });
+    }
+    if (chars !== undefined) {
+      baseItems.push({ label: "字符数", value: chars.toLocaleString() });
+    }
+    result.push({ name: "基础属性", items: baseItems });
+
+    // EXIF 分组
+    if (exifEntries && exifEntries.length > 0) {
+      const groups = exifEntries.reduce<Record<string, ExifEntry[]>>((acc, e) => {
+        if (!acc[e.ifd]) acc[e.ifd] = [];
+        acc[e.ifd].push(e);
+        return acc;
+      }, {});
+
+      const order = ["Image", "Exif", "GPS", "Interop"];
+      for (const ifd of order) {
+        const entries = groups[ifd];
+        if (entries) {
+          result.push({
+            name: `${ifd} 属性`,
+            items: entries.map((e) => ({
+              label: e.tag_name,
+              value: e.value,
+            })),
+          });
+        }
+      }
+      // 其余未分类的 IFD
+      for (const [ifd, entries] of Object.entries(groups)) {
+        if (!order.includes(ifd)) {
+          result.push({
+            name: `${ifd} 属性`,
+            items: entries.map((e) => ({
+              label: e.tag_name,
+              value: e.value,
+            })),
+          });
+        }
+      }
+    }
+
+    return result;
+  }, [info, lines, chars, exifEntries]);
+
+  const toggle = (name: string) =>
+    setCollapsed((prev) => ({ ...prev, [name]: !prev[name] }));
 
   return (
-    <div className="border rounded-lg p-3">
-      <div className="space-y-0.5">
-        <Row label="文件名">{info.filename}</Row>
-        <Row label="大小">{formatSize(info.size)}</Row>
-        <Row label="MIME">{info.mime_type || "—"}</Row>
-        <Row label="MD5">
-          <span className="font-mono text-xs">{info.md5 || "—"}</span>
-          <CopyButton value={info.md5} />
-        </Row>
-        <Row label="SHA256">
-          <span className="font-mono text-xs">{info.sha256 || "—"}</span>
-          <CopyButton value={info.sha256} />
-        </Row>
-      </div>
-      {hasFormatProps && (
-        <>
-          <div className="my-3" />
-          <div className="space-y-0.5">
-            {lines !== undefined && (
-              <Row label="行数">{lines.toLocaleString()}</Row>
-            )}
-            {chars !== undefined && (
-              <Row label="字符数">{chars.toLocaleString()}</Row>
+    <div className="border rounded-lg p-3 max-h-[50vh] overflow-y-auto">
+      {sections.map((section) => {
+        const isCollapsed = collapsed[section.name] ?? false;
+        return (
+          <div key={section.name} className="mb-2">
+            <button
+              className="flex items-center gap-1 w-full text-left hover:text-foreground text-muted-foreground transition-colors py-0.5"
+              onClick={() => toggle(section.name)}
+            >
+              {isCollapsed ? (
+                <ChevronRight className="size-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="size-3.5 shrink-0" />
+              )}
+              <span className="text-xs font-medium">{section.name}</span>
+            </button>
+            {!isCollapsed && (
+              <div className="ml-4 mt-0.5">
+                <PropTable items={section.items} />
+              </div>
             )}
           </div>
-        </>
-      )}
+        );
+      })}
     </div>
   );
 }

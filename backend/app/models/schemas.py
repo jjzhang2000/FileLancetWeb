@@ -58,3 +58,14 @@ class SearchResult(BaseModel):
 class EncodingResult(BaseModel):
     encoding: str
     confidence: float
+
+
+class ExifEntry(BaseModel):
+    tag_id: int
+    tag_name: str
+    value: str
+    ifd: str
+
+
+class ExifData(BaseModel):
+    entries: list[ExifEntry]
