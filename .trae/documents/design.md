@@ -9,8 +9,12 @@
 | GET | `/api/file/{id}/meta` | — | `{ "filename", "size", "mime", "md5", "sha256" }` | 获取文件元信息 |
 | GET | `/api/file/{id}/text` | `?encoding=utf-8` | `{ "content": "...", "encoding": "utf-8" }` | 以指定编码获取文本 |
 | GET | `/api/file/{id}/hex` | `?offset=0&length=256` | `{ "offset", "bytes": [0x00, ...], "ascii": "..." }` | 分页获取 Hex 数据 |
-| GET | `/api/file/{id}/stats` | — | `{ "lines", "chars", "words" }` | 获取文本统计 |
+| GET | `/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
+| POST | `/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/api/file/{id}/detect-encoding` | — | `{ "encoding": "utf-8", "confidence": 0.99 }` | 检测文件编码 |
+| GET | `/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
+| GET | `/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
+| GET | `/api/file/{id}/jpeg-structure` | — | `{ "file_size", "segments": [...] }` | 解析 JPEG 二进制结构 |
 
 ### 文件生命周期
 
@@ -49,14 +53,31 @@
 | `read_hex(file_path, offset, length)` | 按偏移量和长度读取字节，返回原始字节和 ASCII 对照 |
 | `compute_hashes(file_path)` | 计算 MD5 和 SHA256 哈希值 |
 
-#### 2.1.4 `schemas.py` — 数据模型
+#### 2.1.4 `image_service.py` — 图片处理
+
+| 职责 | 说明 |
+|---|---|
+| `extract_exif(file_path)` | 提取图片 EXIF 属性（Image / Exif / GPS / Interop 等 IFD） |
+
+#### 2.1.5 `jpeg_structure.py` — JPEG 结构解析
+
+| 职责 | 说明 |
+|---|---|
+| `parse_jpeg(file_path)` | 解析 JPEG 段结构，含 TIFF/EXIF 内部结构，返回树形段列表 |
+
+#### 2.1.6 `schemas.py` — 数据模型
 
 ```
 FileInfo       → id, filename, size, mime_type, md5, sha256
 TextContent    → content, encoding
-HexData        → offset, bytes, ascii
+HexData        → offset, total_size, bytes, ascii
 TextStats      → lines, chars, words
+SearchMatch    → line, col, text
 EncodingResult → encoding, confidence
+ExifEntry      → tag_id, tag_name, value, ifd
+ExifData       → entries
+JpegSegment    → marker, marker_name, offset, length, description, children
+JpegStructure  → file_size, segments
 ```
 
 ### 2.2 前端模块
@@ -76,6 +97,8 @@ App
     │   ├── TXT 模式
     │   │   ├── 源文Tab      → TextPreview   # 等宽字体源文预览
     │   │   └── 预览Tab      → MarkdownPreview # MD渲染（仅.md文件）
+    │   ├── 图片模式
+    │   │   └── ImageViewer   # 图片预览 + EXIF 属性 + JPEG 结构树
     │   └── 二进制模式
     │       └── HexViewer     # Hex 十六进制视图（分页导航）
     └── SiteIntro             # 网站简介（底部about框，读取about.md）
@@ -91,6 +114,7 @@ App
 | `TextPreview` | 等宽字体源文预览，固定 400px 高度，超出可滚动 |
 | `MarkdownPreview` | 使用 react-markdown 渲染 Markdown 格式化效果，高度 400px |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
+| `ImageViewer` | 图片预览/结构双 tab；预览自适应缩放，结构 tab 树形展示 JPEG 段结构（可展开嵌套子段） |
 | `SiteIntro` | 读取 `/about.md` 渲染网站简介，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -212,6 +236,7 @@ FileLancetWeb/
 │   │   │   ├── TextPreview.tsx      # 文本源文预览区域
 │   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染预览（react-markdown）
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
+│   │   │   ├── ImageViewer.tsx      # 图片预览 + EXIF + JPEG 结构树
 │   │   │   └── SiteIntro.tsx        # 网站简介（Markdown渲染）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（状态管理、布局编排）
@@ -223,7 +248,7 @@ FileLancetWeb/
 │   │   └── main.tsx
 │   ├── public/
 │   │   └── about.md                 # 网站简介内容
-│   ├── components/ui/               # shadcn/ui 自动生成的组件
+│   ├── components/ui/               # Base UI 封装组件
 │   ├── index.html
 │   ├── package.json
 │   ├── tsconfig.json
@@ -236,8 +261,10 @@ FileLancetWeb/
 │   │   │   └── file_router.py   # 文件相关 API 路由
 │   │   ├── services/
 │   │   │   ├── file_service.py  # 文件存储与基础操作
-│   │   │   ├── text_service.py  # 文本分析（编码检测、统计）
-│   │   │   └── binary_service.py# 二进制处理（Hex分页、哈希）
+│   │   │   ├── text_service.py  # 文本分析（编码检测、统计、搜索）
+│   │   │   ├── binary_service.py# 二进制处理（Hex分页、哈希）
+│   │   │   ├── image_service.py # 图片处理（EXIF 提取）
+│   │   │   └── jpeg_structure.py# JPEG 段结构解析
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
 │   ├── requirements.txt

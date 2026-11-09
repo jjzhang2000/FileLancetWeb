@@ -1,6 +1,6 @@
 # FileLancetWeb
 
-基于 Web 的文件预览与分析工具。支持上传/拖拽/URL 导入文件，为 TXT 文件提供编码检测、文本统计和正则搜索高亮，为二进制文件提供 Hex 视图、Base64 展示和哈希校验。
+基于 Web 的文件预览与分析工具。支持上传/拖拽/URL 导入文件，为 TXT 文件提供编码检测、文本统计和正则搜索高亮，为二进制文件提供 Hex 视图和哈希校验，为图片文件提供预览、EXIF 属性解析与 JPEG 二进制结构树。
 
 详情参见 [需求文档](.trae/documents/requirements.md) 和 [设计文档](.trae/documents/design.md)。
 
@@ -65,7 +65,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ## 技术栈
 
-React 18 + TypeScript + Tailwind CSS + shadcn/ui | Python FastAPI + chardet
+React 19 + TypeScript + Tailwind CSS + Base UI | Python FastAPI + chardet + Pillow
 
 ## 项目结构
 

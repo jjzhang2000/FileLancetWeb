@@ -1,5 +1,7 @@
 """Pydantic schemas for request/response models."""
 
+from __future__ import annotations
+
 from pydantic import BaseModel
 
 
@@ -69,3 +71,17 @@ class ExifEntry(BaseModel):
 
 class ExifData(BaseModel):
     entries: list[ExifEntry]
+
+
+class JpegSegment(BaseModel):
+    marker: str
+    marker_name: str
+    offset: int
+    length: int
+    description: str = ""
+    children: list["JpegSegment"] = []
+
+
+class JpegStructure(BaseModel):
+    file_size: int
+    segments: list[JpegSegment]

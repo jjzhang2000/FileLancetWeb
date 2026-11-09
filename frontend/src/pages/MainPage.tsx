@@ -63,7 +63,6 @@ export function MainPage() {
   const [textContent, setTextContent] = useState("");
   const [currentEncoding, setCurrentEncoding] = useState("utf-8");
   const [detectedEnc, setDetectedEnc] = useState("");
-  const [confidence, setConfidence] = useState(0);
   const [txtLines, setTxtLines] = useState(0);
   const [txtChars, setTxtChars] = useState(0);
   const [previewTab, setPreviewTab] = useState<"source" | "preview">("source");
@@ -83,7 +82,6 @@ export function MainPage() {
       setTxtLines(statsData.lines);
       setTxtChars(statsData.chars);
       setDetectedEnc(encData.encoding);
-      setConfidence(encData.confidence);
       setPreviewTab("source");
     },
     []

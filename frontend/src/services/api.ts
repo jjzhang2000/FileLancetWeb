@@ -11,6 +11,7 @@ import type {
   EncodingResult,
   URLRequest,
   ExifData,
+  JpegStructure,
 } from "../types";
 
 async function request<T>(
@@ -70,8 +71,9 @@ export async function getFileHex(
 
 
 /** 获取文本统计 */
-export async function getFileStats(id: string): Promise<TextStats> {
-  return request<TextStats>(`/file/${id}/stats`);
+export async function getFileStats(id: string, encoding?: string): Promise<TextStats> {
+  const params = encoding ? `?encoding=${encoding}` : "";
+  return request<TextStats>(`/file/${id}/stats${params}`);
 }
 
 /** 搜索文本 */
@@ -94,6 +96,11 @@ export async function detectEncoding(id: string): Promise<EncodingResult> {
 /** 获取 EXIF 数据 */
 export async function getFileExif(id: string): Promise<ExifData> {
   return request<ExifData>(`/file/${id}/exif`);
+}
+
+/** 获取 JPEG 文件结构 */
+export async function getJpegStructure(id: string): Promise<JpegStructure> {
+  return request<JpegStructure>(`/file/${id}/jpeg-structure`);
 }
 
 /** 健康检查 */

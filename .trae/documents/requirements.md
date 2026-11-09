@@ -19,11 +19,12 @@ React (TypeScript) + FastAPI (Python) 前后端分离架构。
 
 | 层 | 技术选型 | 说明 |
 |---|---|---|
-| 前端框架 | React 18 + TypeScript + Vite | 现代化工具链 |
-| UI 组件库 | shadcn/ui | 原子化组件，按需引入，风格现代 |
+| 前端框架 | React 19 + TypeScript + Vite | 现代化工具链 |
+| UI 组件库 | Base UI (@base-ui/react) | 无样式 headless 组件，自定义渲染 |
 | 状态管理 | React 内置（useState/useContext） | 无需第三方状态库 |
 | 后端框架 | Python FastAPI | 文件解析、编码检测、分析计算 |
-| 编码检测 | chardet / cchardet | 自动识别文件编码 |
+| 编码检测 | chardet | 自动识别文件编码 |
+| 图片解析 | Pillow | 图片预览、EXIF 提取、JPEG 结构解析 |
 | 后端服务器 | Uvicorn | ASGI 服务器 |
 
 - 前端负责 UI 展示与用户交互，后端负责文件存储、解析、分析计算
@@ -72,6 +73,20 @@ React (TypeScript) + FastAPI (Python) 前后端分离架构。
 - MD5 哈希（含复制按钮）
 - SHA256 哈希（含复制按钮）
 - TXT 文件额外显示：行数、字符数
+
+### 3.4 图片文件处理
+
+#### 3.4.1 图片预览
+- 支持 JPG / PNG / TIFF / WebP / HEIC / RAW 等格式
+- 自适应缩放：小于视口居中显示，大于视口等比缩小
+
+#### 3.4.2 EXIF 属性
+- 完整提取 Image / Exif / GPS / Interop 等 IFD 标签
+- 20+ 标准标签显示枚举值含义，GPS 经纬度转度分秒
+
+#### 3.4.3 JPEG 二进制结构
+- 树形展示 JPEG 段结构（SOI → APP0/JFIF → APP1/EXIF → DQT → SOF0 → DHT → SOS → EOI）
+- 展示标记、名称、偏移、大小与说明，可展开嵌套子段（如 EXIF 内部 TIFF/IFD 结构）
 
 ---
 

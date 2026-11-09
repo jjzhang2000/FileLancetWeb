@@ -80,3 +80,19 @@ export interface ExifEntry {
 export interface ExifData {
   entries: ExifEntry[];
 }
+
+/** JPEG 结构段 */
+export interface JpegSegment {
+  marker: string;
+  marker_name: string;
+  offset: number;
+  length: number;
+  description: string;
+  children: JpegSegment[];
+}
+
+/** JPEG 文件结构 */
+export interface JpegStructure {
+  file_size: number;
+  segments: JpegSegment[];
+}

@@ -10,13 +10,14 @@ from app.models.schemas import (
     FileInfo,
     FileUploadResponse,
     HexData,
+    JpegStructure,
     SearchRequest,
     SearchResult,
     TextContent,
     TextStats,
     URLRequest,
 )
-from app.services import binary_service, file_service, image_service, text_service
+from app.services import binary_service, file_service, image_service, jpeg_structure, text_service
 
 router = APIRouter(tags=["file"])
 
@@ -174,3 +175,17 @@ async def get_raw(file_id: str):
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/file/{file_id}/jpeg-structure")
+async def get_jpeg_structure(file_id: str):
+    """获取 JPEG 文件二进制结构"""
+    try:
+        path = file_service.get_file_path(file_id)
+        file_size = path.stat().st_size
+        segments = jpeg_structure.parse_jpeg(path)
+        return JpegStructure(file_size=file_size, segments=segments)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"无法解析 JPEG 结构: {str(e)}")

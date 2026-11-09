@@ -88,11 +88,7 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
           className="hidden"
           onChange={handleFileChange}
         />
-        <Button asChild>
-          <label htmlFor="file-upload" className="cursor-pointer">
-            选择文件
-          </label>
-        </Button>
+        <Button render={<label htmlFor="file-upload" className="cursor-pointer">选择文件</label>} />
 
         {/* URL 输入 */}
         <div className="flex items-center gap-2 mt-3">

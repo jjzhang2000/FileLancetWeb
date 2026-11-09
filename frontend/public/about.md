@@ -5,6 +5,7 @@
 ### 图片
 JPG / PNG / TIFF / WebP / HEIC / RAW 等格式：
 - **图片预览**：自适应缩放，小于视口居中显示，大于视口等比缩小
+- **JPEG 结构**：树形展示 JPEG 段结构（SOI / APP0 / APP1 / DQT / SOF0 / DHT / SOS / EOI），可展开嵌套子段
 - **EXIF 属性**：完整提取 Image / Exif / GPS / Interop 等 IFD 标签
 - **含义解释**：20+ 标准标签自动显示枚举值含义（如 `2 [英寸]`、`1 [sRGB]`）
 - **智能格式化**：GPS 经纬度自动显示度分秒、时间戳标注 UTC、日期转为 ISO 格式
