@@ -1,5 +1,6 @@
 """Application configuration."""
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -11,3 +12,20 @@ HEX_PAGE_SIZE = 256
 
 # 哈希计算缓冲区大小
 HASH_BUFFER_SIZE = 64 * 1024  # 64KB
+
+# 上传流式写盘的分块大小
+UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1MB
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# 单文件上传上限，默认 100MB
+MAX_UPLOAD_BYTES = int(os.getenv("FLL_MAX_UPLOAD_BYTES", str(100 * 1024 * 1024)))
+
+# 是否允许「URL 导入」；公网部署默认关闭，关闭时接口直接拒绝且不产生任何出站请求
+ENABLE_URL_IMPORT = _env_bool("FLL_ENABLE_URL_IMPORT", False)

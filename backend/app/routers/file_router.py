@@ -4,6 +4,7 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from app.config import ENABLE_URL_IMPORT, MAX_UPLOAD_BYTES
 from app.models.schemas import (
     EncodingResult,
     ExifData,
@@ -28,6 +29,14 @@ async def upload_file(file: UploadFile = File(...)):
     try:
         info = file_service.save_upload(file)
         return FileUploadResponse(**info)
+    except file_service.FileTooLargeError:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "FILE_TOO_LARGE",
+                "message": f"文件大小超过上限（最大 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB）",
+            },
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -35,6 +44,15 @@ async def upload_file(file: UploadFile = File(...)):
 @router.post("/file/url")
 async def load_from_url(req: URLRequest):
     """通过 URL 加载文件"""
+    if not ENABLE_URL_IMPORT:
+        # 关闭状态直接短路：不解析 URL、不发起任何出站请求，避免 SSRF
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "URL_IMPORT_DISABLED",
+                "message": "URL 导入功能已关闭",
+            },
+        )
     try:
         info = file_service.download_from_url(req.url)
         return FileUploadResponse(**info)

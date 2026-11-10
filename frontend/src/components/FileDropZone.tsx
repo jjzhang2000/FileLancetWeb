@@ -1,6 +1,6 @@
 import { useCallback, useState, type DragEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { uploadFile, loadFromURL } from "@/services/api";
+import { MAX_UPLOAD_BYTES, uploadFile } from "@/services/api";
 import type { FileUploadResponse } from "@/types";
 
 interface FileDropZoneProps {
@@ -9,12 +9,17 @@ interface FileDropZoneProps {
 
 export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const [urlInput, setUrlInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleFile = useCallback(
     async (file: File) => {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setError(
+          `文件大小超过上限（最大 ${MAX_UPLOAD_BYTES / (1024 * 1024)}MB）`
+        );
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
@@ -43,23 +48,11 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (file) handleFile(file);
+      // 清空 value，保证重复选择同一个文件仍能触发 change
+      e.target.value = "";
     },
     [handleFile]
   );
-
-  const handleUrlLoad = useCallback(async () => {
-    if (!urlInput.trim()) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await loadFromURL({ url: urlInput.trim() });
-      onFileLoaded?.(response);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "加载失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [urlInput, onFileLoaded]);
 
   return (
     <div className="space-y-4">
@@ -89,29 +82,6 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
           onChange={handleFileChange}
         />
         <Button render={<label htmlFor="file-upload" className="cursor-pointer">选择文件</label>} />
-
-        {/* URL 输入 */}
-        <div className="flex items-center gap-2 mt-3">
-          <input
-            type="text"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="https://..."
-            className="flex-1 px-2 py-1 border rounded-md bg-background text-xs"
-            onKeyDown={(e) => e.key === "Enter" && handleUrlLoad()}
-            onClick={(e) => e.stopPropagation()}
-          />
-          <Button
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleUrlLoad();
-            }}
-            disabled={loading || !urlInput.trim()}
-          >
-            加载
-          </Button>
-        </div>
       </div>
 
       {loading && (

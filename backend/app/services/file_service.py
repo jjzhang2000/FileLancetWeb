@@ -6,10 +6,18 @@ from pathlib import Path
 
 import httpx
 
-from app.config import TEMP_DIR
+from app.config import MAX_UPLOAD_BYTES, TEMP_DIR, UPLOAD_CHUNK_SIZE
 
 # 内存中的文件注册表：id -> {path, filename, size, mime_type}
 _file_registry: dict[str, dict] = {}
+
+
+class FileTooLargeError(Exception):
+    """上传文件超过大小上限。"""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        super().__init__(f"文件大小超过上限 {limit} 字节")
 
 
 def _generate_id() -> str:
@@ -17,18 +25,28 @@ def _generate_id() -> str:
 
 
 def save_upload(upload_file) -> dict:
-    """保存上传文件到临时目录，返回文件信息。"""
+    """流式保存上传文件到临时目录，返回文件信息。"""
     file_id = _generate_id()
     ext = Path(upload_file.filename).suffix
     file_path = TEMP_DIR / f"{file_id}{ext}"
+    size = 0
 
-    content = upload_file.file.read()
-    file_path.write_bytes(content)
+    try:
+        with file_path.open("wb") as dest:
+            while chunk := upload_file.file.read(UPLOAD_CHUNK_SIZE):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise FileTooLargeError(MAX_UPLOAD_BYTES)
+                dest.write(chunk)
+    except Exception:
+        # 超限或读取失败时删除已写入的部分，避免残留
+        file_path.unlink(missing_ok=True)
+        raise
 
     info = {
         "id": file_id,
         "filename": upload_file.filename,
-        "size": len(content),
+        "size": size,
         "mime_type": _guess_mime(upload_file.filename),
     }
     _file_registry[file_id] = {**info, "path": file_path}

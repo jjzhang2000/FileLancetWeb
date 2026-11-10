@@ -1,5 +1,3 @@
-const BASE_URL = "/api";
-
 import type {
   FileInfo,
   FileUploadResponse,
@@ -14,13 +12,45 @@ import type {
   JpegStructure,
 } from "../types";
 
+const BASE_URL = "/api";
+
+/** 单文件上传上限（与后端 MAX_UPLOAD_BYTES 保持一致） */
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
+/** 后端返回的业务错误 */
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function request<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, options);
   if (!res.ok) {
-    throw new Error(`API error: ${res.status} ${res.statusText}`);
+    let message = `请求失败（HTTP ${res.status}）`;
+    let code: string | undefined;
+    try {
+      const body = await res.json();
+      const detail = body?.detail;
+      if (typeof detail === "string") {
+        message = detail;
+      } else if (detail && typeof detail === "object") {
+        if (typeof detail.message === "string") message = detail.message;
+        if (typeof detail.code === "string") code = detail.code;
+      }
+    } catch {
+      // 响应体不是 JSON 时沿用默认提示
+    }
+    throw new ApiError(message, res.status, code);
   }
   return res.json();
 }
