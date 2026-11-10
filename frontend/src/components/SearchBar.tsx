@@ -6,16 +6,29 @@ interface SearchBarProps {
   onSearch: (query: string, regex: boolean) => void;
   onNavigate: (direction: "prev" | "next") => void;
   matchCount: number;
+  /** 父组件给出的状态提示（无结果、正则错误等） */
+  message?: string | null;
+  loading?: boolean;
 }
 
-export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) {
+export function SearchBar({
+  onSearch,
+  onNavigate,
+  matchCount,
+  message,
+  loading,
+}: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [isRegex, setIsRegex] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleSearch = () => {
-    if (query.trim()) {
-      onSearch(query.trim(), isRegex);
+    if (!query.trim()) {
+      setLocalError("请输入搜索内容");
+      return;
     }
+    setLocalError(null);
+    onSearch(query.trim(), isRegex);
   };
 
   return (
@@ -24,7 +37,10 @@ export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) 
         <input
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (localError) setLocalError(null);
+          }}
           placeholder="搜索(支持正则)..."
           className="flex-1 px-3 py-1.5 bg-transparent outline-none text-sm"
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
@@ -41,7 +57,7 @@ export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) 
           <Regex className="size-4" />
         </button>
       </div>
-      <Button size="sm" onClick={handleSearch} disabled={!query.trim()}>
+      <Button size="sm" onClick={handleSearch}>
         <Search className="size-4" />
       </Button>
       {matchCount > 0 && (
@@ -56,6 +72,19 @@ export function SearchBar({ onSearch, onNavigate, matchCount }: SearchBarProps) 
             <ArrowDown className="size-4" />
           </Button>
         </>
+      )}
+      {localError && (
+        <span className="text-xs text-destructive whitespace-nowrap">
+          {localError}
+        </span>
+      )}
+      {!localError && message && (
+        <span className="text-xs text-muted-foreground">{message}</span>
+      )}
+      {loading && (
+        <span className="text-xs text-muted-foreground whitespace-nowrap">
+          搜索中...
+        </span>
       )}
     </div>
   );

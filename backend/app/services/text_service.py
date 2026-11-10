@@ -58,6 +58,10 @@ def search(
     """搜索文本，返回所有匹配项的行号、列号和匹配文本。"""
     matches = []
 
+    # 空关键词直接返回，避免 line.find("") 原地循环
+    if not query:
+        return {"matches": matches}
+
     if regex:
         try:
             pattern = re.compile(query)
@@ -68,9 +72,11 @@ def search(
         for line_no, line in enumerate(f, start=1):
             if regex:
                 for m in pattern.finditer(line):
-                    matches.append(
-                        {"line": line_no, "col": m.start() + 1, "text": m.group()}
-                    )
+                    # 跳过零长度匹配（如 ^、a*），否则前端无法正确定位高亮
+                    if m.group():
+                        matches.append(
+                            {"line": line_no, "col": m.start() + 1, "text": m.group()}
+                        )
             else:
                 idx = 0
                 while True:

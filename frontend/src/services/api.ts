@@ -109,9 +109,11 @@ export async function getFileStats(id: string, encoding?: string): Promise<TextS
 /** 搜索文本 */
 export async function searchFile(
   id: string,
-  payload: SearchRequest
+  payload: SearchRequest,
+  encoding?: string
 ): Promise<SearchResult> {
-  return request<SearchResult>(`/file/${id}/search`, {
+  const params = encoding ? `?encoding=${encoding}` : "";
+  return request<SearchResult>(`/file/${id}/search${params}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

@@ -116,11 +116,11 @@ async def get_stats(file_id: str, encoding: str = "utf-8"):
 
 
 @router.post("/file/{file_id}/search")
-async def search(file_id: str, req: SearchRequest):
+async def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
     """搜索文本"""
     try:
         path = file_service.get_file_path(file_id)
-        result = text_service.search(path, req.query, req.regex)
+        result = text_service.search(path, req.query, req.regex, encoding)
         return SearchResult(**result)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))

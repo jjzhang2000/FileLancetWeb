@@ -7,18 +7,21 @@ import { HexViewer } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { SiteIntro } from "@/components/SiteIntro";
+import { SearchBar } from "@/components/SearchBar";
 import {
   getFileMeta,
   getFileText,
   getFileStats,
   getFileExif,
   detectEncoding,
+  searchFile,
 } from "@/services/api";
 import type {
   ExifEntry,
   FileInfo,
   FileUploadResponse,
   FileViewMode,
+  SearchMatch,
 } from "@/types";
 
 function isTextMime(mime: string): boolean {
@@ -67,6 +70,12 @@ export function MainPage() {
   const [txtChars, setTxtChars] = useState(0);
   const [previewTab, setPreviewTab] = useState<"source" | "preview">("source");
 
+  // 搜索状态
+  const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
+  const [activeMatch, setActiveMatch] = useState(0);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+
   // Image 状态
   const [exifEntries, setExifEntries] = useState<ExifEntry[]>([]);
 
@@ -83,6 +92,10 @@ export function MainPage() {
       setTxtChars(statsData.chars);
       setDetectedEnc(encData.encoding);
       setPreviewTab("source");
+      // 切换文件或编码后旧的搜索结果已失效
+      setSearchMatches([]);
+      setActiveMatch(0);
+      setSearchMessage(null);
     },
     []
   );
@@ -148,6 +161,44 @@ export function MainPage() {
     [fileInfo, loadTxtContent]
   );
 
+  const handleSearch = useCallback(
+    async (query: string, regex: boolean) => {
+      if (!fileInfo) return;
+      setSearching(true);
+      setSearchMessage(null);
+      try {
+        const result = await searchFile(
+          fileInfo.id,
+          { query, regex },
+          currentEncoding
+        );
+        setSearchMatches(result.matches);
+        setActiveMatch(0);
+        if (result.matches.length === 0) {
+          setSearchMessage("未找到匹配项");
+        }
+      } catch (e) {
+        setSearchMatches([]);
+        setSearchMessage(e instanceof Error ? e.message : "搜索失败");
+      } finally {
+        setSearching(false);
+      }
+    },
+    [fileInfo, currentEncoding]
+  );
+
+  const handleSearchNavigate = useCallback(
+    (direction: "prev" | "next") => {
+      if (searchMatches.length === 0) return;
+      setActiveMatch((prev) =>
+        direction === "next"
+          ? (prev + 1) % searchMatches.length
+          : (prev - 1 + searchMatches.length) % searchMatches.length
+      );
+    },
+    [searchMatches.length]
+  );
+
   // 左侧/顶部面板
   const filePanel = (
     <>
@@ -210,8 +261,23 @@ export function MainPage() {
                   onEncodingChange={handleEncodingChange}
                 />
               </div>
+              {previewTab === "source" && (
+                <div className="px-1">
+                  <SearchBar
+                    onSearch={handleSearch}
+                    onNavigate={handleSearchNavigate}
+                    matchCount={searchMatches.length}
+                    message={searchMessage}
+                    loading={searching}
+                  />
+                </div>
+              )}
               {previewTab === "source" || !isMdFile(fileInfo.filename) ? (
-                <TextPreview content={textContent} />
+                <TextPreview
+                  content={textContent}
+                  highlights={searchMatches}
+                  activeIndex={activeMatch}
+                />
               ) : (
                 <MarkdownPreview content={textContent} />
               )}
