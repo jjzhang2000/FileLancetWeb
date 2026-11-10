@@ -75,6 +75,22 @@ export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoPr
       { label: "大小", value: formatSize(info.size) },
       { label: "MIME", value: info.mime_type || "—" },
       {
+        label: "内容检测",
+        value: info.mime_type_detected || "无法识别",
+      },
+      ...(info.mime_mismatch
+        ? [
+            {
+              label: "类型告警",
+              value: (
+                <span className="text-amber-600 dark:text-amber-400">
+                  扩展名与内容不符
+                </span>
+              ),
+            },
+          ]
+        : []),
+      {
         label: "MD5",
         value: (
           <>

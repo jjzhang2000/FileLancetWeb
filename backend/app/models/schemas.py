@@ -10,6 +10,8 @@ class FileInfo(BaseModel):
     filename: str
     size: int
     mime_type: str = ""
+    mime_type_detected: str | None = None
+    mime_mismatch: bool = False
     md5: str = ""
     sha256: str = ""
 

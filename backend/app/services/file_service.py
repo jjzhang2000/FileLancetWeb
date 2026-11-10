@@ -4,11 +4,12 @@ import mimetypes
 import uuid
 from pathlib import Path
 
+import filetype
 import httpx
 
 from app.config import MAX_UPLOAD_BYTES, TEMP_DIR, UPLOAD_CHUNK_SIZE
 
-# 内存中的文件注册表：id -> {path, filename, size, mime_type}
+# 内存中的文件注册表：id -> {path, filename, size, mime_type, mime_type_detected, mime_mismatch}
 _file_registry: dict[str, dict] = {}
 
 
@@ -47,7 +48,7 @@ def save_upload(upload_file) -> dict:
         "id": file_id,
         "filename": upload_file.filename,
         "size": size,
-        "mime_type": _guess_mime(upload_file.filename),
+        **_detect_type_info(file_path, upload_file.filename),
     }
     _file_registry[file_id] = {**info, "path": file_path}
     return info
@@ -84,7 +85,7 @@ def download_from_url(url: str) -> dict:
         "id": file_id,
         "filename": filename,
         "size": len(content),
-        "mime_type": _guess_mime(filename),
+        **_detect_type_info(file_path, filename),
     }
     _file_registry[file_id] = {**info, "path": file_path}
     return info
@@ -107,12 +108,55 @@ def get_file_info(file_id: str) -> dict:
         "filename": entry["filename"],
         "size": entry["size"],
         "mime_type": entry["mime_type"],
+        "mime_type_detected": entry["mime_type_detected"],
+        "mime_mismatch": entry["mime_mismatch"],
     }
 
 
 def _guess_mime(filename: str) -> str:
     mime, _ = mimetypes.guess_type(filename)
     return mime or "application/octet-stream"
+
+
+def _detect_type_info(file_path: Path, filename: str) -> dict:
+    """按扩展名和文件头分别推断类型，并标记两者是否不符。"""
+    mime_type = _guess_mime(filename)
+    mime_detected = _detect_mime(file_path)
+    return {
+        "mime_type": mime_type,
+        "mime_type_detected": mime_detected,
+        "mime_mismatch": _is_mime_mismatch(mime_type, mime_detected),
+    }
+
+
+def _detect_mime(file_path: Path) -> str | None:
+    """读取文件头做内容级类型识别，只读开头一小段，不整文件入内存。"""
+    kind = filetype.guess(str(file_path))
+    if kind is not None:
+        return kind.mime
+
+    # filetype 不识别纯文本，用启发式兜底，便于发现「文本改成图片扩展名」这类伪装
+    with file_path.open("rb") as f:
+        head = f.read(8192)
+    if not head or b"\x00" in head:
+        return None
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return "text/plain"
+
+
+def _is_mime_mismatch(mime_type: str, mime_detected: str | None) -> bool:
+    """扩展名类型与内容类型是否不一致。"""
+    if not mime_detected or mime_type == "application/octet-stream":
+        return False
+    ext_major = mime_type.split("/")[0]
+    detected_major = mime_detected.split("/")[0]
+    if ext_major != detected_major:
+        return True
+    # 同属图片但具体格式不同（如 PNG 改名成 .jpg）也算不符
+    return ext_major == "image" and mime_type != mime_detected
 
 
 def get_file_size(file_id: str) -> int:

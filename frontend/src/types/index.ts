@@ -4,6 +4,10 @@ export interface FileInfo {
   filename: string;
   size: number;
   mime_type: string;
+  /** 按文件头检测出的 MIME，无法识别时为 null */
+  mime_type_detected?: string | null;
+  /** 扩展名推断类型与内容检测类型是否不符 */
+  mime_mismatch?: boolean;
   md5: string;
   sha256: string;
 }
