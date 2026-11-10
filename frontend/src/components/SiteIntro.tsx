@@ -63,7 +63,7 @@ export function SiteIntro() {
   const [blocks, setBlocks] = useState<Block[]>([]);
 
   useEffect(() => {
-    fetch("/about.md")
+    fetch(`${import.meta.env.BASE_URL}about.md`)
       .then((res) => res.text())
       .then((text) => setBlocks(parseMarkdown(text)));
   }, []);

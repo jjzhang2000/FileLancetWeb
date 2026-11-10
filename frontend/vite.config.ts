@@ -8,6 +8,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // https://vite.dev/config/
 export default defineConfig({
+  // 部署在子路径下，静态资源统一带该前缀
+  base: '/filelancet/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
