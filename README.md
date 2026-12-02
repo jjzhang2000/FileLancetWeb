@@ -43,7 +43,7 @@ cd frontend
 npm run build          # 产出 dist/
 ```
 
-将 `dist/` 目录部署到任意静态文件服务器（Nginx、Caddy 等）。需配置反向代理，将 `/api` 请求转发到后端。
+构建产物固定部署在 `/filelancet/` 子路径下（`vite.config.ts` 中 `base: '/filelancet/'`），需把 `dist/` 映射到该路径，并把 `/api` 反向代理到后端。若希望部署在根路径，需先把 `base` 改成 `'/'` 再重新构建。
 
 **Nginx 示例：**
 
@@ -51,19 +51,24 @@ npm run build          # 产出 dist/
 server {
     listen 80;
     server_name your-domain.com;
-    root /path/to/frontend/dist;
-    index index.html;
+
+    location = / {
+        return 302 /filelancet/;
+    }
+
+    location /filelancet/ {
+        alias /path/to/frontend/dist/;
+        try_files $uri $uri/ /filelancet/index.html;
+    }
 
     location /api/ {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
     }
-
-    location / {
-        try_files $uri /index.html;
-    }
 }
 ```
+
+完整的服务器部署、备案与加固清单见 [部署文档](.trae/documents/deployment.md)。
 
 ### 后端
 
