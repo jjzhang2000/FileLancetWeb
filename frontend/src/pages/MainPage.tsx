@@ -325,6 +325,16 @@ export function MainPage() {
           <SiteIntro />
         </div>
       </div>
+      <footer className="mt-auto px-6 py-4 text-center text-xs text-muted-foreground">
+        <a
+          href="https://beian.miit.gov.cn/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hover:text-foreground transition-colors"
+        >
+          沪ICP备2026063802号-1
+        </a>
+      </footer>
     </div>
   );
 }
