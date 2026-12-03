@@ -302,6 +302,7 @@ export function MainPage() {
         <h1 className="text-lg font-semibold tracking-tight">
           File Lancet - 文件分析与预览
         </h1>
+        <p className="text-xs text-muted-foreground">v0.1.0</p>
       </header>
       <div className={`flex flex-col p-4 gap-3 ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
         <div
