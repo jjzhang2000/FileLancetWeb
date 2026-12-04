@@ -87,3 +87,7 @@ class JpegSegment(BaseModel):
 class JpegStructure(BaseModel):
     file_size: int
     segments: list[JpegSegment]
+
+
+class SiteStats(BaseModel):
+    analyzed_files: int

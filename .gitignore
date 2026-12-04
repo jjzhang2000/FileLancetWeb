@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Runtime data (site stats counters)
+backend/data/
+
 # Build output
 dist/
 build/

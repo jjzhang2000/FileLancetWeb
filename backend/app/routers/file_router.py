@@ -14,11 +14,19 @@ from app.models.schemas import (
     JpegStructure,
     SearchRequest,
     SearchResult,
+    SiteStats,
     TextContent,
     TextStats,
     URLRequest,
 )
-from app.services import binary_service, file_service, image_service, jpeg_structure, text_service
+from app.services import (
+    binary_service,
+    file_service,
+    image_service,
+    jpeg_structure,
+    stats_service,
+    text_service,
+)
 
 router = APIRouter(tags=["file"])
 
@@ -28,6 +36,7 @@ async def upload_file(file: UploadFile = File(...)):
     """上传文件"""
     try:
         info = file_service.save_upload(file)
+        stats_service.increment_analyzed_files()
         return FileUploadResponse(**info)
     except file_service.FileTooLargeError:
         raise HTTPException(
@@ -55,6 +64,7 @@ async def load_from_url(req: URLRequest):
         )
     try:
         info = file_service.download_from_url(req.url)
+        stats_service.increment_analyzed_files()
         return FileUploadResponse(**info)
     except httpx.HTTPStatusError as e:
         raise HTTPException(
@@ -64,6 +74,12 @@ async def load_from_url(req: URLRequest):
         raise HTTPException(status_code=502, detail=f"下载失败: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/stats")
+async def get_site_stats():
+    """获取站点累计统计"""
+    return SiteStats(analyzed_files=stats_service.get_analyzed_files())
 
 
 @router.get("/file/{file_id}/meta")

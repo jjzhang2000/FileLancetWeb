@@ -100,3 +100,9 @@ export interface JpegStructure {
   file_size: number;
   segments: JpegSegment[];
 }
+
+/** 站点累计统计 */
+export interface SiteStats {
+  /** 上线以来累计分析的文件数 */
+  analyzed_files: number;
+}

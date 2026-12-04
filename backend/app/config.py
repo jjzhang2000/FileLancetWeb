@@ -7,6 +7,11 @@ from pathlib import Path
 # 临时文件存储目录（会话级别，进程退出后由系统清理）
 TEMP_DIR = Path(tempfile.gettempdir()) / "filelancetweb"
 
+# 持久化数据目录（统计计数等，重启不丢）
+DATA_DIR = Path(
+    os.getenv("FLL_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data"))
+)
+
 # Hex 分页默认值
 HEX_PAGE_SIZE = 256
 

@@ -9,6 +9,7 @@ import { ImageViewer } from "@/components/ImageViewer";
 import { SiteIntro } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
 import {
+  FILE_ANALYZED_EVENT,
   getFileMeta,
   getFileText,
   getFileStats,
@@ -102,6 +103,8 @@ export function MainPage() {
 
   const handleFileLoaded = useCallback(
     async (response: FileUploadResponse) => {
+      // 后端已完成分析计数，通知累计计数器刷新
+      window.dispatchEvent(new Event(FILE_ANALYZED_EVENT));
       setLoading(true);
       try {
         const meta = await getFileMeta(response.id);
@@ -299,10 +302,12 @@ export function MainPage() {
   return (
     <div className="min-h-dvh flex flex-col bg-background text-foreground">
       <header className={`flex-shrink-0 px-6 py-2 text-center ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
-        <h1 className="text-lg font-semibold tracking-tight">
-          File Lancet - 文件分析与预览
-        </h1>
-        <p className="text-xs text-muted-foreground">v0.1.0</p>
+        <div className="inline-block text-left">
+          <h1 className="text-lg font-semibold tracking-tight">
+            File Lancet - 文件分析与预览
+          </h1>
+          <p className="text-xs text-muted-foreground">v0.1.0</p>
+        </div>
       </header>
       <div className={`flex flex-col p-4 gap-3 ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
         <div

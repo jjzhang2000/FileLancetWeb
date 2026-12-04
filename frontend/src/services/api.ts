@@ -10,9 +10,13 @@ import type {
   URLRequest,
   ExifData,
   JpegStructure,
+  SiteStats,
 } from "../types";
 
 const BASE_URL = "/api";
+
+/** 成功分析一个文件后派发的全局事件，用于刷新累计计数 */
+export const FILE_ANALYZED_EVENT = "filelancet:file-analyzed";
 
 /** 单文件上传上限（与后端 MAX_UPLOAD_BYTES 保持一致） */
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -133,6 +137,11 @@ export async function getFileExif(id: string): Promise<ExifData> {
 /** 获取 JPEG 文件结构 */
 export async function getJpegStructure(id: string): Promise<JpegStructure> {
   return request<JpegStructure>(`/file/${id}/jpeg-structure`);
+}
+
+/** 获取站点累计统计 */
+export async function getSiteStats(): Promise<SiteStats> {
+  return request<SiteStats>("/stats");
 }
 
 /** 健康检查 */

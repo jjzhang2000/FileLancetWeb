@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FILE_ANALYZED_EVENT, getSiteStats } from "@/services/api";
 
 interface Block {
   type: "h1" | "h2" | "h3" | "p" | "li" | "ul";
@@ -61,6 +62,7 @@ function renderInline(text: string): React.ReactNode {
 
 export function SiteIntro() {
   const [blocks, setBlocks] = useState<Block[]>([]);
+  const [analyzedFiles, setAnalyzedFiles] = useState<number | null>(null);
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}about.md`)
@@ -68,7 +70,21 @@ export function SiteIntro() {
       .then((text) => setBlocks(parseMarkdown(text)));
   }, []);
 
-  if (blocks.length === 0) return null;
+  // 加载累计分析计数，并在新文件分析完成后刷新
+  useEffect(() => {
+    const loadStats = () => {
+      getSiteStats()
+        .then((stats) => setAnalyzedFiles(stats.analyzed_files))
+        .catch(() => {
+          // 统计接口不可用时保持原值
+        });
+    };
+    loadStats();
+    window.addEventListener(FILE_ANALYZED_EVENT, loadStats);
+    return () => window.removeEventListener(FILE_ANALYZED_EVENT, loadStats);
+  }, []);
+
+  if (blocks.length === 0 && analyzedFiles === null) return null;
 
   return (
     <div className="p-4 space-y-3 text-sm">
@@ -112,6 +128,13 @@ export function SiteIntro() {
             return null;
         }
       })}
+      {analyzedFiles !== null && (
+        <p className="text-xs text-[hsl(0,0%,45%,0.75)] border-t border-foreground/10 pt-2">
+          自上线以来，本站已累计分析{" "}
+          <span className="font-semibold">{analyzedFiles.toLocaleString()}</span>{" "}
+          个文件
+        </p>
+      )}
     </div>
   );
 }
