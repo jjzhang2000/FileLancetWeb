@@ -3,14 +3,13 @@
 ## 支持的文件格式
 
 ### 图片
-- JPG / JPEG / PNG / WebP / GIF / TIFF / TIF / HEIC / HEIF
-- RAW：CR2 / NEF / ARW / DNG / ORF / RW2 / RAF / PEF
+- JPG / JPEG
 
 ### Markdown
 - MD
 
 ### 纯文本
-- TXT / JSON / XML
+- TXT / JSON / XML / HTML / CSS / JS
 
 ## 免责声明
 - 本站仅供个人为学习与研究目的免费使用。

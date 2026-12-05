@@ -131,7 +131,7 @@ export function SiteIntro() {
       {analyzedFiles !== null && (
         <p className="text-xs text-[hsl(0,0%,45%,0.75)] border-t border-foreground/10 pt-2">
           自上线以来，本站已累计分析{" "}
-          <span className="font-semibold">{analyzedFiles.toLocaleString()}</span>{" "}
+          <span className="text-base font-bold">{analyzedFiles.toLocaleString()}</span>{" "}
           个文件
         </p>
       )}
