@@ -1,9 +1,10 @@
 # FileLancetWeb 生产部署记录（artozi.com）
 
-> 更新时间：2026-12-02
+> 更新时间：2026-12-12
 > 状态：已上线，HTTPS 正常，8080 已关闭
 > 对外入口：`https://artozi.com/filelancet/`
 > ICP 备案号：`沪ICP备2026063802号-1`
+> 公安备案号：`沪公网安备31010702011005号`
 
 ---
 
@@ -58,9 +59,9 @@ Nginx 1.24.0
 └── venv/                            # Python 3.12.3 / uvicorn 0.54.0
 
 /var/www/filelancet/
-├── dist/                            # 当前前端产物
-└── dist.old-20261202-icp/           # 加 ICP 页脚前的旧产物
+└── dist/                            # 当前前端产物（不保留 dist.old 备份）
 
+/var/www/artozi/                     # 独立站点静态文件（index.html、assets、favicon）
 /var/www/certbot/.well-known/acme-challenge/   # certbot webroot
 
 /etc/nginx/sites-available/
@@ -72,6 +73,10 @@ Nginx 1.24.0
 └── artozi.com.conf -> ../sites-available/artozi.com.conf
 
 /etc/systemd/system/filelancet-backend.service
+/usr/local/sbin/filelancet-backup.sh
+/etc/systemd/system/filelancet-backup.service
+/etc/systemd/system/filelancet-backup.timer
+/var/backups/filelancet/            # 每日全站备份，保留最近 3 份
 /etc/filelancet/backend.env
 /etc/tmpfiles.d/filelancet.conf
 /etc/letsencrypt/live/artozi.com/              # 证书
@@ -369,9 +374,9 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      518 B
-dist/assets/index-O6sN8T4Q.js       371105 B
-dist/assets/index-DwvXHVns.css       22319 B
-dist/about.md                        2116 B
+dist/assets/index-BeuF4H4S.js       372228 B
+dist/assets/index-CScLOQTM.css       22941 B
+dist/about.md                         654 B
 dist/favicon.svg / icons.svg
 ```
 
@@ -382,11 +387,9 @@ workbench upload .\filelancet-dist-YYYYMMDD.tar.gz /tmp/filelancet-dist-YYYYMMDD
   -i 0974f4e307e54fd9aa23dd73390fdf03 --region cn-shanghai
 ```
 
-服务器上：
+服务器上（不保留旧产物备份，`dist.old` 仅作替换瞬间的回滚点，线上验证通过后删除）：
 
 ```bash
-sudo mkdir -p /root/filelancet-frontend-backup-$(date +%Y%m%d)
-sudo cp -a /var/www/filelancet/dist /root/filelancet-frontend-backup-$(date +%Y%m%d)/dist.before
 sudo rm -rf /var/www/filelancet/dist.new
 sudo mkdir -p /var/www/filelancet/dist.new
 sudo tar -xzf /tmp/filelancet-dist-YYYYMMDD.tar.gz -C /var/www/filelancet/dist.new
@@ -395,23 +398,39 @@ sudo rm -rf /var/www/filelancet/dist.old
 sudo mv /var/www/filelancet/dist /var/www/filelancet/dist.old
 sudo mv /var/www/filelancet/dist.new /var/www/filelancet/dist
 sudo systemctl reload nginx
+# 公网验证页面、静态资源与页脚均正常后再执行：
+sudo rm -rf /var/www/filelancet/dist.old
 ```
 
-> 当前服务器上没有 Node，前端一律本地构建后上传。
+> 当前服务器上没有 Node，前端一律本地构建后上传。服务器不保留前端产物备份，需要回滚时从每日全站备份恢复（见 12.5）。
 
-### 8.3 ICP 页脚
+### 8.3 页脚备案信息
 
-页脚在 `frontend/src/pages/MainPage.tsx`：
+页脚在 `frontend/src/pages/MainPage.tsx`，同时含 ICP 备案与公安备案，徽标走站点根路径：
 
 ```tsx
-<footer className="mt-auto px-6 py-4 text-center text-xs text-muted-foreground">
+<footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
   <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
     沪ICP备2026063802号-1
+  </a>
+  <a
+    href="https://beian.mps.gov.cn/#/query/webSearch?code=31010702011005"
+    target="_blank"
+    rel="noopener noreferrer"
+    className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+  >
+    <img src="/assets/police-badge.png" alt="公安备案" className="h-4 w-auto" />
+    沪公网安备31010702011005号
   </a>
 </footer>
 ```
 
-已随 2026-12-02 构建上线。公安备案号如后续通过，需要另加一行。
+要点：
+
+- ICP 备案号随 2026-12-02 构建上线；公安备案号（`沪公网安备31010702011005号`）随 2026-12-12 构建上线。
+- 徽标**不在前端产物里**，由站点根路径提供：`/var/www/artozi/assets/police-badge.png`（11143 B，`location /` → `root /var/www/artozi`）。
+- 因此 `img src` 必须写成站点根路径 `/assets/police-badge.png`。写成相对路径 `assets/...` 会被解析成 `/filelancet/assets/...`（那是 Vite 产物目录），直接 404。
+- 前端部署在 `/filelancet/` 子路径，`vite base` 只改写构建期导入的资源，字符串里的绝对路径保持原样，无需特殊处理。
 
 ---
 
@@ -482,15 +501,103 @@ curl -s https://artozi.com/api/health      # {"status":"ok"}
 
 ## 十二、备份与回滚
 
-### 12.1 现有备份
+### 12.1 每日全站备份（systemd timer）
+
+| 项 | 值 |
+|---|---|
+| 脚本 | `/usr/local/sbin/filelancet-backup.sh`（root:root，700） |
+| 服务 | `/etc/systemd/system/filelancet-backup.service`（oneshot） |
+| 定时器 | `/etc/systemd/system/filelancet-backup.timer`，每天 03:30（服务器时区 Asia/Shanghai），`Persistent=true` |
+| 备份目录 | `/var/backups/filelancet`（root:root，700） |
+| 文件名 | `filelancet-backup-YYYYmmdd-HHMMSS.tar.gz`（600） |
+| 保留策略 | 只保留最近 3 份，成功生成新包后自动清理旧包 |
+| 并发保护 | `flock`，重叠执行直接退出 |
+
+备份范围：
+
+- `/etc/nginx`
+- `/etc/letsencrypt`（含 `live`、`archive`、`renewal`、`renewal-hooks`、账号）
+- `/var/www/artozi`
+- `/var/www/filelancet/dist`
+- `/srv/filelancet`（后端代码；**排除 `venv`**）
+- `/etc/filelancet`（含 `backend.env`）
+- `/etc/systemd/system/filelancet-backend.service`
+- `/etc/systemd/system/filelancet-backup.service` / `.timer`
+- `/etc/tmpfiles.d/filelancet.conf`
+
+排除项：`/srv/filelancet/venv`、`__pycache__`、`*.pyc`、`.pytest_cache`。
+
+手动执行与检查：
+
+```bash
+sudo systemctl start filelancet-backup.service
+sudo systemctl status filelancet-backup.service --no-pager
+sudo journalctl -u filelancet-backup.service -n 30 --no-pager
+sudo ls -lh /var/backups/filelancet
+systemctl list-timers filelancet-backup.timer
+```
+
+> 备份包含 TLS 私钥和 `backend.env`，目录与压缩包均为 root-only，禁止放到共享目录或公开对象存储。
+
+### 12.2 从每日备份恢复
+
+1. 选择备份并检查内容：
+
+   ```bash
+   sudo tar -tzf /var/backups/filelancet/filelancet-backup-YYYYmmdd-HHMMSS.tar.gz | head
+   ```
+
+2. 停后端，避免恢复期间写入：
+
+   ```bash
+   sudo systemctl stop filelancet-backend
+   ```
+
+3. 解压到根目录（覆盖前建议先备份当前状态）：
+
+   ```bash
+   sudo tar -xzf /var/backups/filelancet/filelancet-backup-YYYYmmdd-HHMMSS.tar.gz -C /
+   ```
+
+4. **重建 venv**（备份未包含，约 85MB）：
+
+   ```bash
+   sudo rm -rf /srv/filelancet/venv
+   sudo python3 -m venv /srv/filelancet/venv
+   sudo /srv/filelancet/venv/bin/pip install -r /srv/filelancet/app/backend/requirements.txt
+   sudo chown -R www-data:www-data /srv/filelancet/venv
+   ```
+
+5. 重建临时目录配置并重载：
+
+   ```bash
+   sudo systemd-tmpfiles --create /etc/tmpfiles.d/filelancet.conf
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now filelancet-backend
+   sudo nginx -t
+   sudo systemctl reload nginx
+   ```
+
+6. 验证：
+
+   ```bash
+   curl -s http://127.0.0.1:8000/api/health
+   curl -k -sS -o /dev/null -w '%{http_code}\n' --resolve artozi.com:443:127.0.0.1 https://artozi.com/filelancet/
+   sudo certbot certificates
+   systemctl is-active nginx filelancet-backend certbot.timer
+   ```
+
+> 恢复后确认 `/etc/letsencrypt` 权限未被放宽，`privkey.pem` 目标文件应为 `600 root:root`。
+
+### 12.3 历史手工备份
 
 | 路径 | 内容 |
 |---|---|
 | `/root/artozi-https-backup-20261201-2345/` | 改动前 nginx 配置、bootstrap、`filelancet.conf`、`nginx -T`、哈希 |
-| `/root/filelancet-frontend-backup-20261202/dist.before-icp` | 加 ICP 页脚前的前端产物 |
-| `/var/www/filelancet/dist.old-20261202-icp` | 线上旧前端目录 |
+| `/root/filelancet-frontend-backup-20261202/dist.before-icp` | 加 ICP 页脚前的前端产物（**已清理**，服务器不再保留前端产物备份） |
+| `/var/www/filelancet/dist.old-20261202-icp` | 线上旧前端目录（**已清理**） |
 
-### 12.2 回滚 HTTPS 到「仅 IP:8080」
+### 12.4 回滚 HTTPS 到「仅 IP:8080」
 
 ```bash
 sudo rm -f /etc/nginx/sites-enabled/artozi.com.conf
@@ -502,17 +609,20 @@ sudo nginx -t && sudo systemctl reload nginx
 
 注意：8080 防火墙规则已删除，回滚后还需在控制台重新放行 8080 才能从公网访问。
 
-### 12.3 回滚前端
+### 12.5 回滚前端
+
+服务器**不保留**前端产物备份（`dist.old` 类目录发布验证通过后即删除），回滚一律走每日全站备份：
 
 ```bash
-sudo rm -rf /var/www/filelancet/dist
-sudo mv /var/www/filelancet/dist.old-20261202-icp /var/www/filelancet/dist
+sudo tar -tzf /var/backups/filelancet/filelancet-backup-YYYYmmdd-HHMMSS.tar.gz | grep 'var/www/filelancet/dist' | head
+sudo tar -xzf /var/backups/filelancet/filelancet-backup-YYYYmmdd-HHMMSS.tar.gz \
+  -C / var/www/filelancet/dist
 sudo systemctl reload nginx
 ```
 
-或从 `/root/filelancet-frontend-backup-20261202/dist.before-icp` 恢复。
+> 备份包内路径以 `/` 为根（成员为 `var/www/filelancet/dist/...`），解压即覆盖当前产物。建议先用 `systemctl start filelancet-backup.service` 生成一份当前状态备份再操作。
 
-### 12.4 证书
+### 12.6 证书
 
 证书文件保留不影响回滚；不要删除 `/etc/letsencrypt`，否则会丢失自动续期配置。
 
@@ -520,7 +630,7 @@ sudo systemctl reload nginx
 
 ## 十三、运维注意事项
 
-1. **ICP 页脚已上线**；公安备案号如已通过，需要另行加到页脚。
+1. **页脚已含 ICP 备案与公安备案**（`沪ICP备2026063802号-1`、`沪公网安备31010702011005号`），均已上线；公安徽标取站点根路径 `/assets/police-badge.png`，来源是 `/var/www/artozi/assets/`，不在 `/var/www/filelancet/dist` 内，迁移或清理根站点静态目录时不要误删。
 2. **Let's Encrypt 不再保存账号邮箱**，`update_account` 显示成功但 `show_account` 为 `none`，属平台行为；续期不受影响，到期提醒需外部监控。
 3. 后端单 worker，重启后已上传文件 ID 失效，属预期。
 4. 上传上限 100MB，Nginx 105m；匿名上传存在占盘风险，tmpfiles 每天清 1 天前文件。
@@ -528,6 +638,7 @@ sudo systemctl reload nginx
 6. 服务器无 Node、无 Docker；前端本地构建。
 7. 内存 1.6 GiB，编译/大文件处理注意内存；已有 2 GiB swap。
 8. SSH 22 保留，未改动。
+9. 每天 03:30 自动全站备份到 `/var/backups/filelancet`，只保留最近 3 份；备份含 TLS 私钥与 `backend.env`，仅 root 可读。
 
 ---
 
@@ -539,3 +650,5 @@ sudo systemctl reload nginx
 | 2026-12-02 | 页脚加入 ICP 备案号并部署；停用 nginx 8080；控制台删除 8080 防火墙规则 |
 | 2026-12-02 | 执行 `certbot update_account` 设置联系邮箱；确认 Let's Encrypt 已不再保存账号邮箱 |
 | 2026-12-02 | 按线上实际状态重写本文档 |
+| 2026-12-12 | 增加每日 03:30 全站备份（systemd timer），保留最近 3 份；完成首次手动备份与恢复抽检 |
+| 2026-12-12 | 页脚新增公安备案号与徽标（`沪公网安备31010702011005号`，徽标引用站点根路径 `/assets/police-badge.png`）并部署上线；本次前端替换未在服务器保留产物备份 |
