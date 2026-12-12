@@ -331,7 +331,7 @@ export function MainPage() {
           <SiteIntro />
         </div>
       </div>
-      <footer className="mt-auto px-6 py-4 text-center text-xs text-muted-foreground">
+      <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         <a
           href="https://beian.miit.gov.cn/"
           target="_blank"
@@ -339,6 +339,19 @@ export function MainPage() {
           className="hover:text-foreground transition-colors"
         >
           沪ICP备2026063802号-1
+        </a>
+        <a
+          href="https://beian.mps.gov.cn/#/query/webSearch?code=31010702011005"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+        >
+          <img
+            src="/assets/police-badge.png"
+            alt="公安备案"
+            className="h-4 w-auto"
+          />
+          沪公网安备31010702011005号
         </a>
       </footer>
     </div>
