@@ -33,7 +33,7 @@ export function SearchBar({
 
   return (
     <div className="flex items-center gap-2 text-sm">
-      <div className="flex items-center border rounded-md overflow-hidden flex-1">
+      <div className="flex items-center border border-border rounded-lg bg-card overflow-hidden flex-1">
         <input
           type="text"
           value={query}
@@ -48,7 +48,7 @@ export function SearchBar({
         <button
           className={`px-2 py-1.5 text-xs transition-colors ${
             isRegex
-              ? "bg-primary/10 text-primary"
+              ? "bg-accent text-accent-foreground"
               : "text-muted-foreground hover:text-foreground"
           }`}
           onClick={() => setIsRegex(!isRegex)}

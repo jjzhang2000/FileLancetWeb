@@ -87,30 +87,30 @@ export function SiteIntro() {
   if (blocks.length === 0 && analyzedFiles === null) return null;
 
   return (
-    <div className="p-4 space-y-3 text-sm">
+    <div className="rounded-2xl border border-border bg-card shadow-panel p-6 space-y-3 text-sm">
       {blocks.map((block, i) => {
         switch (block.type) {
           case "h1":
             return (
-              <h1 key={i} className="text-lg font-semibold text-[hsl(0,0%,45%,0.75)]">
+              <h1 key={i} className="text-lg font-semibold text-foreground">
                 {renderInline(block.content || "")}
               </h1>
             );
           case "h2":
             return (
-              <h2 key={i} className="text-base font-semibold mt-4 mb-1 border-b border-foreground/20 pb-1 text-[hsl(0,0%,45%,0.75)]">
+              <h2 key={i} className="text-base font-semibold mt-4 mb-1 border-b border-border pb-1 text-foreground">
                 {renderInline(block.content || "")}
               </h2>
             );
           case "h3":
             return (
-              <h3 key={i} className="text-sm font-semibold text-[hsl(0,0%,45%,0.75)]">
+              <h3 key={i} className="text-sm font-semibold text-foreground">
                 {renderInline(block.content || "")}
               </h3>
             );
           case "p":
             return (
-              <p key={i} className="text-[hsl(0,0%,45%,0.75)] leading-relaxed">
+              <p key={i} className="text-muted-foreground leading-relaxed">
                 {renderInline(block.content || "")}
               </p>
             );
@@ -118,7 +118,7 @@ export function SiteIntro() {
             return (
               <ul key={i} className="space-y-1 pl-4">
                 {block.children?.map((li, j) => (
-                  <li key={j} className="text-[hsl(0,0%,45%,0.75)] list-disc">
+                  <li key={j} className="text-muted-foreground list-disc">
                     {renderInline(li.content || "")}
                   </li>
                 ))}
@@ -129,9 +129,9 @@ export function SiteIntro() {
         }
       })}
       {analyzedFiles !== null && (
-        <p className="text-xs text-[hsl(0,0%,45%,0.75)] border-t border-foreground/10 pt-2">
+        <p className="text-xs text-muted-foreground border-t border-border pt-2">
           自上线以来，本站已累计分析{" "}
-          <span className="text-base font-bold">{analyzedFiles.toLocaleString()}</span>{" "}
+          <span className="text-base font-bold text-accent-foreground">{analyzedFiles.toLocaleString()}</span>{" "}
           个文件
         </p>
       )}

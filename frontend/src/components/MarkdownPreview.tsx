@@ -28,7 +28,7 @@ const components: Components = {
     <li className="text-sm">{children}</li>
   ),
   a: ({ href, children }) => (
-    <a href={href} className="text-blue-600 dark:text-blue-400 underline" target="_blank" rel="noopener noreferrer">
+    <a href={href} className="text-primary underline underline-offset-2 hover:text-accent-foreground" target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   ),
@@ -76,7 +76,7 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
   }
 
   return (
-    <div className="border rounded-lg overflow-auto h-[400px] bg-background">
+    <div className="border border-border rounded-2xl shadow-panel overflow-auto h-[400px] bg-card">
       <div className="p-4 text-sm leading-relaxed">
         <Markdown components={components}>{content}</Markdown>
       </div>

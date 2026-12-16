@@ -6,7 +6,7 @@ interface TextStatisticsProps {
 
 export function TextStatistics({ stats }: TextStatisticsProps) {
   return (
-    <div className="flex gap-6 text-sm border rounded-lg p-3 bg-muted/20">
+    <div className="flex gap-6 text-sm border border-border rounded-2xl p-3 bg-card">
       <div>
         <span className="text-muted-foreground">行数</span>
         <p className="font-semibold">{stats.lines.toLocaleString()}</p>

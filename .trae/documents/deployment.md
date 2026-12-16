@@ -373,12 +373,17 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 当前线上产物（每次构建 hash 会变）：
 
 ```
-dist/index.html                      518 B
-dist/assets/index-BeuF4H4S.js       372228 B
-dist/assets/index-CScLOQTM.css       22941 B
+dist/index.html                      600 B
+dist/assets/index-BEKwEa-n.js       372791 B
+dist/assets/index-BJc5WiSp.css       27977 B
+dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
 dist/about.md                         654 B
-dist/favicon.svg / icons.svg
+dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
+dist/favicon.svg                      577 B   # 过渡保留
+dist/icons.svg                       5031 B
 ```
+
+> Material Symbols（仅 `quick_reference` 子集）已自托管：源文件位于 `frontend/src/assets/fonts/material-symbols-outlined.woff2`，构建时由 Vite 输出到 `dist/assets/`，运行时不再请求 `fonts.googleapis.com` / `fonts.gstatic.com`。
 
 ### 8.2 上传与原子替换
 
@@ -652,3 +657,5 @@ sudo systemctl reload nginx
 | 2026-12-02 | 按线上实际状态重写本文档 |
 | 2026-12-12 | 增加每日 03:30 全站备份（systemd timer），保留最近 3 份；完成首次手动备份与恢复抽检 |
 | 2026-12-12 | 页脚新增公安备案号与徽标（`沪公网安备31010702011005号`，徽标引用站点根路径 `/assets/police-badge.png`）并部署上线；本次前端替换未在服务器保留产物备份 |
+| 2026-12-16 | 前端改为 artozi 风格深色主题；新增 Material Symbols `quick_reference` logo 与粉色 favicon；图标字体改为站内自托管，移除 Google Fonts 运行时依赖；重新构建部署，未在服务器保留产物备份 |
+| 2026-12-16 | logo 放大到与标题两行文字等高（48px，垂直居中）；favicon 改用带版本的文件名 `favicon-quick-reference.svg` 以绕过浏览器 favicon 缓存；重新构建部署，未在服务器保留产物备份 |

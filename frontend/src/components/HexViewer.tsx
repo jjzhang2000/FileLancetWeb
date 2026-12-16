@@ -104,12 +104,12 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
       </div>
 
       {/* Hex 表格 */}
-      <div className="border rounded-lg overflow-auto font-mono text-sm bg-background">
+      <div className="border border-border rounded-2xl bg-card shadow-panel overflow-auto font-mono text-sm">
         <table className="w-full border-collapse">
           <tbody>
             {rows.map((row, rowIdx) => (
               <tr key={rowIdx} className="hover:bg-muted/30">
-                <td className="text-muted-foreground select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/20 text-right">
+                <td className="text-faint select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/40 text-right">
                   {(offset + rowIdx * BYTES_PER_ROW)
                     .toString(16)
                     .padStart(8, "0")}

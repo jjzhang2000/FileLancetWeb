@@ -32,8 +32,8 @@ export function TextPreview({
   });
 
   return (
-    <div className="border rounded-lg overflow-hidden">
-      <div className="font-mono text-sm bg-background overflow-auto h-[400px]">
+    <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
+      <div className="font-mono text-sm overflow-auto h-[400px]">
         <table className="w-full border-collapse">
           <tbody>
             {lines.map((line, i) => {
@@ -44,7 +44,7 @@ export function TextPreview({
                   key={lineNo}
                   className="hover:bg-muted/30"
                 >
-                  <td className="text-right text-muted-foreground select-none px-2 py-0.5 border-r align-top w-12 whitespace-nowrap bg-muted/20">
+                  <td className="text-right text-faint select-none px-2 py-0.5 border-r align-top w-12 whitespace-nowrap bg-muted/40">
                     {lineNo}
                   </td>
                   <td className="px-3 py-0.5 whitespace-pre-wrap break-all align-top">
@@ -87,7 +87,7 @@ function renderLineWithHighlights(
       <mark
         key={h.idx}
         className={`rounded-sm ${
-          isActive ? "bg-orange-400 text-white" : "bg-yellow-200 dark:bg-yellow-800"
+          isActive ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground"
         }`}
       >
         {line.slice(start, start + h.text.length)}

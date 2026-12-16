@@ -58,10 +58,10 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
     <div className="space-y-4">
       {/* 拖拽上传区域 */}
       <div
-        className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+        className={`border-2 border-dashed rounded-2xl p-6 text-center transition-colors ${
           isDragging
-            ? "border-primary bg-primary/5"
-            : "border-muted-foreground/25 hover:border-muted-foreground/50"
+            ? "border-primary bg-accent"
+            : "border-border bg-card hover:border-muted-foreground/40"
         }`}
         onDragOver={(e) => {
           e.preventDefault();

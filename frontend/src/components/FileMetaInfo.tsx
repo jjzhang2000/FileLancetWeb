@@ -25,7 +25,7 @@ function CopyButton({ value }: { value: string }) {
       title="复制"
     >
       {copied ? (
-        <Check className="size-3 text-green-500" />
+        <Check className="size-3 text-emerald-400" />
       ) : (
         <Copy className="size-3 text-muted-foreground" />
       )}
@@ -83,7 +83,7 @@ export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoPr
             {
               label: "类型告警",
               value: (
-                <span className="text-amber-600 dark:text-amber-400">
+                <span className="text-amber-300">
                   扩展名与内容不符
                 </span>
               ),
@@ -159,7 +159,7 @@ export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoPr
     setCollapsed((prev) => ({ ...prev, [name]: !prev[name] }));
 
   return (
-    <div className="border rounded-lg p-3 max-h-[50vh] overflow-y-auto">
+    <div className="border border-border rounded-2xl bg-card shadow-panel p-4 max-h-[50vh] overflow-y-auto">
       {sections.map((section) => {
         const isCollapsed = collapsed[section.name] ?? false;
         return (

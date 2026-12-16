@@ -228,7 +228,7 @@ export function MainPage() {
       }`}
     >
       {!fileInfo ? (
-        <div className="border rounded-lg bg-muted/20 flex-1" />
+        <div className="border border-border rounded-2xl bg-card shadow-panel flex-1" />
       ) : (
         <>
           {viewMode === "txt" && (
@@ -238,7 +238,7 @@ export function MainPage() {
                   <button
                     className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
                       previewTab === "source"
-                        ? "border-foreground"
+                        ? "border-primary"
                         : "border-transparent text-muted-foreground"
                     }`}
                     onClick={() => setPreviewTab("source")}
@@ -249,7 +249,7 @@ export function MainPage() {
                     <button
                       className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
                         previewTab === "preview"
-                          ? "border-foreground"
+                          ? "border-primary"
                           : "border-transparent text-muted-foreground"
                       }`}
                       onClick={() => setPreviewTab("preview")}
@@ -300,13 +300,24 @@ export function MainPage() {
   );
 
   return (
-    <div className="min-h-dvh flex flex-col bg-background text-foreground">
-      <header className={`flex-shrink-0 px-6 py-2 text-center ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
-        <div className="inline-block text-left">
-          <h1 className="text-lg font-semibold tracking-tight">
-            File Lancet - 文件分析与预览
-          </h1>
-          <p className="text-xs text-muted-foreground">v0.1.0</p>
+    <div className="min-h-dvh flex flex-col text-foreground">
+      <header className="flex-shrink-0 border-b border-border bg-background/60 backdrop-blur-xl">
+        <div className={`px-6 py-2 text-center ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
+          <div className="inline-flex items-center gap-3 text-left">
+            <span
+              className="material-symbols-outlined shrink-0 text-primary"
+              style={{ fontSize: 48, lineHeight: 1 }}
+              aria-hidden="true"
+            >
+              quick_reference
+            </span>
+            <div>
+              <h1 className="text-lg font-semibold tracking-tight leading-7">
+                File Lancet - 文件分析与预览
+              </h1>
+              <p className="text-xs text-muted-foreground leading-5">v0.1.0</p>
+            </div>
+          </div>
         </div>
       </header>
       <div className={`flex flex-col p-4 gap-3 ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
@@ -331,7 +342,7 @@ export function MainPage() {
           <SiteIntro />
         </div>
       </div>
-      <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+      <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border bg-background/60 backdrop-blur-xl">
         <a
           href="https://beian.miit.gov.cn/"
           target="_blank"
