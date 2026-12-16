@@ -1,6 +1,6 @@
 # FileLancetWeb 生产部署记录（artozi.com）
 
-> 更新时间：2026-12-12
+> 更新时间：2026-12-17
 > 状态：已上线，HTTPS 正常，8080 已关闭
 > 对外入口：`https://artozi.com/filelancet/`
 > ICP 备案号：`沪ICP备2026063802号-1`
@@ -374,8 +374,8 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      600 B
-dist/assets/index-BEKwEa-n.js       372791 B
-dist/assets/index-BJc5WiSp.css       27977 B
+dist/assets/index-BomccXH3.js       371272 B
+dist/assets/index-CYUhuhIn.css       27751 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
 dist/about.md                         654 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
@@ -659,3 +659,4 @@ sudo systemctl reload nginx
 | 2026-12-12 | 页脚新增公安备案号与徽标（`沪公网安备31010702011005号`，徽标引用站点根路径 `/assets/police-badge.png`）并部署上线；本次前端替换未在服务器保留产物备份 |
 | 2026-12-16 | 前端改为 artozi 风格深色主题；新增 Material Symbols `quick_reference` logo 与粉色 favicon；图标字体改为站内自托管，移除 Google Fonts 运行时依赖；重新构建部署，未在服务器保留产物备份 |
 | 2026-12-16 | logo 放大到与标题两行文字等高（48px，垂直居中）；favicon 改用带版本的文件名 `favicon-quick-reference.svg` 以绕过浏览器 favicon 缓存；重新构建部署，未在服务器保留产物备份 |
+| 2026-12-17 | 后端按 tree/list/bytes 三类结构重构（新增 `app/structure`、`bytes_view`、`exif_tags`，删除 `jpeg_structure.py`），新增 `/api/file/{id}/analysis` 与 `/api/file/{id}/structure`，移除 `/jpeg-structure` 与 `/detect-encoding`；前端改为按分析结果推导标签页。前后端必须同批发布（接口不兼容）。本次部署未在服务器保留前端与后端产物备份，`dist.old` 验证后即删除 |
