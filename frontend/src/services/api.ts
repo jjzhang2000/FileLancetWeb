@@ -1,15 +1,15 @@
 import type {
+  FileAnalysis,
   FileInfo,
+  FileStructure,
   FileUploadResponse,
   TextContent,
   HexData,
   TextStats,
   SearchRequest,
   SearchResult,
-  EncodingResult,
   URLRequest,
   ExifData,
-  JpegStructure,
   SiteStats,
 } from "../types";
 
@@ -124,19 +124,19 @@ export async function searchFile(
   });
 }
 
-/** 检测文件编码 */
-export async function detectEncoding(id: string): Promise<EncodingResult> {
-  return request<EncodingResult>(`/file/${id}/detect-encoding`);
+/** 获取文件分析结果（结构种类与可用能力） */
+export async function getFileAnalysis(id: string): Promise<FileAnalysis> {
+  return request<FileAnalysis>(`/file/${id}/analysis`);
+}
+
+/** 获取文件结构树 */
+export async function getFileStructure(id: string): Promise<FileStructure> {
+  return request<FileStructure>(`/file/${id}/structure`);
 }
 
 /** 获取 EXIF 数据 */
 export async function getFileExif(id: string): Promise<ExifData> {
   return request<ExifData>(`/file/${id}/exif`);
-}
-
-/** 获取 JPEG 文件结构 */
-export async function getJpegStructure(id: string): Promise<JpegStructure> {
-  return request<JpegStructure>(`/file/${id}/jpeg-structure`);
 }
 
 /** 获取站点累计统计 */

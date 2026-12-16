@@ -59,11 +59,6 @@ class SearchResult(BaseModel):
     matches: list[SearchMatch]
 
 
-class EncodingResult(BaseModel):
-    encoding: str
-    confidence: float
-
-
 class ExifEntry(BaseModel):
     tag_id: int
     tag_name: str
@@ -73,20 +68,6 @@ class ExifEntry(BaseModel):
 
 class ExifData(BaseModel):
     entries: list[ExifEntry]
-
-
-class JpegSegment(BaseModel):
-    marker: str
-    marker_name: str
-    offset: int
-    length: int
-    description: str = ""
-    children: list["JpegSegment"] = []
-
-
-class JpegStructure(BaseModel):
-    file_size: int
-    segments: list[JpegSegment]
 
 
 class SiteStats(BaseModel):

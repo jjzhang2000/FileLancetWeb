@@ -1,28 +1,12 @@
-"""Binary file processing: Hex view and hashing."""
+"""Binary file processing: file-level hashing。
+
+Hex 分页读取与 hexdump 格式化属于「字节序列」底座，见 bytes_view。
+"""
 
 import hashlib
 from pathlib import Path
 
 from app.config import HASH_BUFFER_SIZE
-
-
-def read_hex(file_path: Path, offset: int = 0, length: int = 256) -> dict:
-    """按偏移量读取字节，返回原始字节列表和 ASCII 对照字符串。"""
-    total_size = file_path.stat().st_size
-
-    with open(file_path, "rb") as f:
-        f.seek(offset)
-        data = f.read(length)
-
-    bytes_list = list(data)
-    ascii_str = "".join(chr(b) if 32 <= b <= 126 else "." for b in bytes_list)
-
-    return {
-        "offset": offset,
-        "total_size": total_size,
-        "bytes": bytes_list,
-        "ascii": ascii_str,
-    }
 
 
 def compute_hashes(file_path: Path) -> dict:

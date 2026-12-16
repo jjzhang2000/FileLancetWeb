@@ -58,19 +58,56 @@ export interface SearchResult {
   matches: SearchMatch[];
 }
 
-/** 编码检测结果 */
-export interface EncodingResult {
-  encoding: string;
-  confidence: number;
-}
-
 /** URL 加载请求 */
 export interface URLRequest {
   url: string;
 }
 
-/** 文件类型枚举 */
-export type FileViewMode = "txt" | "binary" | "image" | null;
+/** 结构种类：树状 / 列表 / 字节序列 */
+export type StructureKind = "tree" | "list" | "bytes";
+
+/** 结构节点（三类结构的统一模型，可任意嵌套） */
+export interface StructureNode {
+  kind: StructureKind;
+  name: string;
+  label: string;
+  offset: number;
+  length: number;
+  description: string;
+  /** 字节节点的 hexdump 预览 */
+  preview: string | null;
+  children: StructureNode[];
+  /** 格式专属字段（如 EXIF tag_id） */
+  extra: Record<string, unknown>;
+}
+
+/** 结构规范链接 */
+export interface StructureReference {
+  label: string;
+  url: string;
+}
+
+/** 文件结构解析结果 */
+export interface FileStructure {
+  format: string;
+  kind: StructureKind;
+  total_size: number;
+  root: StructureNode;
+  references: StructureReference[];
+}
+
+/** 文件分析结果：结构种类与可用能力 */
+export interface FileAnalysis {
+  structure_kind: StructureKind;
+  format: string;
+  format_label: string;
+  /** 附加预览能力 */
+  preview: "image" | "markdown" | null;
+  /** 文本类文件的检测编码 */
+  encoding: string | null;
+  /** 是否可给出结构树 */
+  structure_available: boolean;
+}
 
 /** EXIF 条目 */
 export interface ExifEntry {
@@ -83,22 +120,6 @@ export interface ExifEntry {
 /** EXIF 数据 */
 export interface ExifData {
   entries: ExifEntry[];
-}
-
-/** JPEG 结构段 */
-export interface JpegSegment {
-  marker: string;
-  marker_name: string;
-  offset: number;
-  length: number;
-  description: string;
-  children: JpegSegment[];
-}
-
-/** JPEG 文件结构 */
-export interface JpegStructure {
-  file_size: number;
-  segments: JpegSegment[];
 }
 
 /** 站点累计统计 */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileDropZone } from "@/components/FileDropZone";
 import { FileMetaInfo } from "@/components/FileMetaInfo";
 import { EncodingSelector } from "@/components/EncodingSelector";
@@ -6,51 +6,61 @@ import { TextPreview } from "@/components/TextPreview";
 import { HexViewer } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { ImageViewer } from "@/components/ImageViewer";
+import { StructureView } from "@/components/StructureView";
 import { SiteIntro } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
 import {
   FILE_ANALYZED_EVENT,
-  getFileMeta,
+  getFileAnalysis,
   getFileText,
   getFileStats,
+  getFileMeta,
   getFileExif,
-  detectEncoding,
   searchFile,
 } from "@/services/api";
 import type {
   ExifEntry,
+  FileAnalysis,
   FileInfo,
   FileUploadResponse,
-  FileViewMode,
   SearchMatch,
 } from "@/types";
 
-function isTextMime(mime: string): boolean {
-  if (mime.startsWith("text/")) return true;
-  if (["application/json", "application/xml"].includes(mime)) return true;
-  return false;
-}
+/** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
+type TabKey = "source" | "markdown" | "image" | "structure" | "bytes";
 
-/** 支持 EXIF 的图片格式 */
-const IMAGE_EXTS = new Set([
-  "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png",
-  "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
-]);
+const TAB_LABELS: Record<TabKey, string> = {
+  source: "源文",
+  markdown: "预览",
+  image: "预览",
+  structure: "结构",
+  bytes: "字节",
+};
 
-function getViewMode(filename: string): FileViewMode {
-  const ext = filename.split(".").pop()?.toLowerCase();
-  if (ext === "txt" || ext === "md") return "txt";
-  if (ext && IMAGE_EXTS.has(ext)) return "image";
-  return "binary";
-}
+/** 分析接口不可用时的兜底：按字节序列处理 */
+const FALLBACK_ANALYSIS: FileAnalysis = {
+  structure_kind: "bytes",
+  format: "binary",
+  format_label: "二进制文件",
+  preview: null,
+  encoding: null,
+  structure_available: false,
+};
 
-function isMdFile(filename: string): boolean {
-  return filename.split(".").pop()?.toLowerCase() === "md";
+function buildTabs(analysis: FileAnalysis): TabKey[] {
+  const tabs: TabKey[] = [];
+  if (analysis.structure_kind === "list") tabs.push("source");
+  if (analysis.preview === "markdown") tabs.push("markdown");
+  if (analysis.preview === "image") tabs.push("image");
+  if (analysis.structure_available) tabs.push("structure");
+  if (analysis.structure_kind === "bytes") tabs.push("bytes");
+  return tabs;
 }
 
 export function MainPage() {
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
-  const [viewMode, setViewMode] = useState<FileViewMode>(null);
+  const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey | null>(null);
   const [loading, setLoading] = useState(false);
   const [isLandscape, setIsLandscape] = useState(
     () => window.innerWidth >= window.innerHeight
@@ -63,13 +73,11 @@ export function MainPage() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // TXT 状态
+  // 文本（列表结构）状态
   const [textContent, setTextContent] = useState("");
   const [currentEncoding, setCurrentEncoding] = useState("utf-8");
-  const [detectedEnc, setDetectedEnc] = useState("");
   const [txtLines, setTxtLines] = useState(0);
   const [txtChars, setTxtChars] = useState(0);
-  const [previewTab, setPreviewTab] = useState<"source" | "preview">("source");
 
   // 搜索状态
   const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
@@ -77,22 +85,24 @@ export function MainPage() {
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
 
-  // Image 状态
+  // 图片属性状态
   const [exifEntries, setExifEntries] = useState<ExifEntry[]>([]);
+
+  const tabs = useMemo(
+    () => (analysis ? buildTabs(analysis) : []),
+    [analysis]
+  );
 
   const loadTxtContent = useCallback(
     async (fileId: string, encoding: string) => {
-      const [textData, statsData, encData] = await Promise.all([
+      const [textData, statsData] = await Promise.all([
         getFileText(fileId, encoding),
         getFileStats(fileId, encoding),
-        detectEncoding(fileId),
       ]);
       setTextContent(textData.content);
-      setCurrentEncoding(textData.encoding);
+      setCurrentEncoding(textData.encoding.toLowerCase());
       setTxtLines(statsData.lines);
       setTxtChars(statsData.chars);
-      setDetectedEnc(encData.encoding);
-      setPreviewTab("source");
       // 切换文件或编码后旧的搜索结果已失效
       setSearchMatches([]);
       setActiveMatch(0);
@@ -107,30 +117,27 @@ export function MainPage() {
       window.dispatchEvent(new Event(FILE_ANALYZED_EVENT));
       setLoading(true);
       try {
-        const meta = await getFileMeta(response.id);
+        const [meta, result] = await Promise.all([
+          getFileMeta(response.id),
+          getFileAnalysis(response.id),
+        ]);
         setFileInfo(meta);
-        let mode = getViewMode(response.filename);
-        // 所有纯文本类型均按 TXT 处理
-        if (mode !== "txt" && isTextMime(meta.mime_type)) {
-          mode = "txt";
-        }
-        setViewMode(mode);
+        setAnalysis(result);
+        setActiveTab(buildTabs(result)[0] ?? null);
 
-        if (mode === "txt") {
-          try {
-            await loadTxtContent(response.id, "utf-8");
-          } catch {
-            await loadTxtContent(response.id, "gbk");
-          }
+        if (result.structure_kind === "list") {
+          await loadTxtContent(response.id, result.encoding ?? "utf-8");
         }
 
-        if (mode === "image") {
+        if (result.preview === "image") {
           try {
             const exifData = await getFileExif(response.id);
             setExifEntries(exifData.entries);
           } catch {
             setExifEntries([]);
           }
+        } else {
+          setExifEntries([]);
         }
       } catch {
         setFileInfo({
@@ -141,7 +148,9 @@ export function MainPage() {
           md5: "",
           sha256: "",
         });
-        setViewMode(getViewMode(response.filename));
+        setAnalysis(FALLBACK_ANALYSIS);
+        setActiveTab("bytes");
+        setExifEntries([]);
       } finally {
         setLoading(false);
       }
@@ -212,9 +221,9 @@ export function MainPage() {
       {fileInfo && (
         <FileMetaInfo
           info={fileInfo}
-          lines={viewMode === "txt" ? txtLines : undefined}
-          chars={viewMode === "txt" ? txtChars : undefined}
-          exifEntries={viewMode === "image" ? exifEntries : undefined}
+          lines={analysis?.structure_kind === "list" ? txtLines : undefined}
+          chars={analysis?.structure_kind === "list" ? txtChars : undefined}
+          exifEntries={analysis?.preview === "image" ? exifEntries : undefined}
         />
       )}
     </>
@@ -230,71 +239,70 @@ export function MainPage() {
       {!fileInfo ? (
         <div className="border border-border rounded-2xl bg-card shadow-panel flex-1" />
       ) : (
-        <>
-          {viewMode === "txt" && (
-            <>
+        analysis && (
+          <>
+            {(tabs.length > 1 || analysis.structure_kind === "list") && (
               <div className="flex items-center justify-between border-b">
                 <div className="flex">
-                  <button
-                    className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
-                      previewTab === "source"
-                        ? "border-primary"
-                        : "border-transparent text-muted-foreground"
-                    }`}
-                    onClick={() => setPreviewTab("source")}
-                  >
-                    源文
-                  </button>
-                  {fileInfo && isMdFile(fileInfo.filename) && (
+                  {tabs.map((key) => (
                     <button
+                      key={key}
                       className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
-                        previewTab === "preview"
+                        activeTab === key
                           ? "border-primary"
                           : "border-transparent text-muted-foreground"
                       }`}
-                      onClick={() => setPreviewTab("preview")}
+                      onClick={() => setActiveTab(key)}
                     >
-                      预览
+                      {TAB_LABELS[key]}
                     </button>
-                  )}
+                  ))}
                 </div>
-                <EncodingSelector
-                  detectedEncoding={detectedEnc}
-                  currentEncoding={currentEncoding}
-                  onEncodingChange={handleEncodingChange}
+                {analysis.structure_kind === "list" && (
+                  <EncodingSelector
+                    detectedEncoding={analysis.encoding ?? ""}
+                    currentEncoding={currentEncoding}
+                    onEncodingChange={handleEncodingChange}
+                  />
+                )}
+              </div>
+            )}
+
+            {activeTab === "source" && (
+              <div className="px-1">
+                <SearchBar
+                  onSearch={handleSearch}
+                  onNavigate={handleSearchNavigate}
+                  matchCount={searchMatches.length}
+                  message={searchMessage}
+                  loading={searching}
                 />
               </div>
-              {previewTab === "source" && (
-                <div className="px-1">
-                  <SearchBar
-                    onSearch={handleSearch}
-                    onNavigate={handleSearchNavigate}
-                    matchCount={searchMatches.length}
-                    message={searchMessage}
-                    loading={searching}
-                  />
-                </div>
-              )}
-              {previewTab === "source" || !isMdFile(fileInfo.filename) ? (
-                <TextPreview
-                  content={textContent}
-                  highlights={searchMatches}
-                  activeIndex={activeMatch}
-                />
-              ) : (
-                <MarkdownPreview content={textContent} />
-              )}
-            </>
-          )}
+            )}
 
-          {viewMode === "binary" && (
-            <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
-          )}
+            {activeTab === "source" && (
+              <TextPreview
+                content={textContent}
+                highlights={searchMatches}
+                activeIndex={activeMatch}
+              />
+            )}
 
-          {viewMode === "image" && (
-            <ImageViewer fileId={fileInfo.id} />
-          )}
-        </>
+            {activeTab === "markdown" && (
+              <MarkdownPreview content={textContent} />
+            )}
+
+            {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
+
+            {activeTab === "structure" && (
+              <StructureView fileId={fileInfo.id} />
+            )}
+
+            {activeTab === "bytes" && (
+              <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
+            )}
+          </>
+        )
       )}
     </div>
   );

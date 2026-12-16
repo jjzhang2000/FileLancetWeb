@@ -66,6 +66,16 @@ const components: Components = {
   ),
 };
 
+/** 统一的 Markdown 渲染主体：预览面板与网站简介共用同一套组件映射。 */
+export function MarkdownBody({ content }: { content: string }) {
+  if (!content) return null;
+  return (
+    <div className="p-4 text-sm leading-relaxed">
+      <Markdown components={components}>{content}</Markdown>
+    </div>
+  );
+}
+
 export function MarkdownPreview({ content }: MarkdownPreviewProps) {
   if (!content) {
     return (
@@ -77,9 +87,7 @@ export function MarkdownPreview({ content }: MarkdownPreviewProps) {
 
   return (
     <div className="border border-border rounded-2xl shadow-panel overflow-auto h-[400px] bg-card">
-      <div className="p-4 text-sm leading-relaxed">
-        <Markdown components={components}>{content}</Markdown>
-      </div>
+      <MarkdownBody content={content} />
     </div>
   );
 }

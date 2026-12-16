@@ -6,12 +6,9 @@ from fastapi.responses import FileResponse
 
 from app.config import ENABLE_URL_IMPORT, MAX_UPLOAD_BYTES
 from app.models.schemas import (
-    EncodingResult,
-    ExifData,
     FileInfo,
     FileUploadResponse,
     HexData,
-    JpegStructure,
     SearchRequest,
     SearchResult,
     SiteStats,
@@ -20,13 +17,15 @@ from app.models.schemas import (
     URLRequest,
 )
 from app.services import (
+    analysis_service,
     binary_service,
+    bytes_view,
     file_service,
     image_service,
-    jpeg_structure,
     stats_service,
     text_service,
 )
+from app.structure import registry
 
 router = APIRouter(tags=["file"])
 
@@ -96,6 +95,40 @@ async def get_meta(file_id: str):
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@router.get("/file/{file_id}/analysis")
+async def get_analysis(file_id: str):
+    """获取文件分析结果：结构种类（tree/list/bytes）与可用能力"""
+    try:
+        info = file_service.get_file_info(file_id)
+        path = file_service.get_file_path(file_id)
+        return analysis_service.analyze(
+            path,
+            info["filename"],
+            info["mime_type"],
+            info["mime_type_detected"],
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/file/{file_id}/structure")
+async def get_structure(file_id: str):
+    """获取文件结构树"""
+    try:
+        info = file_service.get_file_info(file_id)
+        path = file_service.get_file_path(file_id)
+        spec = registry.match(
+            info["filename"], info["mime_type"], info["mime_type_detected"]
+        )
+        return analysis_service.build_structure(spec, path)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"无法解析文件结构: {str(e)}")
+
+
 @router.get("/file/{file_id}/text")
 async def get_text(file_id: str, encoding: str = "utf-8"):
     """获取文本内容"""
@@ -114,7 +147,7 @@ async def get_hex(file_id: str, offset: int = 0, length: int = 256):
     """分页获取 Hex 数据"""
     try:
         path = file_service.get_file_path(file_id)
-        result = binary_service.read_hex(path, offset, length)
+        result = bytes_view.read_hex(path, offset, length)
         return HexData(**result)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -142,17 +175,6 @@ async def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.get("/file/{file_id}/detect-encoding")
-async def detect_encoding(file_id: str):
-    """检测文件编码"""
-    try:
-        path = file_service.get_file_path(file_id)
-        result = text_service.detect_encoding(path)
-        return EncodingResult(**result)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/file/{file_id}/exif")
@@ -209,17 +231,3 @@ async def get_raw(file_id: str):
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-
-
-@router.get("/file/{file_id}/jpeg-structure")
-async def get_jpeg_structure(file_id: str):
-    """获取 JPEG 文件二进制结构"""
-    try:
-        path = file_service.get_file_path(file_id)
-        file_size = path.stat().st_size
-        segments = jpeg_structure.parse_jpeg(path)
-        return JpegStructure(file_size=file_size, segments=segments)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"无法解析 JPEG 结构: {str(e)}")
