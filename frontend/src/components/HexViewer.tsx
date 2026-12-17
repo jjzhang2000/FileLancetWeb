@@ -16,7 +16,8 @@ const PAGE_SIZE = BYTES_PER_ROW * ROWS_PER_PAGE; // 256
 export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const [offset, setOffset] = useState(0);
   const [hexData, setHexData] = useState<HexData | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 首次渲染即为加载态：卡片从第一帧起就是满页高度，避免首屏先画矮占位再撑高
+  const [loading, setLoading] = useState(true);
 
   const loadPage = useCallback(
     async (newOffset: number) => {
@@ -38,26 +39,20 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
     loadPage(0);
   }, [loadPage]);
 
-  if (!hexData) {
-    return (
-      <div className="border border-border rounded-2xl bg-card shadow-panel">
-        <div className="text-sm text-muted-foreground text-center p-8">
-          加载中...
-        </div>
-      </div>
-    );
-  }
-
-  // 始终渲染满一页的行数：末页不足时用空行补齐，避免翻页时面板高度变化带动下方内容反复重排
+  // 始终渲染满一页的行数：末页不足或数据未就绪时用空行补齐。
+  // 加载态与翻页态行数一致，卡片高度不随数据到达/翻页变化，
+  // 否则同排的拖拽框会因页面高度短暂变矮（滚动条出现/消失）而横向抖动。
   const rows: (number | null)[][] = [];
   for (let i = 0; i < PAGE_SIZE; i += BYTES_PER_ROW) {
-    const row: (number | null)[] = hexData.bytes.slice(i, i + BYTES_PER_ROW);
+    const row: (number | null)[] = hexData
+      ? hexData.bytes.slice(i, i + BYTES_PER_ROW)
+      : [];
     while (row.length < BYTES_PER_ROW) row.push(null);
     rows.push(row);
   }
 
-  const canPrev = offset > 0;
-  const canNext = offset + PAGE_SIZE < fileSize;
+  const canPrev = hexData !== null && offset > 0;
+  const canNext = hexData !== null && offset + PAGE_SIZE < fileSize;
 
   return (
     <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
@@ -68,9 +63,11 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
             {rows.map((row, rowIdx) => (
               <tr key={rowIdx} className="hover:bg-muted/30">
                 <td className="text-faint select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/40 text-right">
-                  {(offset + rowIdx * BYTES_PER_ROW)
-                    .toString(16)
-                    .padStart(8, "0")}
+                  {hexData
+                    ? (offset + rowIdx * BYTES_PER_ROW)
+                        .toString(16)
+                        .padStart(8, "0")
+                    : "\u00A0"}
                 </td>
                 <td className="px-2 py-0.5 whitespace-nowrap">
                   {row.map((b, j) => (
@@ -83,7 +80,8 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
                             : "text-foreground"
                         }
                       >
-                        {b === null ? "  " : b.toString(16).padStart(2, "0")}
+                        {/* 占位行用不换行空格撑出行高，保证加载态与数据态卡片等高 */}
+                        {b === null ? "\u00A0\u00A0" : b.toString(16).padStart(2, "0")}
                       </span>
                     </span>
                   ))}
@@ -91,7 +89,7 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
                 <td className="px-2 py-0.5 border-l text-muted-foreground">
                   {row.map((b) =>
                     b === null
-                      ? ""
+                      ? "\u00A0"
                       : b >= 32 && b <= 126
                         ? String.fromCharCode(b)
                         : "."

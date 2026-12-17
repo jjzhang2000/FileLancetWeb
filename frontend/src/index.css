@@ -86,6 +86,12 @@
     min-height: 100%;
   }
 
+  /* 始终为滚动条留位：页面高度在内容切换瞬间跨过视口高度时，
+     滚动条出现/消失会让居中的左右两栏横向位移，表现为整块闪动 */
+  html {
+    scrollbar-gutter: stable;
+  }
+
   body {
     margin: 0;
     color: var(--foreground);
