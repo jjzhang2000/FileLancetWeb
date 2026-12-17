@@ -58,6 +58,9 @@ Nginx 1.24.0
 ├── app/backend/                     # 后端源码
 └── venv/                            # Python 3.12.3 / uvicorn 0.54.0
 
+/var/lib/filelancet/
+└── stats.json                       # 站点累计计数（FLL_DATA_DIR 指向此处，www-data:www-data 0750）
+
 /var/www/filelancet/
 └── dist/                            # 当前前端产物（不保留 dist.old 备份）
 
@@ -248,15 +251,17 @@ sudo systemctl status filelancet-backend --no-pager
 
 ## 六、环境变量与运行约束
 
-`/etc/filelancet/backend.env` 当前包含两个键（值保持线上现状，不要随意改）：
+`/etc/filelancet/backend.env` 当前包含三个键（值保持线上现状，不要随意改）：
 
 ```dotenv
 FLL_MAX_UPLOAD_BYTES=...
 FLL_ENABLE_URL_IMPORT=...
+FLL_DATA_DIR=/var/lib/filelancet
 ```
 
 - `FLL_MAX_UPLOAD_BYTES`：单文件上限，默认 100MB。
 - `FLL_ENABLE_URL_IMPORT`：URL 导入开关，公网部署必须保持关闭（`0`）。
+- `FLL_DATA_DIR`：运行时持久数据目录（`stats.json`），固定在代码目录之外，整目录解包不会覆盖计数；目录需 `www-data:www-data 0750`。
 - 前端也硬编码 100MB 上限；只改后端不会真正放开。
 - 文件存储固定在 `/tmp/filelancetweb`，进程内存索引，**重启后旧文件 ID 全部失效**。
 - 后端必须单 worker，不能扩成多 worker 或多实例。
@@ -442,7 +447,12 @@ sudo rm -rf /var/www/filelancet/dist.old
 ## 九、后端发布（仅在改后端时执行）
 
 ```powershell
-tar -czf backend.tar.gz --exclude=__pycache__ -C backend .
+# 必须排除运行时数据与缓存：本地 backend/data 若被打包会覆盖线上计数
+tar -czf backend.tar.gz --exclude=./data --exclude=__pycache__ --exclude="*.pyc" -C backend .
+
+# 上传前校验：必须没有任何输出
+tar -tzf backend.tar.gz | Select-String -Pattern "^\./data/|__pycache__"
+
 workbench upload .\backend.tar.gz /tmp/backend.tar.gz -i 0974f4e307e54fd9aa23dd73390fdf03 --region cn-shanghai
 ```
 
@@ -525,6 +535,7 @@ curl -s https://artozi.com/api/health      # {"status":"ok"}
 - `/var/www/artozi`
 - `/var/www/filelancet/dist`
 - `/srv/filelancet`（后端代码；**排除 `venv`**）
+- `/var/lib/filelancet`（站点计数等运行时持久数据）
 - `/etc/filelancet`（含 `backend.env`）
 - `/etc/systemd/system/filelancet-backend.service`
 - `/etc/systemd/system/filelancet-backup.service` / `.timer`
@@ -660,3 +671,4 @@ sudo systemctl reload nginx
 | 2026-12-16 | 前端改为 artozi 风格深色主题；新增 Material Symbols `quick_reference` logo 与粉色 favicon；图标字体改为站内自托管，移除 Google Fonts 运行时依赖；重新构建部署，未在服务器保留产物备份 |
 | 2026-12-16 | logo 放大到与标题两行文字等高（48px，垂直居中）；favicon 改用带版本的文件名 `favicon-quick-reference.svg` 以绕过浏览器 favicon 缓存；重新构建部署，未在服务器保留产物备份 |
 | 2026-12-17 | 后端按 tree/list/bytes 三类结构重构（新增 `app/structure`、`bytes_view`、`exif_tags`，删除 `jpeg_structure.py`），新增 `/api/file/{id}/analysis` 与 `/api/file/{id}/structure`，移除 `/jpeg-structure` 与 `/detect-encoding`；前端改为按分析结果推导标签页。前后端必须同批发布（接口不兼容）。本次部署未在服务器保留前端与后端产物备份，`dist.old` 验证后即删除 |
+| 2026-12-17 | 修复发布包误带本地 `backend/data/stats.json` 导致线上计数由 4 跳到 50：运行时数据目录迁至 `/var/lib/filelancet`（`FLL_DATA_DIR`），计数按真实值改回 4；后端打包命令排除 `data/`、`__pycache__`、`*.pyc` 并增加上传前校验；每日备份范围纳入 `/var/lib/filelancet` |

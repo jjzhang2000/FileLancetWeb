@@ -3,6 +3,7 @@ node_modules/
 
 # Runtime data (site stats counters)
 backend/data/
+.data/
 
 # Build output
 dist/

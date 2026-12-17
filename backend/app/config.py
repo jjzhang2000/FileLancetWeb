@@ -8,8 +8,13 @@ from pathlib import Path
 TEMP_DIR = Path(tempfile.gettempdir()) / "filelancetweb"
 
 # 持久化数据目录（统计计数等，重启不丢）
+# 默认放在源码目录之外（仓库根 .data），避免打包部署时把运行时数据带进产物；
+# 生产环境通过 FLL_DATA_DIR 指向 /var/lib/filelancet
 DATA_DIR = Path(
-    os.getenv("FLL_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data"))
+    os.getenv(
+        "FLL_DATA_DIR",
+        str(Path(__file__).resolve().parent.parent.parent / ".data"),
+    )
 )
 
 # Hex 分页默认值
