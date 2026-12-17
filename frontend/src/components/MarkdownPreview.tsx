@@ -34,13 +34,15 @@ const components: Components = {
     </a>
   ),
   code: ({ className, children, ...props }) => {
-    const isInline = !className;
-    if (isInline) {
+    // 围栏代码块即使不写语言，内容也带结尾换行；行内代码通常没有换行也没有 language 类
+    const isBlock =
+      Boolean(className?.includes("language-")) || String(children).includes("\n");
+    if (!isBlock) {
       return <code className="bg-muted px-1 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>;
     }
     return (
-      <pre className="bg-muted rounded-md p-3 mb-2 overflow-auto text-xs font-mono">
-        <code className={className} {...props}>{children}</code>
+      <pre className="bg-muted rounded-md p-3 mb-2 overflow-auto text-xs font-mono whitespace-pre">
+        <code className={cn("whitespace-pre", className)} {...props}>{children}</code>
       </pre>
     );
   },

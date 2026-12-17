@@ -387,15 +387,18 @@ sudo certbot show_account --account f27411275e8a7ecf86c8c91ee974c12f
 cd d:\Projects\FileLancetWeb\frontend
 npm ci
 npm run build
-tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
+New-Item -ItemType Directory -Force ..\.tmp\pkg | Out-Null
+tar -czf ..\.tmp\pkg\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 ```
+
+> 打包产物统一放在 `.tmp\pkg\`（已 gitignore），不要写 `%TEMP%` 或项目根目录。上传校验完成后关闭占用文件的进程，用非沙箱方式永久删除该文件（`[System.IO.File]::Delete($path)`），不要通过资源管理器或回收站删除。
 
 当前线上产物（每次构建 hash 会变）：
 
 ```
 dist/index.html                      600 B
-dist/assets/index-CZIG_DD_.js       377455 B
-dist/assets/index-DJBg-Hkz.css       28488 B
+dist/assets/index-DyvKj_Km.js       377348 B
+dist/assets/index-Dz82zCAL.css       28549 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
 dist/about.md                         508 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
@@ -408,7 +411,7 @@ dist/icons.svg                       5031 B
 ### 8.2 上传与原子替换
 
 ```powershell
-workbench upload .\filelancet-dist-YYYYMMDD.tar.gz /tmp/filelancet-dist-YYYYMMDD.tar.gz `
+workbench upload .\.tmp\pkg\filelancet-dist-YYYYMMDD.tar.gz /tmp/filelancet-dist-YYYYMMDD.tar.gz `
   -i 0974f4e307e54fd9aa23dd73390fdf03 --region cn-shanghai
 ```
 
@@ -706,3 +709,6 @@ sudo systemctl reload nginx
 | 2026-12-17 | 仅前端发布：拖拽框高度改为跟随右侧属性区实际高度。`FileDropZone` 去掉左右两栏容器的 `min-h-[200px]`（该下限会让 6 行属性表（图片文件）下方空出约 35px），高度改由属性内容决定，保留右侧 `max-h-[45vh]` 滚动上限；未上传文件的空白态不变（仍为 `p-6` 单栏居中，实测 116px）。产物 `index-CZIG_DD_.js` / `index-DJBg-Hkz.css`；scp 上传后原子替换并 reload nginx，公网实测空白态 116px、TXT（8 行属性）209px、图片（6 行属性）169px 且右侧无滚动，页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：预览区 Tab 规则调整。`buildTabs` 改为对所有文件无条件追加 `bytes`（Hex）标签并固定排在最后，不再只对二进制文件提供；类型无法识别、没有其他可用标签时唯一标签即 Hex，默认停留 Hex 作为兜底。产物 `index-HNZrdhNG.js` / `index-DJBg-Hkz.css`；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：修复「源文」切到「Hex」时拖拽框闪动。原因不是属性区被清空或重挂载（实测属性区 DOM 与尺寸全程不变、拖拽框 640×209 恒定），而是 `HexViewer` 数据未到时先渲染一张 `p-8` 的「加载中」矮卡片：该帧预览列高度由约 460px 跌到约 56px，整页高度 1089px → 900px（正好等于视口高）→ 1035px，滚动条随之出现又消失，居中的左右两栏因此横向抖动 5px 一帧，同排拖拽框看起来闪了一下。修法：`HexViewer` 去掉提前返回的加载卡片，首帧即渲染满 16 行占位表格（占位单元用不换行空格撑出行高，地址列加载中留空），加载提示并入底部工具栏，卡片高度与数据态/翻页态完全一致（grid 高度 862px 恒定）；另在 `index.css` 为 `html` 加 `scrollbar-gutter: stable`，兜住其他标签页（预览/结构加载态）同类的滚动条抖动。产物 `index-T6j61K28.js` / `index-C6wmnvoc.css`；scp 上传后原子替换并 reload nginx，公网逐帧实测拖拽框 rect 全程恒定（仅页面高度 1089→1035 的单次变化）、Hex 表格 16 行、翻页前后卡片等高，页面 200、新产物引用与 `/filelancet/api/health` 正常；`/tmp` 上传包与本地构建包已清理，经验证并获用户明确授权后删除 `dist.old`，服务器不保留产物/版本备份 |
+| 2026-12-17 | 仅前端发布：Markdown 文件「预览」标签置首并默认选中，同时修复 MD 预览代码块换行失效。`MainPage` 的 `buildTabs` 对 `preview === "markdown"` 的文件先追加 `markdown`（标签文案「预览」），列表结构再追加 `source`，默认标签仍取 `tabs[0]`，因此 MD 打开即停在整体预览；`MarkdownPreview` 原以 `!className` 判断行内代码，导致无语言围栏代码块被当成行内代码渲染（`bg-muted px-1`、`white-space: normal`）而丢失换行，改为「有 `language-` 类或内容含换行」判定为代码块，并在 `<pre>` 与内部 `<code>` 显式加 `whitespace-pre`。产物 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；本地 dev 起后端 + 前端实测上传测试 MD：首标签为「预览」且带 `border-primary` 选中态，无语言代码块 `line one/line two/line three` 三行独占；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器实测同样两项通过，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
+| 2026-12-17 | 仅前端发布：MD 预览代码块空格对齐修复（字体核对 + 中文等宽）。核查结论：围栏代码块与行内代码原本就落在等宽栈（Windows 实测 Consolas，ASCII 单元格 6.598px、i/M/空格同宽、无字距调整与合字），纯 ASCII 用空格对齐是精确的；真正错位来自中文——汉字 1em=12px ≈ 1.82 个单元格，中英混排表格每列逐行偏移（实测 `\|` 坐标 45/117.56/190.14/262.72 对 45/115.17/185.36/255.55，分别偏 2.39/4.78/7.17px）。修法：`index.css` 新增 `@theme --font-code`（优先 `Sarasa Mono SC` / `Sarasa Term SC` / `Noto Sans Mono CJK SC` / `Microsoft YaHei Mono` / `MS Gothic` / `NSimSun`，再回退 ui-monospace 与 Consolas），`MarkdownPreview` 的 `<pre>`、块内 `<code>` 与行内代码改用 `font-code`；其中块内 `<code>` 必须显式加类，因为 Tailwind 预置样式会给 `code` 单独指定默认等宽字体、不继承 `pre`（首轮只改 `pre` 时实测仍偏 2.39/4.78/7.17px）；行内代码同时加 `whitespace-pre-wrap`，保留多个空格。本机命中 MS Gothic（半角 6px、全角 12px），四行 `\|` 实测均为 45/111/177/243，偏差 0px。产物 `index-CAXvNCDP.js` / `index-B6hLen6E.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器复测偏差 0px，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
+| 2026-12-17 | 仅前端发布：按用户要求回退上一批等宽字体改动。删除 `index.css` 中新增的 `@theme --font-code`，`MarkdownPreview` 的 `<pre>`、块内 `<code>`、行内代码恢复为 `font-mono`（行内代码同时去掉 `whitespace-pre-wrap`）；保留此前两项修复：Markdown「预览」标签置首并默认选中（`buildTabs`）、代码块按「`language-` 类或内容含换行」判定且 `<pre>`/`<code>` 保留 `whitespace-pre`。回退后源码与上一版产物完全等价，构建 hash 回到 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、引用上述产物、`/filelancet/api/health` 正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |

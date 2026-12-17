@@ -57,8 +57,9 @@ const FALLBACK_ANALYSIS: FileAnalysis = {
 
 function buildTabs(analysis: FileAnalysis): TabKey[] {
   const tabs: TabKey[] = [];
-  if (analysis.structure_kind === "list") tabs.push("source");
+  // Markdown 文件的整体预览固定放在最左侧，作为默认选中的标签页
   if (analysis.preview === "markdown") tabs.push("markdown");
+  if (analysis.structure_kind === "list") tabs.push("source");
   if (analysis.preview === "image") tabs.push("image");
   if (analysis.structure_available) tabs.push("structure");
   // Hex 对所有文件常驻，且固定排在最后，作为类型识别失败时的兜底预览
