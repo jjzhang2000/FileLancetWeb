@@ -31,7 +31,12 @@ export function SiteIntro() {
 
   return (
     <div className="rounded-2xl border border-border bg-card shadow-panel p-2">
-      {content && <MarkdownBody content={content} />}
+      {content && (
+        <MarkdownBody
+          content={content}
+          className="text-xs text-zinc-400 [&_h2]:text-sm [&_h3]:text-xs [&_li]:text-xs [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+        />
+      )}
       {analyzedFiles !== null && (
         <p className="text-xs text-muted-foreground border-t border-border pt-2 mx-4 mt-1">
           自上线以来，本站已累计分析{" "}

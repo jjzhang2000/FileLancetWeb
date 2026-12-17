@@ -1,5 +1,6 @@
 import Markdown from "react-markdown";
 import type { Components } from "react-markdown";
+import { cn } from "@/lib/utils";
 
 interface MarkdownPreviewProps {
   content: string;
@@ -67,10 +68,10 @@ const components: Components = {
 };
 
 /** 统一的 Markdown 渲染主体：预览面板与网站简介共用同一套组件映射。 */
-export function MarkdownBody({ content }: { content: string }) {
+export function MarkdownBody({ content, className }: { content: string; className?: string }) {
   if (!content) return null;
   return (
-    <div className="p-4 text-sm leading-relaxed">
+    <div className={cn("p-4 text-sm leading-relaxed", className)}>
       <Markdown components={components}>{content}</Markdown>
     </div>
   );
