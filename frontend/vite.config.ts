@@ -18,9 +18,11 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': {
+      // 前端请求 /filelancet/api/*，开发环境去掉子路径前缀后转发到后端 /api/*
+      '/filelancet/api': {
         target: 'http://localhost:8000',
         changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/filelancet\/api/, '/api'),
       },
     },
   },

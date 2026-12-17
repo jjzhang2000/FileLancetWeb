@@ -14,7 +14,8 @@ import type {
   SiteStats,
 } from "../types";
 
-const BASE_URL = "/api";
+/** 接口根路径：跟随站点子路径（生产为 /filelancet/api，开发由 Vite 代理转发到后端 /api） */
+export const API_BASE_URL = `${import.meta.env.BASE_URL}api`.replace(/\/+$/, "");
 
 /** 成功分析一个文件后派发的全局事件，用于刷新累计计数 */
 export const FILE_ANALYZED_EVENT = "filelancet:file-analyzed";
@@ -39,7 +40,7 @@ async function request<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, options);
+  const res = await fetch(`${API_BASE_URL}${path}`, options);
   if (!res.ok) {
     let message = `请求失败（HTTP ${res.status}）`;
     let code: string | undefined;

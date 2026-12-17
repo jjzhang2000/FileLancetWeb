@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { API_BASE_URL } from "@/services/api";
 
 interface ImageViewerProps {
   fileId: string;
@@ -11,7 +12,7 @@ export function ImageViewer({ fileId }: ImageViewerProps) {
   useEffect(() => {
     let url = "";
     setObjectUrl("");
-    fetch(`/api/file/${fileId}/raw`)
+    fetch(`${API_BASE_URL}/file/${fileId}/raw`)
       .then(async (res) => {
         if (res.ok) {
           const blob = await res.blob();
