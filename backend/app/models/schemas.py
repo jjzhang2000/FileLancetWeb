@@ -31,6 +31,20 @@ class TextContent(BaseModel):
     encoding: str
 
 
+class TextLine(BaseModel):
+    line: int
+    text: str
+    truncated: bool = False
+
+
+class TextPage(BaseModel):
+    encoding: str
+    start_line: int
+    lines: list[TextLine]
+    has_more: bool
+    truncated_lines: int = 0
+
+
 class HexData(BaseModel):
     offset: int
     total_size: int
@@ -57,6 +71,7 @@ class SearchRequest(BaseModel):
 
 class SearchResult(BaseModel):
     matches: list[SearchMatch]
+    truncated: bool = False
 
 
 class ExifEntry(BaseModel):

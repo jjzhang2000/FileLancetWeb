@@ -35,11 +35,66 @@ def detect_encoding(file_path: Path) -> dict:
     return {"encoding": encoding, "confidence": confidence}
 
 
+# 单行展示上限：超长行（如压缩后的 JSON）截断展示，避免单个 DOM 节点吃满排版时间
+MAX_LINE_CHARS = 4096
+
+# 分页读取默认行数
+TEXT_PAGE_LINES = 200
+
+# 搜索命中上限：超过后截断，避免大文件常见词产生超大响应体
+SEARCH_MATCH_LIMIT = 5000
+
+
 def read_text(file_path: Path, encoding: str = "utf-8") -> dict:
-    """以指定编码读取文件文本内容。"""
+    """以指定编码读取文件文本内容（仅用于小文件，如 Markdown 预览）。"""
     with open(file_path, encoding=encoding, errors="replace") as f:
         content = f.read()
     return {"content": content, "encoding": encoding}
+
+
+def read_page(
+    file_path: Path,
+    encoding: str = "utf-8",
+    start_line: int = 1,
+    max_lines: int = TEXT_PAGE_LINES,
+    max_line_chars: int = MAX_LINE_CHARS,
+) -> dict:
+    """按行分页读取，只解码到当前页结束，避免整篇文本一次性入内存与传输。
+
+    行号沿用文件真实行号（从 1 开始），因此前端可以直接按行寻址翻页与定位搜索命中。
+    """
+    start_line = max(1, start_line)
+    max_lines = max(1, max_lines)
+
+    lines: list[dict] = []
+    truncated_lines = 0
+    has_more = False
+
+    with open(file_path, encoding=encoding, errors="replace", newline="") as f:
+        for line_no, raw in enumerate(f, start=1):
+            if line_no < start_line:
+                continue
+
+            text = raw.rstrip("\r\n")
+            truncated = len(text) > max_line_chars
+            if truncated:
+                text = text[:max_line_chars]
+                truncated_lines += 1
+
+            lines.append({"line": line_no, "text": text, "truncated": truncated})
+
+            if len(lines) >= max_lines:
+                # 只探测下一行是否存在，用于判断是否还有后续页
+                has_more = next(f, "") != ""
+                break
+
+    return {
+        "encoding": encoding,
+        "start_line": lines[0]["line"] if lines else start_line,
+        "lines": lines,
+        "has_more": has_more,
+        "truncated_lines": truncated_lines,
+    }
 
 
 def iterate_lines(file_path: Path, encoding: str = "utf-8") -> Iterator[tuple[int, str]]:
@@ -58,20 +113,28 @@ def get_stats(file_path: Path, encoding: str = "utf-8") -> dict:
     for _, line in iterate_lines(file_path, encoding):
         lines += 1
         chars += len(line)
-        words += len([w for w in line.split() if w])
+        # split() 本身不产生空串，无需再过滤，避免大文件上多建一份列表
+        words += len(line.split())
 
     return {"lines": lines, "chars": chars, "words": words}
 
 
 def search(
-    file_path: Path, query: str, regex: bool = False, encoding: str = "utf-8"
+    file_path: Path,
+    query: str,
+    regex: bool = False,
+    encoding: str = "utf-8",
+    limit: int = SEARCH_MATCH_LIMIT,
 ) -> dict:
-    """搜索文本，返回所有匹配项的行号、列号和匹配文本。"""
+    """搜索文本，返回匹配项的行号、列号和匹配文本。
+
+    命中数超过 limit 时截断，避免大文件上的常见词把响应体撑到几十 MB。
+    """
     matches = []
 
     # 空关键词直接返回，避免 line.find("") 原地循环
     if not query:
-        return {"matches": matches}
+        return {"matches": matches, "truncated": False}
 
     if regex:
         try:
@@ -79,6 +142,7 @@ def search(
         except re.error as e:
             raise ValueError(f"无效的正则表达式: {e}")
 
+    truncated = False
     for line_no, line in iterate_lines(file_path, encoding):
         if regex:
             for m in pattern.finditer(line):
@@ -87,6 +151,9 @@ def search(
                     matches.append(
                         {"line": line_no, "col": m.start() + 1, "text": m.group()}
                     )
+                    if len(matches) >= limit:
+                        truncated = True
+                        break
         else:
             idx = 0
             while True:
@@ -97,8 +164,13 @@ def search(
                     {"line": line_no, "col": idx + 1, "text": query}
                 )
                 idx += len(query)
+                if len(matches) >= limit:
+                    truncated = True
+                    break
+        if truncated:
+            break
 
-    return {"matches": matches}
+    return {"matches": matches, "truncated": truncated}
 
 
 # 支持的编码列表

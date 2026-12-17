@@ -13,6 +13,7 @@ from app.models.schemas import (
     SearchResult,
     SiteStats,
     TextContent,
+    TextPage,
     TextStats,
     URLRequest,
 )
@@ -31,7 +32,7 @@ router = APIRouter(tags=["file"])
 
 
 @router.post("/file/upload")
-async def upload_file(file: UploadFile = File(...)):
+def upload_file(file: UploadFile = File(...)):
     """上传文件"""
     try:
         info = file_service.save_upload(file)
@@ -50,7 +51,7 @@ async def upload_file(file: UploadFile = File(...)):
 
 
 @router.post("/file/url")
-async def load_from_url(req: URLRequest):
+def load_from_url(req: URLRequest):
     """通过 URL 加载文件"""
     if not ENABLE_URL_IMPORT:
         # 关闭状态直接短路：不解析 URL、不发起任何出站请求，避免 SSRF
@@ -82,7 +83,7 @@ async def get_site_stats():
 
 
 @router.get("/file/{file_id}/meta")
-async def get_meta(file_id: str):
+def get_meta(file_id: str):
     """获取文件元信息"""
     try:
         info = file_service.get_file_info(file_id)
@@ -96,7 +97,7 @@ async def get_meta(file_id: str):
 
 
 @router.get("/file/{file_id}/analysis")
-async def get_analysis(file_id: str):
+def get_analysis(file_id: str):
     """获取文件分析结果：结构种类（tree/list/bytes）与可用能力"""
     try:
         info = file_service.get_file_info(file_id)
@@ -112,7 +113,7 @@ async def get_analysis(file_id: str):
 
 
 @router.get("/file/{file_id}/structure")
-async def get_structure(file_id: str):
+def get_structure(file_id: str):
     """获取文件结构树"""
     try:
         info = file_service.get_file_info(file_id)
@@ -130,20 +131,40 @@ async def get_structure(file_id: str):
 
 
 @router.get("/file/{file_id}/text")
-async def get_text(file_id: str, encoding: str = "utf-8"):
-    """获取文本内容"""
+def get_text(
+    file_id: str,
+    encoding: str = "utf-8",
+    start: int = 1,
+    lines: int = text_service.TEXT_PAGE_LINES,
+):
+    """分页获取文本内容：按行寻址，只解码当前页所需范围"""
+    try:
+        path = file_service.get_file_path(file_id)
+        result = text_service.read_page(
+            path, encoding, start, min(max(lines, 1), 1000)
+        )
+        return TextPage(**result)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LookupError:
+        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+
+
+@router.get("/file/{file_id}/text/full")
+def get_full_text(file_id: str, encoding: str = "utf-8"):
+    """一次性获取全文（仅用于需要整体渲染的 Markdown 预览等小文件场景）"""
     try:
         path = file_service.get_file_path(file_id)
         result = text_service.read_text(path, encoding)
         return TextContent(**result)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail=f"无法以 {encoding} 解码此文件")
+    except LookupError:
+        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
 
 
 @router.get("/file/{file_id}/hex")
-async def get_hex(file_id: str, offset: int = 0, length: int = 256):
+def get_hex(file_id: str, offset: int = 0, length: int = 256):
     """分页获取 Hex 数据"""
     try:
         path = file_service.get_file_path(file_id)
@@ -154,7 +175,7 @@ async def get_hex(file_id: str, offset: int = 0, length: int = 256):
 
 
 @router.get("/file/{file_id}/stats")
-async def get_stats(file_id: str, encoding: str = "utf-8"):
+def get_stats(file_id: str, encoding: str = "utf-8"):
     """获取文本统计"""
     try:
         path = file_service.get_file_path(file_id)
@@ -165,7 +186,7 @@ async def get_stats(file_id: str, encoding: str = "utf-8"):
 
 
 @router.post("/file/{file_id}/search")
-async def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
+def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
     """搜索文本"""
     try:
         path = file_service.get_file_path(file_id)
@@ -178,7 +199,7 @@ async def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
 
 
 @router.get("/file/{file_id}/exif")
-async def get_exif(file_id: str, debug: bool = False):
+def get_exif(file_id: str, debug: bool = False):
     """获取 JPEG 文件的 EXIF 数据"""
     try:
         path = file_service.get_file_path(file_id)
@@ -219,7 +240,7 @@ async def get_exif(file_id: str, debug: bool = False):
 
 
 @router.get("/file/{file_id}/raw")
-async def get_raw(file_id: str):
+def get_raw(file_id: str):
     """获取原始文件内容"""
     try:
         path = file_service.get_file_path(file_id)
