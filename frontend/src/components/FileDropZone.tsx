@@ -100,7 +100,7 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
       >
         {details ? (
           // 已上传：左侧 1/3 拖拽区，右侧 2/3 基础属性
-          <div className="flex min-h-[200px] items-stretch">
+          <div className="flex items-stretch">
             <div className="flex w-1/3 shrink-0 flex-col items-center justify-center gap-3 border-r border-dashed border-border px-3 py-4 text-center">
               {uploadPrompt}
             </div>

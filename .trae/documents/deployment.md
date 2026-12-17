@@ -394,8 +394,8 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      600 B
-dist/assets/index-lLD7c8m1.js       377469 B
-dist/assets/index-e96uMGCr.css       28522 B
+dist/assets/index-CZIG_DD_.js       377455 B
+dist/assets/index-DJBg-Hkz.css       28488 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
 dist/about.md                         508 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
@@ -703,3 +703,4 @@ sudo systemctl reload nginx
 | 2026-12-17 | 仅前端发布：取消独立的「基础属性」框，基础属性并入拖拽框。新增 `FileProperties.tsx`（`FileBaseProps` 只渲染属性名/属性值两列、无分组标题，`FileExifProps` 保留 EXIF 按 IFD 折叠分组），删除 `FileMetaInfo.tsx`；`FileDropZone` 新增 `details` 插槽，有属性时内部改为左右两栏（`w-1/3` 拖拽提示 + 选择文件按钮，`w-2/3` 属性表，分隔线为虚线、右侧最高 45vh 可滚动），未上传时保持单栏居中不留空洞；`MainPage` 把 `FileBaseProps` 作为 `details` 传入，EXIF 分组仅在图片文件的拖拽框下方单独成卡。产物 `index-DMTJ07s6.js` / `index-B_t7a6Nm.css`；本地 dev（含 `?layoutMock=1` 假数据）实测未上传单栏铺满、上传后左右实测 304.66px : 609.33px（约 1:2）、无「基础属性」标题；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 与备案页脚正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：介绍框（about.md）文字再降一档。`SiteIntro` 的 `MarkdownBody` className 由 `text-zinc-300` 改为 `text-xs text-zinc-400`，并用 `[&_h2]:text-sm [&_h3]:text-xs [&_li]:text-xs` 覆盖 Markdown 映射里标题/列表的固定字号（选择器为后代选择器，特异性 0,1,1 高于 `.text-base`/`.text-sm`）。产物 `index-ByJtrBUj.js` / `index-DftleTJX.css`；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/about.md` 与 `/filelancet/api/health` 正常，浏览器实测 h2 由 16px→14px、h3/li 由 14px→12px、颜色为 `oklch(0.705 0.015 286.067)`（zinc-400），验证后删除服务器 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：Hex 显示框布局对齐源文框。`MainPage` 的标签栏渲染条件由「多标签或列表结构」改为「有标签即渲染」，二进制文件因此也有顶部标签行，`bytes` 标签文案由「字节」改为「Hex」；`HexViewer` 改为单张卡片（表格内容 + 底部工具栏），地址栏与首页/上一页/下一页/末页按钮从顶部移到底部（`border-t`、`text-xs`、`icon-xs`、`py-0.5`），与源文框「顶部 tab 行 + 内容 + 底部翻页栏」结构一致，加载态也套用同一卡片样式。产物 `index-lLD7c8m1.js` / `index-e96uMGCr.css`；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
+| 2026-12-17 | 仅前端发布：拖拽框高度改为跟随右侧属性区实际高度。`FileDropZone` 去掉左右两栏容器的 `min-h-[200px]`（该下限会让 6 行属性表（图片文件）下方空出约 35px），高度改由属性内容决定，保留右侧 `max-h-[45vh]` 滚动上限；未上传文件的空白态不变（仍为 `p-6` 单栏居中，实测 116px）。产物 `index-CZIG_DD_.js` / `index-DJBg-Hkz.css`；scp 上传后原子替换并 reload nginx，公网实测空白态 116px、TXT（8 行属性）209px、图片（6 行属性）169px 且右侧无滚动，页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
