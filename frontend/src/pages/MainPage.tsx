@@ -546,16 +546,19 @@ export function MainPage() {
           <div className="inline-flex items-center gap-3 text-left">
             <span
               className="material-symbols-outlined shrink-0 text-primary"
-              style={{ fontSize: 48, lineHeight: 1 }}
+              style={{ fontSize: 68, lineHeight: 1 }}
               aria-hidden="true"
             >
               quick_reference
             </span>
             <div>
               <h1 className="text-lg font-semibold tracking-tight leading-7">
-                File Lancet - 文件分析与预览
+                File Lancet
               </h1>
               <p className="text-xs text-muted-foreground leading-5">v0.1.0</p>
+              <p className="text-xs text-muted-foreground leading-5">
+                深入解析文件结构，查阅预览文件内容
+              </p>
             </div>
           </div>
         </div>
