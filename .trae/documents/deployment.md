@@ -394,10 +394,10 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      600 B
-dist/assets/index-BRqr2q2N.js       375447 B
-dist/assets/index-BqZMuo8O.css       28042 B
+dist/assets/index-DMTJ07s6.js       377227 B
+dist/assets/index-B_t7a6Nm.css       28511 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
-dist/about.md                         661 B
+dist/about.md                         508 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
 dist/favicon.svg                      577 B   # 过渡保留
 dist/icons.svg                       5031 B
@@ -698,3 +698,7 @@ sudo systemctl reload nginx
 | 2026-12-17 | 仅前端发布：上传交互去掉「正在处理」提示浮层，改为上传期间「选择文件」按钮置灰禁用并显示「正在处理...」，完成后恢复；源文分页改为按实际渲染高度裁剪（软换行按视觉行计入），每页约 16 个视觉行、400px 面板内不出现滚动条，翻页按可见行推进、上一页回退到历史页起点，搜索定位以命中行为页起点。产物 `index-BUEFIpIt.js` / `index-BqZMuo8O.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 与备案徽标正常，验证后清理 `dist.old` 与 `/tmp` 上传包 |
 | 2026-12-17 | 仅前端发布：修正搜索态翻页语义。原「上一页」依赖访问历史，搜索命中跳页后会退回上一次手动翻页的位置；改为按当前可见首行取前一段数据块、由 `TextPreview` 从块末向前凑满一页（新增 `align="end"`），「下一页」从可见末行 +1 顺读，页面对齐方式与数据块同批更新以避免加载期间旧内容重排；搜索命中仍以命中行为页起点。产物 `index-CULI7BYB.js` / `index-BqZMuo8O.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后清理 `dist.old` 与 `/tmp` 上传包 |
 | 2026-12-17 | 仅前端发布：源文工具栏布局调整。编码选择控件从标签栏右侧下移到搜索栏同一行右侧，搜索栏改为 `flex-1 min-w-0` 自适应缩短；搜索栏与编码栏字号由 `text-sm` 降为 `text-xs`，按钮由 `sm` 改 `xs`、内边距收紧，单行高度约 24–29px；翻页栏从源文框顶部移到底部（`border-t`，按钮 `icon-xs`、`py-0.5`），字号保持 `text-xs`。窄屏防挤压：工具栏不换行，输入框与提示文本可收缩，`sm` 以下隐藏「编码:」与「个匹配」文字；双列（640+640）布局的触发条件由「宽≥高」改为可视宽度 ≥1340px，宽度不足时改单列堆叠，避免横向溢出裁切。产物 `index-Tr4_31bn.js` / `index-CgeTawmt.css`；workbench 上传后原子替换并 reload nginx，本地 960px 宽实测无横向溢出、编码下拉与搜索同排、分页栏贴底，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常；经用户明确授权后删除 `dist.old`、`dist.old-prev-toolbar` 与 `/tmp` 上传包，服务器不保留产物/版本备份，清理后复验页面、静态资源与接口均正常 |
+| 2026-12-17 | 仅前端发布：页首三行化——第一行标题改为「File Lancet」，第二行版本号 `v0.1.0` 不变，新增第三行正文字体项目简介「深入解析文件结构，查阅预览文件内容」；左侧 logo 由 48px 放大到 68px，与三行文字（28+20+20）总高一致并垂直居中。同批删除介绍框（about.md）首行的项目简介段落，只保留「支持的文件格式」与「免责声明」。产物 `index-nzLrwWVE.js` / `index-CgeTawmt.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、页首三行与 logo 高度（实测图标 68px = 文字块 68px，上下边对齐）、about.md 首屏内容与 `/filelancet/api/health` 正常，验证后清理 `dist.old`、`/tmp` 上传包与本地构建包 |
+| 2026-12-17 | 仅前端发布：介绍框（about.md）排版微调。① 「支持的文件格式」上方留白过大：`MarkdownBody` 新增 `className` 透传，`SiteIntro` 传入 `[&>*:first-child]:mt-0 [&>*:last-child]:mb-0`，去掉首个标题的 `mt-4` 与末段 `mb-2`，使上下留白与左右内边距一致（8+16=24px）。② 框内文字由继承 `foreground`（#f2f2f3）调暗一档为 `text-zinc-300`（约 #d4d4d8），正文与标题同步变暗但保持可读，底部累计计数仍为 `muted-foreground`。产物 `index-B3mBir7l.js` / `index-CH81CyAM.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/about.md` 与 `/filelancet/api/health` 正常，浏览器实测标题上方与左侧留白均为 24px、框内文字为浅灰；本次 `workbench exec` 再次返回 `INSTANCE_LOGIN_FAILURE`，清理与校验改用 `ssh aliyun`，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
+| 2026-12-17 | 仅前端发布：取消独立的「基础属性」框，基础属性并入拖拽框。新增 `FileProperties.tsx`（`FileBaseProps` 只渲染属性名/属性值两列、无分组标题，`FileExifProps` 保留 EXIF 按 IFD 折叠分组），删除 `FileMetaInfo.tsx`；`FileDropZone` 新增 `details` 插槽，有属性时内部改为左右两栏（`w-1/3` 拖拽提示 + 选择文件按钮，`w-2/3` 属性表，分隔线为虚线、右侧最高 45vh 可滚动），未上传时保持单栏居中不留空洞；`MainPage` 把 `FileBaseProps` 作为 `details` 传入，EXIF 分组仅在图片文件的拖拽框下方单独成卡。产物 `index-DMTJ07s6.js` / `index-B_t7a6Nm.css`；本地 dev（含 `?layoutMock=1` 假数据）实测未上传单栏铺满、上传后左右实测 304.66px : 609.33px（约 1:2）、无「基础属性」标题；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 与备案页脚正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地构建包 |
+| 2026-12-17 | 仅前端发布：介绍框（about.md）文字再降一档。`SiteIntro` 的 `MarkdownBody` className 由 `text-zinc-300` 改为 `text-xs text-zinc-400`，并用 `[&_h2]:text-sm [&_h3]:text-xs [&_li]:text-xs` 覆盖 Markdown 映射里标题/列表的固定字号（选择器为后代选择器，特异性 0,1,1 高于 `.text-base`/`.text-sm`）。产物 `index-ByJtrBUj.js` / `index-DftleTJX.css`；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/about.md` 与 `/filelancet/api/health` 正常，浏览器实测 h2 由 16px→14px、h3/li 由 14px→12px、颜色为 `oklch(0.705 0.015 286.067)`（zinc-400），验证后删除服务器 `dist.old`、`/tmp` 上传包与本地构建包 |
