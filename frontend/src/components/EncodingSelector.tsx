@@ -31,12 +31,15 @@ export function EncodingSelector({
       : ENCODINGS;
 
   return (
-    <div className="flex items-center gap-3 text-sm">
-      <span className="text-muted-foreground whitespace-nowrap">编码:</span>
+    <div className="flex shrink-0 items-center gap-1.5 text-xs">
+      <span className="hidden sm:inline whitespace-nowrap text-xs text-muted-foreground">
+        编码:
+      </span>
       <select
-        className="px-2 py-1 border border-border rounded-md bg-secondary text-sm"
+        className="min-w-0 max-w-[11rem] px-1.5 py-0.5 border border-border rounded-md bg-secondary text-xs"
         value={currentEncoding.toLowerCase()}
         onChange={(e) => onEncodingChange(e.target.value)}
+        title={`当前编码: ${currentEncoding.toLowerCase()}`}
       >
         {options.map((enc) => (
           <option key={enc} value={enc}>

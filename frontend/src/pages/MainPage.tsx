@@ -65,18 +65,21 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
   return tabs;
 }
 
+/** 双列布局（640+640）所需的最小可视宽度，窄于此宽度改为单列堆叠，避免横向溢出挤压 */
+const MULTI_COLUMN_MIN_WIDTH = 1340;
+
 export function MainPage() {
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey | null>(null);
   const [loading, setLoading] = useState(false);
-  const [isLandscape, setIsLandscape] = useState(
-    () => window.innerWidth >= window.innerHeight
+  const [isWide, setIsWide] = useState(
+    () => window.innerWidth >= MULTI_COLUMN_MIN_WIDTH
   );
 
-  // 监听窗口尺寸变化，判断横竖屏
+  // 监听窗口尺寸变化，宽度足够时才启用双列布局
   useEffect(() => {
-    const check = () => setIsLandscape(window.innerWidth >= window.innerHeight);
+    const check = () => setIsWide(window.innerWidth >= MULTI_COLUMN_MIN_WIDTH);
     window.addEventListener("resize", check);
     return () => window.removeEventListener("resize", check);
   }, []);
@@ -431,10 +434,10 @@ export function MainPage() {
   );
 
   // 预览面板
-  const previewPanel = !fileInfo && !isLandscape ? null : (
+  const previewPanel = !fileInfo && !isWide ? null : (
     <div
       className={`flex flex-col gap-3 ${
-        isLandscape ? "w-[640px]" : ""
+        isWide ? "w-[640px]" : ""
       }`}
     >
       {!fileInfo ? (
@@ -443,7 +446,7 @@ export function MainPage() {
         analysis && (
           <>
             {(tabs.length > 1 || analysis.structure_kind === "list") && (
-              <div className="flex items-center justify-between border-b">
+              <div className="flex items-center border-b">
                 <div className="flex">
                   {tabs.map((key) => (
                     <button
@@ -459,18 +462,11 @@ export function MainPage() {
                     </button>
                   ))}
                 </div>
-                {analysis.structure_kind === "list" && (
-                  <EncodingSelector
-                    detectedEncoding={analysis.encoding ?? ""}
-                    currentEncoding={currentEncoding}
-                    onEncodingChange={handleEncodingChange}
-                  />
-                )}
               </div>
             )}
 
             {activeTab === "source" && (
-              <div className="px-1">
+              <div className="flex min-w-0 items-center gap-2 px-1">
                 <SearchBar
                   onSearch={handleSearch}
                   onClear={handleClearSearch}
@@ -479,6 +475,13 @@ export function MainPage() {
                   message={searchMessage}
                   loading={searching}
                 />
+                {analysis.structure_kind === "list" && (
+                  <EncodingSelector
+                    detectedEncoding={analysis.encoding ?? ""}
+                    currentEncoding={currentEncoding}
+                    onEncodingChange={handleEncodingChange}
+                  />
+                )}
               </div>
             )}
 
@@ -539,7 +542,7 @@ export function MainPage() {
   return (
     <div className="min-h-dvh flex flex-col text-foreground">
       <header className="flex-shrink-0 border-b border-border bg-background/60 backdrop-blur-xl">
-        <div className={`px-6 py-2 text-center ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
+        <div className={`px-6 py-2 text-center ${isWide ? "max-w-[1372px] mx-auto w-full" : ""}`}>
           <div className="inline-flex items-center gap-3 text-left">
             <span
               className="material-symbols-outlined shrink-0 text-primary"
@@ -557,26 +560,22 @@ export function MainPage() {
           </div>
         </div>
       </header>
-      <div className={`flex flex-col p-4 gap-3 ${isLandscape ? "max-w-[1372px] mx-auto w-full" : ""}`}>
+      <div className={`flex flex-col p-4 gap-3 ${isWide ? "max-w-[1372px] mx-auto w-full" : ""}`}>
         <div
-          className={`flex gap-3 ${
-            isLandscape ? "flex-row" : "flex-col"
+          className={`grid gap-3 ${
+            isWide ? "grid-cols-[640px_640px]" : "grid-cols-1"
           }`}
         >
           {/* 拖拽框 + 属性框 */}
-          <div
-            className={`flex flex-col gap-3 ${
-              isLandscape ? "w-[640px] flex-shrink-0" : ""
-            }`}
-          >
+          <div className="flex flex-col gap-3 min-w-0">
             {filePanel}
           </div>
           {/* 预览框 */}
           {previewPanel}
-        </div>
-        {/* about 框 */}
-        <div className={isLandscape ? "w-[1280px]" : ""}>
-          <SiteIntro />
+          {/* about 框：宽屏时跨两列，宽度等于两个框之和（含列间距） */}
+          <div className={isWide ? "col-span-2" : ""}>
+            <SiteIntro />
+          </div>
         </div>
       </div>
       <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border bg-background/60 backdrop-blur-xl">
