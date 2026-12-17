@@ -61,7 +61,8 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
   if (analysis.preview === "markdown") tabs.push("markdown");
   if (analysis.preview === "image") tabs.push("image");
   if (analysis.structure_available) tabs.push("structure");
-  if (analysis.structure_kind === "bytes") tabs.push("bytes");
+  // Hex 对所有文件常驻，且固定排在最后，作为类型识别失败时的兜底预览
+  tabs.push("bytes");
   return tabs;
 }
 
