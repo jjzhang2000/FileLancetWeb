@@ -46,9 +46,12 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
     );
   }
 
-  const rows: number[][] = [];
-  for (let i = 0; i < hexData.bytes.length; i += BYTES_PER_ROW) {
-    rows.push(hexData.bytes.slice(i, i + BYTES_PER_ROW));
+  // 始终渲染满一页的行数：末页不足时用空行补齐，避免翻页时面板高度变化带动下方内容反复重排
+  const rows: (number | null)[][] = [];
+  for (let i = 0; i < PAGE_SIZE; i += BYTES_PER_ROW) {
+    const row: (number | null)[] = hexData.bytes.slice(i, i + BYTES_PER_ROW);
+    while (row.length < BYTES_PER_ROW) row.push(null);
+    rows.push(row);
   }
 
   const canPrev = offset > 0;
@@ -118,24 +121,25 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
                   {row.map((b, j) => (
                     <span key={j}>
                       {j > 0 && j % 8 === 0 ? "  " : " "}
-                      <span className="text-foreground">
-                        {b.toString(16).padStart(2, "0")}
+                      <span
+                        className={
+                          b === null
+                            ? "text-muted-foreground/30"
+                            : "text-foreground"
+                        }
+                      >
+                        {b === null ? "  " : b.toString(16).padStart(2, "0")}
                       </span>
                     </span>
                   ))}
-                  {row.length < BYTES_PER_ROW &&
-                    Array.from({ length: BYTES_PER_ROW - row.length }).map(
-                      (_, j) => (
-                        <span key={`pad-${j}`}>
-                          {(row.length + j) % 8 === 0 ? "   " : " "}
-                          <span className="text-muted-foreground/30">  </span>
-                        </span>
-                      )
-                    )}
                 </td>
                 <td className="px-2 py-0.5 border-l text-muted-foreground">
                   {row.map((b) =>
-                    b >= 32 && b <= 126 ? String.fromCharCode(b) : "."
+                    b === null
+                      ? ""
+                      : b >= 32 && b <= 126
+                        ? String.fromCharCode(b)
+                        : "."
                   )}
                 </td>
               </tr>
@@ -143,10 +147,6 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
           </tbody>
         </table>
       </div>
-
-      {loading && (
-        <p className="text-xs text-muted-foreground text-center">加载中...</p>
-      )}
     </div>
   );
 }

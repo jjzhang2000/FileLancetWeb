@@ -80,13 +80,14 @@ export function FileDropZone({ onFileLoaded }: FileDropZoneProps) {
           id="file-upload"
           className="hidden"
           onChange={handleFileChange}
+          disabled={loading}
         />
-        <Button render={<label htmlFor="file-upload" className="cursor-pointer">选择文件</label>} />
+        {loading ? (
+          <Button disabled>正在处理...</Button>
+        ) : (
+          <Button render={<label htmlFor="file-upload" className="cursor-pointer">选择文件</label>} />
+        )}
       </div>
-
-      {loading && (
-        <p className="text-sm text-muted-foreground">正在处理...</p>
-      )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
