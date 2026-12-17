@@ -1,5 +1,21 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import type { TextPage } from "@/types";
+
 interface TextPreviewProps {
-  content: string;
+  /** 当前页文本（只包含一页，避免整篇渲染卡死主线程） */
+  page: TextPage | null;
+  loading?: boolean;
+  /** 全文行数（统计结果，后台异步返回） */
+  totalLines?: number;
+  onPrev: () => void;
+  /** 下一页的起始行号（按实际渲染高度算出的下一行） */
+  onNext: (nextStartLine: number) => void;
+  /** 当前页实际可见的行范围（受软换行影响，行数不固定） */
+  onVisibleRangeChange?: (startLine: number, endLine: number) => void;
+  /** start：从数据块首行开始展示；end：从数据块末行向前凑满一页 */
+  align?: "start" | "end";
   highlights?: {
     line: number;
     col: number;
@@ -9,49 +25,147 @@ interface TextPreviewProps {
 }
 
 export function TextPreview({
-  content,
+  page,
+  loading,
+  totalLines,
+  onPrev,
+  onNext,
+  onVisibleRangeChange,
+  align = "start",
   highlights,
   activeIndex,
 }: TextPreviewProps) {
-  if (!content) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // 按实际渲染高度（含软换行占用的视觉行）计算出的可见区间
+  const [layout, setLayout] = useState({
+    fromIndex: 0,
+    offsetTop: 0,
+    count: 0,
+  });
+  const [measureTick, setMeasureTick] = useState(0);
+
+  // 窗口尺寸变化会改变折行高度，需要重新测量
+  useEffect(() => {
+    const onResize = () => setMeasureTick((tick) => tick + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // 逐行累加实际高度，凑满可视区域约 16 个视觉行；
+  // align=end 时从数据块末行向前凑，用于「上一页」精确停在当前页前一行
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const available = el.clientHeight;
+    const rows = el.querySelectorAll<HTMLElement>("tbody > tr");
+    if (rows.length === 0) return;
+    const heights = Array.from(rows, (row) =>
+      row.getBoundingClientRect().height
+    );
+
+    if (align === "end") {
+      let used = 0;
+      let fromIndex = rows.length;
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        if (used > 0 && used + heights[i] > available) break;
+        used += heights[i];
+        fromIndex = i;
+      }
+      let offsetTop = 0;
+      for (let i = 0; i < fromIndex; i += 1) offsetTop += heights[i];
+      setLayout({ fromIndex, offsetTop, count: rows.length - fromIndex });
+      return;
+    }
+
+    let used = 0;
+    let count = 0;
+    for (let i = 0; i < heights.length; i += 1) {
+      if (count > 0 && used + heights[i] > available) break;
+      used += heights[i];
+      count += 1;
+    }
+    setLayout({ fromIndex: 0, offsetTop: 0, count });
+  }, [page, align, measureTick]);
+
+  const pageStart = page && page.lines.length > 0 ? page.start_line : 0;
+  const pageLineCount = page ? page.lines.length : 0;
+  const fromIndex = align === "end" ? layout.fromIndex : 0;
+  const shownCount =
+    pageLineCount > 0
+      ? Math.min(layout.count || pageLineCount, pageLineCount - fromIndex)
+      : 0;
+  const visibleStart = pageStart + fromIndex;
+  const visibleEnd = visibleStart + shownCount - 1;
+
+  // 把可见范围回报给父组件，供搜索定位与翻页使用
+  useEffect(() => {
+    if (!page || page.lines.length === 0) return;
+    onVisibleRangeChange?.(visibleStart, visibleEnd);
+  }, [page, visibleStart, visibleEnd, onVisibleRangeChange]);
+
+  if (!page) {
     return (
-      <div className="text-sm text-muted-foreground text-center p-8">
-        暂无文本内容
+      <div className="border border-border rounded-2xl bg-card shadow-panel">
+        <div className="text-sm text-muted-foreground text-center p-8">
+          {loading ? "正在加载..." : "暂无文本内容"}
+        </div>
       </div>
     );
   }
 
-  const lines = content.split("\n");
+  if (page.lines.length === 0) {
+    return (
+      <div className="border border-border rounded-2xl bg-card shadow-panel">
+        <div className="text-sm text-muted-foreground text-center p-8">
+          暂无文本内容
+        </div>
+      </div>
+    );
+  }
 
   // 构建高亮行索引: { [lineNumber]: [{ col, text }] }
-  const highlightMap: Record<number, { col: number; text: string; idx: number }[]> =
-    {};
+  const highlightMap: Record<
+    number,
+    { col: number; text: string; idx: number }[]
+  > = {};
   highlights?.forEach((h, idx) => {
     if (!highlightMap[h.line]) highlightMap[h.line] = [];
     highlightMap[h.line].push({ col: h.col, text: h.text, idx });
   });
 
+  const canPrev = visibleStart > 1 && !loading;
+  const canNext =
+    (fromIndex + shownCount < page.lines.length || page.has_more) && !loading;
+
   return (
     <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
-      <div className="font-mono text-sm overflow-auto h-[400px]">
-        <table className="w-full border-collapse">
+      <div
+        ref={bodyRef}
+        className="font-mono text-sm overflow-hidden h-[400px]"
+      >
+        <table
+          className="w-full border-collapse"
+          style={{ marginTop: -layout.offsetTop }}
+        >
           <tbody>
-            {lines.map((line, i) => {
-              const lineNo = i + 1;
+            {page.lines.map((item) => {
+              const lineNo = item.line;
               const lineHighlights = highlightMap[lineNo] || [];
               return (
-                <tr
-                  key={lineNo}
-                  className="hover:bg-muted/30"
-                >
+                <tr key={lineNo} className="hover:bg-muted/30">
                   <td className="text-right text-faint select-none px-2 py-0.5 border-r align-top w-12 whitespace-nowrap bg-muted/40">
                     {lineNo}
                   </td>
                   <td className="px-3 py-0.5 whitespace-pre-wrap break-all align-top">
                     {renderLineWithHighlights(
-                      line,
+                      item.text,
                       lineHighlights,
                       activeIndex
+                    )}
+                    {item.truncated && (
+                      <span className="text-amber-300/80 select-none">
+                        …（此行过长，仅显示前 4096 字符）
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -59,6 +173,39 @@ export function TextPreview({
             })}
           </tbody>
         </table>
+      </div>
+
+      {page.truncated_lines > 0 && (
+        <div className="px-3 py-1 text-xs text-amber-300/80 border-t border-border">
+          本页有 {page.truncated_lines} 行内容过长，已截断展示
+        </div>
+      )}
+
+      {/* 分页控制（固定在源文框底部） */}
+      <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          disabled={!canPrev}
+          onClick={onPrev}
+          title="上一页"
+        >
+          <ChevronLeft className="size-4" />
+        </Button>
+        <span className="flex-1 text-center text-muted-foreground">
+          第 {visibleStart.toLocaleString()}–{visibleEnd.toLocaleString()} 行
+          {totalLines !== undefined && ` / 共 ${totalLines.toLocaleString()} 行`}
+          {loading && "（加载中...）"}
+        </span>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          disabled={!canNext}
+          onClick={() => onNext(visibleEnd + 1)}
+          title="下一页"
+        >
+          <ChevronRight className="size-4" />
+        </Button>
       </div>
     </div>
   );
@@ -86,8 +233,11 @@ function renderLineWithHighlights(
     elements.push(
       <mark
         key={h.idx}
+        data-active={isActive ? "true" : undefined}
         className={`rounded-sm ${
-          isActive ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground"
+          isActive
+            ? "bg-primary text-primary-foreground"
+            : "bg-accent text-accent-foreground"
         }`}
       >
         {line.slice(start, start + h.text.length)}

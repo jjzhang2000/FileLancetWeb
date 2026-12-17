@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileDropZone } from "@/components/FileDropZone";
 import { FileMetaInfo } from "@/components/FileMetaInfo";
 import { EncodingSelector } from "@/components/EncodingSelector";
@@ -13,6 +13,7 @@ import {
   FILE_ANALYZED_EVENT,
   getFileAnalysis,
   getFileText,
+  getFileTextPage,
   getFileStats,
   getFileMeta,
   getFileExif,
@@ -24,6 +25,7 @@ import type {
   FileInfo,
   FileUploadResponse,
   SearchMatch,
+  TextPage,
 } from "@/types";
 
 /** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
@@ -36,6 +38,12 @@ const TAB_LABELS: Record<TabKey, string> = {
   structure: "结构",
   bytes: "字节",
 };
+
+/** 单次请求的行数（与后端默认值保持一致）；实际展示行数按可视高度裁剪，支持软换行 */
+const TEXT_FETCH_LINES = 200;
+
+/** 超过该大小的文件不再做整篇 Markdown 渲染，避免一次性传输与渲染卡死 */
+const MARKDOWN_FULL_MAX_BYTES = 2 * 1024 * 1024;
 
 /** 分析接口不可用时的兜底：按字节序列处理 */
 const FALLBACK_ANALYSIS: FileAnalysis = {
@@ -73,17 +81,37 @@ export function MainPage() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // 文本（列表结构）状态
-  const [textContent, setTextContent] = useState("");
+  // 文本（列表结构）状态：只保存当前页，不把整篇文本放入内存/React 树
+  const [textPage, setTextPage] = useState<TextPage | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
+  const [textError, setTextError] = useState<string | null>(null);
   const [currentEncoding, setCurrentEncoding] = useState("utf-8");
-  const [txtLines, setTxtLines] = useState(0);
-  const [txtChars, setTxtChars] = useState(0);
+  const [txtLines, setTxtLines] = useState<number | undefined>(undefined);
+  const [txtChars, setTxtChars] = useState<number | undefined>(undefined);
+  // 当前页实际可见的行范围（由 TextPreview 按渲染高度实测回报）
+  const [visibleStartLine, setVisibleStartLine] = useState(1);
+  const [visibleEndLine, setVisibleEndLine] = useState(0);
+  // 数据块对齐方式：向后翻页从块首开始，向前翻页从块末向前回溯
+  const [pageAlign, setPageAlign] = useState<"start" | "end">("start");
+
+  // Markdown 整体渲染所需的全文（仅小文件、切到预览标签时懒加载）
+  const [fullContent, setFullContent] = useState<string | null>(null);
+  const [fullContentLoading, setFullContentLoading] = useState(false);
+  const [fullContentError, setFullContentError] = useState<string | null>(null);
+
+  // 请求令牌：新请求或切换文件后，旧响应直接丢弃
+  const textRequestRef = useRef(0);
+  const statsRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
 
   // 搜索状态
   const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
   const [activeMatch, setActiveMatch] = useState(0);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  // 仅在「新搜索」或「上一处/下一处命中」时自动翻到命中页；
+  // 手动翻页不置位，避免被搜索定位逻辑拉回命中页
+  const pendingMatchJumpRef = useRef(false);
 
   // 图片属性状态
   const [exifEntries, setExifEntries] = useState<ExifEntry[]>([]);
@@ -93,28 +121,81 @@ export function MainPage() {
     [analysis]
   );
 
-  const loadTxtContent = useCallback(
-    async (fileId: string, encoding: string) => {
-      const [textData, statsData] = await Promise.all([
-        getFileText(fileId, encoding),
-        getFileStats(fileId, encoding),
-      ]);
-      setTextContent(textData.content);
-      setCurrentEncoding(textData.encoding.toLowerCase());
-      setTxtLines(statsData.lines);
-      setTxtChars(statsData.chars);
-      // 切换文件或编码后旧的搜索结果已失效
-      setSearchMatches([]);
-      setActiveMatch(0);
-      setSearchMessage(null);
+  /** 加载一个文本数据块；展示行数由 TextPreview 按可视高度裁剪 */
+  const loadTextPage = useCallback(
+    async (
+      fileId: string,
+      encoding: string,
+      startLine: number,
+      lineCount: number = TEXT_FETCH_LINES,
+      align: "start" | "end" = "start"
+    ) => {
+      const token = ++textRequestRef.current;
+      setTextLoading(true);
+      try {
+        const page = await getFileTextPage(
+          fileId,
+          encoding,
+          startLine,
+          lineCount
+        );
+        if (token !== textRequestRef.current) return;
+        // 数据与对齐方式同批更新，避免加载期间旧数据被新对齐方式重排
+        setPageAlign(align);
+        setTextPage(page);
+        setCurrentEncoding(page.encoding.toLowerCase());
+        setTextError(null);
+      } catch (e) {
+        if (token !== textRequestRef.current) return;
+        setTextError(e instanceof Error ? e.message : "文本加载失败");
+      } finally {
+        if (token === textRequestRef.current) setTextLoading(false);
+      }
     },
     []
   );
+
+  /** 行数/字符数需要全文扫描，放到首屏之后再算，不阻塞源文展示 */
+  const loadStats = useCallback(async (fileId: string, encoding: string) => {
+    const token = ++statsRequestRef.current;
+    try {
+      const stats = await getFileStats(fileId, encoding);
+      if (token !== statsRequestRef.current) return;
+      setTxtLines(stats.lines);
+      setTxtChars(stats.chars);
+    } catch {
+      // 统计失败不影响源文分页展示
+    }
+  }, []);
+
+  /** 清理上一份文件的文本相关状态，并让在途请求失效 */
+  const resetTextState = useCallback(() => {
+    textRequestRef.current += 1;
+    statsRequestRef.current += 1;
+    searchRequestRef.current += 1;
+    pendingMatchJumpRef.current = false;
+    setPageAlign("start");
+    setVisibleStartLine(1);
+    setVisibleEndLine(0);
+    setTextPage(null);
+    setTextLoading(false);
+    setTextError(null);
+    setTxtLines(undefined);
+    setTxtChars(undefined);
+    setFullContent(null);
+    setFullContentLoading(false);
+    setFullContentError(null);
+    setSearchMatches([]);
+    setActiveMatch(0);
+    setSearchMessage(null);
+    setSearching(false);
+  }, []);
 
   const handleFileLoaded = useCallback(
     async (response: FileUploadResponse) => {
       // 后端已完成分析计数，通知累计计数器刷新
       window.dispatchEvent(new Event(FILE_ANALYZED_EVENT));
+      resetTextState();
       setLoading(true);
       try {
         const [meta, result] = await Promise.all([
@@ -126,7 +207,11 @@ export function MainPage() {
         setActiveTab(buildTabs(result)[0] ?? null);
 
         if (result.structure_kind === "list") {
-          await loadTxtContent(response.id, result.encoding ?? "utf-8");
+          const encoding = result.encoding ?? "utf-8";
+          setCurrentEncoding(encoding.toLowerCase());
+          // 首屏只等第一页，统计结果稍后异步补上
+          await loadTextPage(response.id, encoding, 1);
+          void loadStats(response.id, encoding);
         }
 
         if (result.preview === "image") {
@@ -155,27 +240,63 @@ export function MainPage() {
         setLoading(false);
       }
     },
-    [loadTxtContent]
+    [loadTextPage, loadStats, resetTextState]
   );
 
   const handleEncodingChange = useCallback(
     async (encoding: string) => {
       if (!fileInfo) return;
-      setLoading(true);
-      try {
-        await loadTxtContent(fileInfo.id, encoding);
-      } catch {
-        // ignore
-      } finally {
-        setLoading(false);
-      }
+      // 切换编码只重新取第一页 + 后台重算统计，不整篇解码/传输，也不触发整页 loading
+      searchRequestRef.current += 1;
+      pendingMatchJumpRef.current = false;
+      setVisibleStartLine(1);
+      setVisibleEndLine(0);
+      setSearchMatches([]);
+      setActiveMatch(0);
+      setSearchMessage(null);
+      setSearching(false);
+      setFullContent(null);
+      setFullContentError(null);
+      await loadTextPage(fileInfo.id, encoding, 1);
+      void loadStats(fileInfo.id, encoding);
     },
-    [fileInfo, loadTxtContent]
+    [fileInfo, loadTextPage, loadStats]
+  );
+
+  const handlePrevPage = useCallback(() => {
+    if (!fileInfo || visibleStartLine <= 1) return;
+    // 取「当前页之前」的一段数据块，由 TextPreview 从块末向前凑满一页，
+    // 这样无论当前页来自翻页还是搜索命中，上一页都是紧邻的前一页
+    const start = Math.max(1, visibleStartLine - TEXT_FETCH_LINES);
+    void loadTextPage(
+      fileInfo.id,
+      currentEncoding,
+      start,
+      visibleStartLine - start,
+      "end"
+    );
+  }, [fileInfo, currentEncoding, visibleStartLine, loadTextPage]);
+
+  const handleNextPage = useCallback(
+    (nextStartLine: number) => {
+      if (!fileInfo) return;
+      void loadTextPage(fileInfo.id, currentEncoding, nextStartLine);
+    },
+    [fileInfo, currentEncoding, loadTextPage]
+  );
+
+  const handleVisibleRangeChange = useCallback(
+    (startLine: number, endLine: number) => {
+      setVisibleStartLine(startLine);
+      setVisibleEndLine(endLine);
+    },
+    []
   );
 
   const handleSearch = useCallback(
     async (query: string, regex: boolean) => {
       if (!fileInfo) return;
+      const token = ++searchRequestRef.current;
       setSearching(true);
       setSearchMessage(null);
       try {
@@ -184,24 +305,43 @@ export function MainPage() {
           { query, regex },
           currentEncoding
         );
+        if (token !== searchRequestRef.current) return;
         setSearchMatches(result.matches);
         setActiveMatch(0);
+        // 新搜索结果：允许自动定位到第一处命中
+        pendingMatchJumpRef.current = result.matches.length > 0;
         if (result.matches.length === 0) {
           setSearchMessage("未找到匹配项");
+        } else if (result.truncated) {
+          setSearchMessage(
+            `匹配项过多，仅显示前 ${result.matches.length} 条`
+          );
         }
       } catch (e) {
+        if (token !== searchRequestRef.current) return;
         setSearchMatches([]);
         setSearchMessage(e instanceof Error ? e.message : "搜索失败");
       } finally {
-        setSearching(false);
+        if (token === searchRequestRef.current) setSearching(false);
       }
     },
     [fileInfo, currentEncoding]
   );
 
+  /** 清空搜索：退出搜索态，保留当前页，翻页恢复普通行为 */
+  const handleClearSearch = useCallback(() => {
+    searchRequestRef.current += 1;
+    pendingMatchJumpRef.current = false;
+    setSearchMatches([]);
+    setActiveMatch(0);
+    setSearchMessage(null);
+    setSearching(false);
+  }, []);
+
   const handleSearchNavigate = useCallback(
     (direction: "prev" | "next") => {
       if (searchMatches.length === 0) return;
+      pendingMatchJumpRef.current = true;
       setActiveMatch((prev) =>
         direction === "next"
           ? (prev + 1) % searchMatches.length
@@ -210,6 +350,67 @@ export function MainPage() {
     },
     [searchMatches.length]
   );
+
+  // 命中项被显式切换时（新搜索 / 上一处 / 下一处），若不在当前可视范围则把命中行作为新页起点加载。
+  // 手动翻页不会置位 pendingMatchJumpRef，因此不会被拉回命中页。
+  useEffect(() => {
+    if (!pendingMatchJumpRef.current) return;
+    if (!fileInfo || !textPage || searchMatches.length === 0) return;
+    const match = searchMatches[activeMatch];
+    if (!match) {
+      pendingMatchJumpRef.current = false;
+      return;
+    }
+    if (match.line >= visibleStartLine && match.line <= visibleEndLine) {
+      pendingMatchJumpRef.current = false;
+      return;
+    }
+    // 以命中行为页起点，保证命中一定落在首屏；已在起点则无需重复加载
+    if (match.line === textPage.start_line && pageAlign === "start") {
+      pendingMatchJumpRef.current = false;
+      return;
+    }
+    void loadTextPage(fileInfo.id, currentEncoding, match.line);
+  }, [
+    activeMatch,
+    searchMatches,
+    textPage,
+    visibleStartLine,
+    visibleEndLine,
+    pageAlign,
+    fileInfo,
+    currentEncoding,
+    loadTextPage,
+  ]);
+
+  // Markdown 预览需要全文：仅在小文件且切到预览标签时懒加载
+  useEffect(() => {
+    if (activeTab !== "markdown" || !fileInfo) return;
+    if (fileInfo.size > MARKDOWN_FULL_MAX_BYTES) return;
+    if (fullContent !== null) return;
+
+    let cancelled = false;
+    setFullContentLoading(true);
+    setFullContentError(null);
+    getFileText(fileInfo.id, currentEncoding)
+      .then((data) => {
+        if (!cancelled) setFullContent(data.content);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setFullContentError(
+            e instanceof Error ? e.message : "Markdown 预览加载失败"
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFullContentLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, fileInfo, currentEncoding, fullContent]);
 
   // 左侧/顶部面板
   const filePanel = (
@@ -272,6 +473,7 @@ export function MainPage() {
               <div className="px-1">
                 <SearchBar
                   onSearch={handleSearch}
+                  onClear={handleClearSearch}
                   onNavigate={handleSearchNavigate}
                   matchCount={searchMatches.length}
                   message={searchMessage}
@@ -281,15 +483,42 @@ export function MainPage() {
             )}
 
             {activeTab === "source" && (
-              <TextPreview
-                content={textContent}
-                highlights={searchMatches}
-                activeIndex={activeMatch}
-              />
+              <>
+                {textError && (
+                  <p className="text-xs text-destructive px-1">{textError}</p>
+                )}
+                <TextPreview
+                  page={textPage}
+                  loading={textLoading}
+                  totalLines={txtLines}
+                  align={pageAlign}
+                  onPrev={handlePrevPage}
+                  onNext={handleNextPage}
+                  onVisibleRangeChange={handleVisibleRangeChange}
+                  highlights={searchMatches}
+                  activeIndex={activeMatch}
+                />
+              </>
             )}
 
             {activeTab === "markdown" && (
-              <MarkdownPreview content={textContent} />
+              <>
+                {fileInfo.size > MARKDOWN_FULL_MAX_BYTES ? (
+                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-muted-foreground text-center p-8">
+                    文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。
+                  </div>
+                ) : fullContentError ? (
+                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-destructive text-center p-8">
+                    {fullContentError}
+                  </div>
+                ) : fullContentLoading || fullContent === null ? (
+                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-muted-foreground text-center p-8">
+                    正在加载...
+                  </div>
+                ) : (
+                  <MarkdownPreview content={fullContent} />
+                )}
+              </>
             )}
 
             {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}

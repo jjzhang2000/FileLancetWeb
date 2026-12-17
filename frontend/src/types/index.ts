@@ -19,10 +19,28 @@ export interface FileUploadResponse {
   size: number;
 }
 
-/** 文本内容 */
+/** 文本内容（全文，仅小文件使用） */
 export interface TextContent {
   content: string;
   encoding: string;
+}
+
+/** 分页文本中的一行 */
+export interface TextLine {
+  line: number;
+  text: string;
+  /** 该行过长被截断 */
+  truncated: boolean;
+}
+
+/** 分页文本内容 */
+export interface TextPage {
+  encoding: string;
+  start_line: number;
+  lines: TextLine[];
+  has_more: boolean;
+  /** 本页被截断的行数 */
+  truncated_lines: number;
 }
 
 /** Hex 数据 */
@@ -56,6 +74,8 @@ export interface SearchRequest {
 /** 搜索响应 */
 export interface SearchResult {
   matches: SearchMatch[];
+  /** 命中过多被截断 */
+  truncated?: boolean;
 }
 
 /** URL 加载请求 */

@@ -4,6 +4,8 @@ import { Search, ArrowUp, ArrowDown, Regex } from "lucide-react";
 
 interface SearchBarProps {
   onSearch: (query: string, regex: boolean) => void;
+  /** 清空搜索串：退出搜索态，恢复普通浏览与翻页 */
+  onClear: () => void;
   onNavigate: (direction: "prev" | "next") => void;
   matchCount: number;
   /** 父组件给出的状态提示（无结果、正则错误等） */
@@ -13,6 +15,7 @@ interface SearchBarProps {
 
 export function SearchBar({
   onSearch,
+  onClear,
   onNavigate,
   matchCount,
   message,
@@ -20,33 +23,35 @@ export function SearchBar({
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [isRegex, setIsRegex] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleSearch = () => {
-    if (!query.trim()) {
-      setLocalError("请输入搜索内容");
+    const trimmed = query.trim();
+    // 空串即退出搜索态，不报错
+    if (!trimmed) {
+      onClear();
       return;
     }
-    setLocalError(null);
-    onSearch(query.trim(), isRegex);
+    onSearch(trimmed, isRegex);
   };
 
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <div className="flex items-center border border-border rounded-lg bg-card overflow-hidden flex-1">
+    <div className="flex flex-1 min-w-0 items-center gap-1.5 text-xs">
+      <div className="flex flex-1 min-w-0 items-center border border-border rounded-md bg-card overflow-hidden">
         <input
           type="text"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
-            if (localError) setLocalError(null);
+            const value = e.target.value;
+            setQuery(value);
+            // 清空输入框立即退出搜索态
+            if (!value.trim()) onClear();
           }}
           placeholder="搜索(支持正则)..."
-          className="flex-1 px-3 py-1.5 bg-transparent outline-none text-sm"
+          className="flex-1 min-w-0 px-2 py-1 bg-transparent outline-none text-xs"
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
         />
         <button
-          className={`px-2 py-1.5 text-xs transition-colors ${
+          className={`shrink-0 px-1.5 py-1 transition-colors ${
             isRegex
               ? "bg-accent text-accent-foreground"
               : "text-muted-foreground hover:text-foreground"
@@ -54,35 +59,46 @@ export function SearchBar({
           onClick={() => setIsRegex(!isRegex)}
           title="正则"
         >
-          <Regex className="size-4" />
+          <Regex className="size-3.5" />
         </button>
       </div>
-      <Button size="sm" onClick={handleSearch}>
-        <Search className="size-4" />
+      <Button size="xs" onClick={handleSearch} className="shrink-0">
+        <Search className="size-3.5" />
       </Button>
       {matchCount > 0 && (
         <>
-          <span className="text-xs text-muted-foreground min-w-16 text-center">
-            {matchCount} 个匹配
+          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+            {matchCount}
+            <span className="hidden sm:inline"> 个匹配</span>
           </span>
-          <Button size="sm" variant="outline" onClick={() => onNavigate("prev")}>
-            <ArrowUp className="size-4" />
+          <Button
+            size="xs"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => onNavigate("prev")}
+          >
+            <ArrowUp className="size-3.5" />
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onNavigate("next")}>
-            <ArrowDown className="size-4" />
+          <Button
+            size="xs"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => onNavigate("next")}
+          >
+            <ArrowDown className="size-3.5" />
           </Button>
         </>
       )}
-      {localError && (
-        <span className="text-xs text-destructive whitespace-nowrap">
-          {localError}
+      {message && (
+        <span
+          className="min-w-0 truncate text-xs text-muted-foreground"
+          title={message}
+        >
+          {message}
         </span>
       )}
-      {!localError && message && (
-        <span className="text-xs text-muted-foreground">{message}</span>
-      )}
       {loading && (
-        <span className="text-xs text-muted-foreground whitespace-nowrap">
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           搜索中...
         </span>
       )}

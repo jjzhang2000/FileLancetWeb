@@ -4,6 +4,7 @@ import type {
   FileStructure,
   FileUploadResponse,
   TextContent,
+  TextPage,
   HexData,
   TextStats,
   SearchRequest,
@@ -85,13 +86,28 @@ export async function getFileMeta(id: string): Promise<FileInfo> {
   return request<FileInfo>(`/file/${id}/meta`);
 }
 
-/** 获取文本内容 */
+/** 分页获取文本内容（按行寻址，首屏只需一页） */
+export async function getFileTextPage(
+  id: string,
+  encoding: string,
+  start = 1,
+  lines = 200
+): Promise<TextPage> {
+  const params = new URLSearchParams({
+    encoding,
+    start: String(start),
+    lines: String(lines),
+  });
+  return request<TextPage>(`/file/${id}/text?${params.toString()}`);
+}
+
+/** 获取全文（仅小文件，供 Markdown 整体渲染） */
 export async function getFileText(
   id: string,
   encoding?: string
 ): Promise<TextContent> {
   const params = encoding ? `?encoding=${encoding}` : "";
-  return request<TextContent>(`/file/${id}/text${params}`);
+  return request<TextContent>(`/file/${id}/text/full${params}`);
 }
 
 /** 获取 Hex 数据 */
