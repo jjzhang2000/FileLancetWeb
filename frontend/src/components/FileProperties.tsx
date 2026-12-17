@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Copy, Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { ExifEntry, FileInfo } from "@/types";
 
@@ -33,8 +33,13 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
-/** 属性表格：所有标签列统一按最宽标签自适应 */
-function PropTable({ items }: { items: { label: string; value: React.ReactNode }[] }) {
+interface PropItem {
+  label: string;
+  value: ReactNode;
+}
+
+/** 属性名 / 属性值两列，标签列按最宽标签自适应 */
+function PropTable({ items }: { items: PropItem[] }) {
   return (
     <table className="text-xs">
       <tbody>
@@ -51,42 +56,25 @@ function PropTable({ items }: { items: { label: string; value: React.ReactNode }
   );
 }
 
-interface PropSection {
-  name: string;
-  items: { label: string; value: React.ReactNode }[];
-}
-
-interface FileMetaInfoProps {
+interface FileBasePropsProps {
   info: FileInfo;
   lines?: number;
   chars?: number;
-  exifEntries?: ExifEntry[];
 }
 
-export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoProps) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-
-  const sections = useMemo<PropSection[]>(() => {
-    const result: PropSection[] = [];
-
-    // 基础属性
-    const baseItems: PropSection["items"] = [
+/** 基础属性：无标题行，直接嵌入拖拽框右侧 */
+export function FileBaseProps({ info, lines, chars }: FileBasePropsProps) {
+  const items = useMemo<PropItem[]>(() => {
+    const result: PropItem[] = [
       { label: "文件名", value: info.filename },
       { label: "大小", value: formatSize(info.size) },
       { label: "MIME", value: info.mime_type || "—" },
-      {
-        label: "内容检测",
-        value: info.mime_type_detected || "无法识别",
-      },
+      { label: "内容检测", value: info.mime_type_detected || "无法识别" },
       ...(info.mime_mismatch
         ? [
             {
               label: "类型告警",
-              value: (
-                <span className="text-amber-300">
-                  扩展名与内容不符
-                </span>
-              ),
+              value: <span className="text-amber-300">扩展名与内容不符</span>,
             },
           ]
         : []),
@@ -110,60 +98,67 @@ export function FileMetaInfo({ info, lines, chars, exifEntries }: FileMetaInfoPr
       },
     ];
     if (lines !== undefined) {
-      baseItems.push({ label: "行数", value: lines.toLocaleString() });
+      result.push({ label: "行数", value: lines.toLocaleString() });
     }
     if (chars !== undefined) {
-      baseItems.push({ label: "字符数", value: chars.toLocaleString() });
+      result.push({ label: "字符数", value: chars.toLocaleString() });
     }
-    result.push({ name: "基础属性", items: baseItems });
-
-    // EXIF 分组
-    if (exifEntries && exifEntries.length > 0) {
-      const groups = exifEntries.reduce<Record<string, ExifEntry[]>>((acc, e) => {
-        if (!acc[e.ifd]) acc[e.ifd] = [];
-        acc[e.ifd].push(e);
-        return acc;
-      }, {});
-
-      const order = ["Image", "Exif", "GPS", "Interop"];
-      for (const ifd of order) {
-        const entries = groups[ifd];
-        if (entries) {
-          result.push({
-            name: `${ifd} 属性`,
-            items: entries.map((e) => ({
-              label: e.tag_name,
-              value: e.value,
-            })),
-          });
-        }
-      }
-      // 其余未分类的 IFD
-      for (const [ifd, entries] of Object.entries(groups)) {
-        if (!order.includes(ifd)) {
-          result.push({
-            name: `${ifd} 属性`,
-            items: entries.map((e) => ({
-              label: e.tag_name,
-              value: e.value,
-            })),
-          });
-        }
-      }
-    }
-
     return result;
-  }, [info, lines, chars, exifEntries]);
+  }, [info, lines, chars]);
+
+  return <PropTable items={items} />;
+}
+
+interface PropSection {
+  name: string;
+  items: PropItem[];
+}
+
+/** EXIF 属性：按 IFD 分组，可折叠 */
+export function FileExifProps({ exifEntries }: { exifEntries: ExifEntry[] }) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const sections = useMemo<PropSection[]>(() => {
+    const groups = exifEntries.reduce<Record<string, ExifEntry[]>>((acc, e) => {
+      if (!acc[e.ifd]) acc[e.ifd] = [];
+      acc[e.ifd].push(e);
+      return acc;
+    }, {});
+
+    const order = ["Image", "Exif", "GPS", "Interop"];
+    const result: PropSection[] = [];
+    for (const ifd of order) {
+      const entries = groups[ifd];
+      if (entries) {
+        result.push({
+          name: `${ifd} 属性`,
+          items: entries.map((e) => ({ label: e.tag_name, value: e.value })),
+        });
+      }
+    }
+    // 其余未分类的 IFD
+    for (const [ifd, entries] of Object.entries(groups)) {
+      if (!order.includes(ifd)) {
+        result.push({
+          name: `${ifd} 属性`,
+          items: entries.map((e) => ({ label: e.tag_name, value: e.value })),
+        });
+      }
+    }
+    return result;
+  }, [exifEntries]);
 
   const toggle = (name: string) =>
     setCollapsed((prev) => ({ ...prev, [name]: !prev[name] }));
+
+  if (sections.length === 0) return null;
 
   return (
     <div className="border border-border rounded-2xl bg-card shadow-panel p-4 max-h-[50vh] overflow-y-auto">
       {sections.map((section) => {
         const isCollapsed = collapsed[section.name] ?? false;
         return (
-          <div key={section.name} className="mb-2">
+          <div key={section.name} className="mb-2 last:mb-0">
             <button
               className="flex items-center gap-1 w-full text-left hover:text-foreground text-muted-foreground transition-colors py-0.5"
               onClick={() => toggle(section.name)}

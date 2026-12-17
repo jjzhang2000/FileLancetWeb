@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileDropZone } from "@/components/FileDropZone";
-import { FileMetaInfo } from "@/components/FileMetaInfo";
+import { FileBaseProps, FileExifProps } from "@/components/FileProperties";
 import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
 import { HexViewer } from "@/components/HexViewer";
@@ -415,20 +415,26 @@ export function MainPage() {
     };
   }, [activeTab, fileInfo, currentEncoding, fullContent]);
 
-  // 左侧/顶部面板
+  // 左侧/顶部面板：基础属性并入拖拽框右侧，EXIF 分组仍在拖拽框下方
   const filePanel = (
     <>
-      <FileDropZone onFileLoaded={handleFileLoaded} />
+      <FileDropZone
+        onFileLoaded={handleFileLoaded}
+        details={
+          fileInfo ? (
+            <FileBaseProps
+              info={fileInfo}
+              lines={analysis?.structure_kind === "list" ? txtLines : undefined}
+              chars={analysis?.structure_kind === "list" ? txtChars : undefined}
+            />
+          ) : null
+        }
+      />
       {loading && (
         <p className="text-sm text-muted-foreground text-center">正在加载...</p>
       )}
-      {fileInfo && (
-        <FileMetaInfo
-          info={fileInfo}
-          lines={analysis?.structure_kind === "list" ? txtLines : undefined}
-          chars={analysis?.structure_kind === "list" ? txtChars : undefined}
-          exifEntries={analysis?.preview === "image" ? exifEntries : undefined}
-        />
+      {analysis?.preview === "image" && exifEntries.length > 0 && (
+        <FileExifProps exifEntries={exifEntries} />
       )}
     </>
   );
