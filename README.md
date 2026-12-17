@@ -24,7 +24,7 @@ Windows 用户可直接双击 `run.bat`，自动启动前后端并打开浏览�
 
 ## URL 导入（默认关闭）
 
-出于 SSRF 风险考虑，URL 导入功能默认关闭，`POST /api/file/url` 会直接返回 `403 URL_IMPORT_DISABLED`，不会发起任何出站请求。
+出于 SSRF 风险考虑，URL 导入功能默认关闭，`POST /filelancet/api/file/url` 会直接返回 `403 URL_IMPORT_DISABLED`，不会发起任何出站请求。
 
 如需启用，设置环境变量后重启后端：
 
@@ -43,7 +43,7 @@ cd frontend
 npm run build          # 产出 dist/
 ```
 
-构建产物固定部署在 `/filelancet/` 子路径下（`vite.config.ts` 中 `base: '/filelancet/'`），需把 `dist/` 映射到该路径，并把 `/api` 反向代理到后端。若希望部署在根路径，需先把 `base` 改成 `'/'` 再重新构建。
+构建产物固定部署在 `/filelancet/` 子路径下（`vite.config.ts` 中 `base: '/filelancet/'`），需把 `dist/` 映射到该路径，并把 `/filelancet/api/` 反向代理到后端 `/api`。前端接口前缀由 `import.meta.env.BASE_URL` 推导，无需硬编码。若希望部署在根路径，需先把 `base` 改成 `'/'` 再重新构建。
 
 **Nginx 示例：**
 
@@ -61,8 +61,9 @@ server {
         try_files $uri $uri/ /filelancet/index.html;
     }
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
+    # 去掉 /filelancet 前缀后转给后端 /api
+    location /filelancet/api/ {
+        proxy_pass http://127.0.0.1:8000/api/;
         proxy_set_header Host $host;
     }
 }

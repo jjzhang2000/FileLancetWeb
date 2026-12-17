@@ -38,11 +38,11 @@
   ▼
 Nginx 1.24.0
   ├── :80  → ACME 验证路径；其余 301 到 https://$host$request_uri
-  └── :443 → /filelancet/、/filelancet/assets/、/api/
-        ├── /                   → 301 /filelancet/
-        ├── /filelancet/        → /var/www/filelancet/dist（SPA 回退）
-        ├── /filelancet/assets/ → 长缓存
-        └── /api/               → http://127.0.0.1:8000
+  └── :443 → /（artozi 首页）、/filelancet/、/filelancet/assets/、/filelancet/api/
+        ├── /                    → /var/www/artozi（首页项目列表）
+        ├── /filelancet/         → /var/www/filelancet/dist（SPA 回退）
+        ├── /filelancet/assets/  → 长缓存
+        └── /filelancet/api/     → http://127.0.0.1:8000/api/（去掉 /filelancet 前缀）
                                         │
                                         ▼
                               uvicorn / systemd（单 worker）
@@ -139,8 +139,11 @@ server {
     gzip_types text/plain text/css application/json application/javascript
                application/xml image/svg+xml;
 
+    # 首页：项目列表
     location = / {
-        return 301 /filelancet/;
+        root /var/www/artozi;
+        try_files /index.html =404;
+        add_header Cache-Control "no-cache";
     }
 
     location = /filelancet {
@@ -161,14 +164,21 @@ server {
         add_header Cache-Control "no-cache";
     }
 
+    location = /filelancet/about.md {
+        rewrite ^/filelancet/(.*)$ /$1 break;
+        root /var/www/filelancet/dist;
+        add_header Cache-Control "no-cache";
+    }
+
     location /filelancet/ {
         rewrite ^/filelancet/(.*)$ /$1 break;
         root /var/www/filelancet/dist;
         try_files $uri /filelancet/index.html;
     }
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
+    # FileLancetWeb 接口：挂在项目子路径下（与其他项目一致），去掉前缀后转发到后端 /api
+    location /filelancet/api/ {
+        proxy_pass http://127.0.0.1:8000/api/;
         proxy_http_version 1.1;
 
         proxy_set_header Host              $host;
@@ -183,8 +193,12 @@ server {
         proxy_request_buffering off;
     }
 
+    include /etc/nginx/snippets/trading-list.conf;
+
+    # 其他路径按静态文件处理（不再跳转 /filelancet/）
     location / {
-        return 301 /filelancet/;
+        root /var/www/artozi;
+        try_files $uri =404;
     }
 }
 ```
@@ -201,7 +215,8 @@ sudo systemctl reload nginx
 要点：
 
 - 前端固定在子路径 `/filelancet/`，按根路径部署会资源 404。
-- 根路径 `301` 到 `/filelancet/`；80 端口除 ACME 外全部 301 到 HTTPS。
+- 页脚与首页 `/` 现在都走站点静态目录 `/var/www/artozi`，不再把根路径 301 到 `/filelancet/`；80 端口除 ACME 外全部 301 到 HTTPS。
+- 接口统一挂在 `/filelancet/api/`（与 `/trading/api/` 等站内项目一致），Nginx 去掉 `/filelancet` 前缀后转发到后端 `/api/`；根路径 `/api/` 已下线，只服务过本站前端，无其他项目或外部引用。
 - 上传上限 105m，略高于后端 100MB，用于返回结构化 413。
 - `/filelancet.conf` 是原 8080 配置，已从 `sites-enabled` 移除；文件保留用于回滚。
 
@@ -379,10 +394,10 @@ tar -czf ..\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      600 B
-dist/assets/index-BomccXH3.js       371272 B
-dist/assets/index-CYUhuhIn.css       27751 B
+dist/assets/index-BRqr2q2N.js       375447 B
+dist/assets/index-BqZMuo8O.css       28042 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
-dist/about.md                         654 B
+dist/about.md                         661 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
 dist/favicon.svg                      577 B   # 过渡保留
 dist/icons.svg                       5031 B
@@ -478,6 +493,7 @@ sudo systemctl is-active nginx filelancet-backend certbot.timer
 sudo ss -lntp | grep -E ':22 |:80 |:443 |:8000 '
 curl -s http://127.0.0.1:8000/api/health
 curl -k -sS -o /dev/null -w '%{http_code}\n' --resolve artozi.com:443:127.0.0.1 https://artozi.com/filelancet/
+curl -k -sS --resolve artozi.com:443:127.0.0.1 https://artozi.com/filelancet/api/health
 ```
 
 预期：nginx/backend/timer 均为 active；监听 22、80、443、`127.0.0.1:8000`；health 返回 `{"status":"ok"}`；子路径 200。
@@ -486,10 +502,11 @@ curl -k -sS -o /dev/null -w '%{http_code}\n' --resolve artozi.com:443:127.0.0.1 
 
 ```bash
 curl -I http://artozi.com/                 # 301 -> https://artozi.com/
-curl -I https://artozi.com/                # 301 -> /filelancet/
+curl -I https://artozi.com/                # 200（首页项目列表）
 curl -I https://artozi.com/filelancet/     # 200
 curl -I https://www.artozi.com/filelancet/ # 200
-curl -s https://artozi.com/api/health      # {"status":"ok"}
+curl -s https://artozi.com/filelancet/api/health   # {"status":"ok"}
+curl -o /dev/null -w '%{http_code}\n' https://artozi.com/api/health   # 404（旧根路径已下线）
 ```
 
 8080 应不可达（超时/拒绝）；2026-12-02 已用加拿大、哈萨克斯坦、美国三个外部节点确认 `Connection timed out`。
@@ -609,7 +626,8 @@ systemctl list-timers filelancet-backup.timer
 
 | 路径 | 内容 |
 |---|---|
-| `/root/artozi-https-backup-20261201-2345/` | 改动前 nginx 配置、bootstrap、`filelancet.conf`、`nginx -T`、哈希 |
+| `/root/artozi-https-backup-20261201-2345/` | 改动前 nginx 配置、bootstrap、`filelancet.conf`、`nginx -T`、哈希（**已随 API 路径迁移清理**） |
+| `/root/artozi.com.conf.bak*` | 历次 nginx 配置备份（**2026-12-17 已清理**，服务器不保留配置备份，回滚只走每日全站备份） |
 | `/root/filelancet-frontend-backup-20261202/dist.before-icp` | 加 ICP 页脚前的前端产物（**已清理**，服务器不再保留前端产物备份） |
 | `/var/www/filelancet/dist.old-20261202-icp` | 线上旧前端目录（**已清理**） |
 
@@ -672,3 +690,11 @@ sudo systemctl reload nginx
 | 2026-12-16 | logo 放大到与标题两行文字等高（48px，垂直居中）；favicon 改用带版本的文件名 `favicon-quick-reference.svg` 以绕过浏览器 favicon 缓存；重新构建部署，未在服务器保留产物备份 |
 | 2026-12-17 | 后端按 tree/list/bytes 三类结构重构（新增 `app/structure`、`bytes_view`、`exif_tags`，删除 `jpeg_structure.py`），新增 `/api/file/{id}/analysis` 与 `/api/file/{id}/structure`，移除 `/jpeg-structure` 与 `/detect-encoding`；前端改为按分析结果推导标签页。前后端必须同批发布（接口不兼容）。本次部署未在服务器保留前端与后端产物备份，`dist.old` 验证后即删除 |
 | 2026-12-17 | 修复发布包误带本地 `backend/data/stats.json` 导致线上计数由 4 跳到 50：运行时数据目录迁至 `/var/lib/filelancet`（`FLL_DATA_DIR`），计数按真实值改回 4；后端打包命令排除 `data/`、`__pycache__`、`*.pyc` 并增加上传前校验；每日备份范围纳入 `/var/lib/filelancet` |
+| 2026-12-17 | 仅前端发布：介绍框「Markdown」类别改名为「结构化文本」，JSON / XML / HTML / CSS / JS 从「纯文本」移入该类别（`frontend/public/about.md`）；按原子替换流程上线，验证后清理 `dist.old` 与上传包。本次 `workbench exec` 返回 `INSTANCE_LOGIN_FAILURE`，改用 `ssh aliyun`（root + `filelancet_ed25519`）执行服务器命令 |
+| 2026-12-17 | 仅前端发布：修复切换 TXT 编码时左侧基础属性面板整体闪动（`handleEncodingChange` 不再置整页 `loading` 占位，只更新源文内容与字符数），产物 `index-DOs7q3LV.js` / `index-DFVL_T-v.css`；scp 上传后按原子替换上线，验证后清理 `dist.old` 与上传包 |
+| 2026-12-17 | 大文件预览卡死修复（前后端同批发布）：`/api/file/{id}/text` 改为按行分页（`start`/`lines`），只解码当前页；新增 `/api/file/{id}/text/full` 仅供小文件 Markdown 预览；`/search` 命中上限 5000 并返回 `truncated`；所有阻塞型路由改为同步 `def` 走线程池。前端源文只渲染当前页并支持翻页/搜索定位，首屏只等第一页，`/stats` 后台加载，切编码只取首页。产物 `index-BHfZOGdk.js` / `index-BqZMuo8O.css`。线上 14MB 文本实测首页响应 49KB / 6ms（原为整篇 16MB / 120ms+）。验证通过后已删除 `dist.old`、后端备份与 `/tmp` 上传包，服务器不保留产物/版本备份 |
+| 2026-12-17 | 接口路径迁移到 `/filelancet/api/`，与站内其他项目（`/trading/api/`）一致：Nginx 新增 `location /filelancet/api/` 去前缀反代到后端 `/api/`，删除根路径 `location /api/`；前端接口前缀改由 `import.meta.env.BASE_URL` 推导（`services/api.ts` 导出 `API_BASE_URL`，`ImageViewer` 去掉硬编码 `/api`），Vite 开发代理同步改为 `/filelancet/api`。迁移前核实：根 `/api` 只服务本站前端（nginx 全量配置仅此一处引用 8000，访问日志 223 条 `/api` 命中中 referer 均为 `https://artozi.com/filelancet/`，其余为自检 curl），无其他项目或外部依赖，故不保留别名、不做 301。按「先加新前缀 → 原子替换 `dist` → 删旧前缀」三阶段上线，零中断；产物 `index-Cg6ndulv.js` / `index-BqZMuo8O.css`。公网验证 `/filelancet/api/health` 200、`/api/health` 404、上传/元信息/分页文本/hex/stats/search/raw/stats 全部正常，页面统计计数与页脚备案正常。验证后已清理 `/root` 下 nginx 配置备份、`dist.old` 与 `/tmp` 上传包，服务器不保留配置与产物备份 |
+| 2026-12-17 | 修复源文「搜索态下无法翻页」：原命中定位 effect 依赖当前页，手动翻页后会被拉回命中页；改为仅在显式切换命中项（新搜索 / 上一处 / 下一处）时置位自动翻页，手动翻页保留本页高亮但不再跳转；同时清空搜索框即退出搜索态并恢复普通浏览与翻页，不再提示「请输入搜索内容」，在途搜索响应按令牌丢弃。仅前端发布，产物 `index-BRqr2q2N.js` / `index-BqZMuo8O.css`；scp 上传后原子替换并 reload nginx，公网验证搜索定位、前后翻页、命中跳页、清空搜索与清空后翻页均正常，验证后清理 `dist.old` 与 `/tmp` 上传包 |
+| 2026-12-17 | 仅前端发布：上传交互去掉「正在处理」提示浮层，改为上传期间「选择文件」按钮置灰禁用并显示「正在处理...」，完成后恢复；源文分页改为按实际渲染高度裁剪（软换行按视觉行计入），每页约 16 个视觉行、400px 面板内不出现滚动条，翻页按可见行推进、上一页回退到历史页起点，搜索定位以命中行为页起点。产物 `index-BUEFIpIt.js` / `index-BqZMuo8O.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 与备案徽标正常，验证后清理 `dist.old` 与 `/tmp` 上传包 |
+| 2026-12-17 | 仅前端发布：修正搜索态翻页语义。原「上一页」依赖访问历史，搜索命中跳页后会退回上一次手动翻页的位置；改为按当前可见首行取前一段数据块、由 `TextPreview` 从块末向前凑满一页（新增 `align="end"`），「下一页」从可见末行 +1 顺读，页面对齐方式与数据块同批更新以避免加载期间旧内容重排；搜索命中仍以命中行为页起点。产物 `index-CULI7BYB.js` / `index-BqZMuo8O.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后清理 `dist.old` 与 `/tmp` 上传包 |
+| 2026-12-17 | 仅前端发布：源文工具栏布局调整。编码选择控件从标签栏右侧下移到搜索栏同一行右侧，搜索栏改为 `flex-1 min-w-0` 自适应缩短；搜索栏与编码栏字号由 `text-sm` 降为 `text-xs`，按钮由 `sm` 改 `xs`、内边距收紧，单行高度约 24–29px；翻页栏从源文框顶部移到底部（`border-t`，按钮 `icon-xs`、`py-0.5`），字号保持 `text-xs`。窄屏防挤压：工具栏不换行，输入框与提示文本可收缩，`sm` 以下隐藏「编码:」与「个匹配」文字；双列（640+640）布局的触发条件由「宽≥高」改为可视宽度 ≥1340px，宽度不足时改单列堆叠，避免横向溢出裁切。产物 `index-Tr4_31bn.js` / `index-CgeTawmt.css`；workbench 上传后原子替换并 reload nginx，本地 960px 宽实测无横向溢出、编码下拉与搜索同排、分页栏贴底，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常；经用户明确授权后删除 `dist.old`、`dist.old-prev-toolbar` 与 `/tmp` 上传包，服务器不保留产物/版本备份，清理后复验页面、静态资源与接口均正常 |

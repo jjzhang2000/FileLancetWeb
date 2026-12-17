@@ -2,19 +2,22 @@
 
 ## 一、API 设计
 
+下表为对外路径（站内其他项目同样挂在各自子路径下）。后端进程内部仍以 `/api` 为前缀，Nginx 去掉 `/filelancet` 前缀后转发；前端接口前缀由 `import.meta.env.BASE_URL + 'api'` 推导，生产即 `/filelancet/api`。
+
 | 方法 | 路径 | 请求参数 | 响应 | 说明 |
 |---|---|---|---|---|
-| POST | `/api/file/upload` | `file` (multipart) | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 上传文件，返回文件 ID |
-| POST | `/api/file/url` | `{ "url": "..." }` | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 通过 URL 加载文件 |
-| GET | `/api/file/{id}/meta` | — | `{ "filename", "size", "mime", "md5", "sha256" }` | 获取文件元信息 |
-| GET | `/api/file/{id}/text` | `?encoding=utf-8` | `{ "content": "...", "encoding": "utf-8" }` | 以指定编码获取文本 |
-| GET | `/api/file/{id}/hex` | `?offset=0&length=256` | `{ "offset", "bytes": [0x00, ...], "ascii": "..." }` | 分页获取 Hex 数据 |
-| GET | `/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
-| POST | `/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
-| GET | `/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
-| GET | `/api/file/{id}/structure` | — | `{ "format", "kind", "total_size", "root", "references" }` | 获取统一节点模型的结构树 |
-| GET | `/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
-| GET | `/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
+| POST | `/filelancet/api/file/upload` | `file` (multipart) | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 上传文件，返回文件 ID |
+| POST | `/filelancet/api/file/url` | `{ "url": "..." }` | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 通过 URL 加载文件 |
+| GET | `/filelancet/api/file/{id}/meta` | — | `{ "filename", "size", "mime", "md5", "sha256" }` | 获取文件元信息 |
+| GET | `/filelancet/api/file/{id}/text` | `?encoding=utf-8&start=1&lines=200` | `{ "encoding", "start_line", "lines": [{ "line", "text", "truncated" }], "has_more", "truncated_lines" }` | 按行分页获取文本，只解码当前页 |
+| GET | `/filelancet/api/file/{id}/text/full` | `?encoding=utf-8` | `{ "content": "...", "encoding": "utf-8" }` | 一次性获取全文（仅小文件 Markdown 预览） |
+| GET | `/filelancet/api/file/{id}/hex` | `?offset=0&length=256` | `{ "offset", "bytes": [0x00, ...], "ascii": "..." }` | 分页获取 Hex 数据 |
+| GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
+| POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
+| GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
+| GET | `/filelancet/api/file/{id}/structure` | — | `{ "format", "kind", "total_size", "root", "references" }` | 获取统一节点模型的结构树 |
+| GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
+| GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
 ### 文件生命周期
 
@@ -43,7 +46,8 @@
 | 职责 | 说明 |
 |---|---|
 | `detect_encoding(file_path)` | 使用 chardet 检测编码，返回编码名和置信度 |
-| `read_text(file_path, encoding)` | 以指定编码读取文件文本内容 |
+| `read_text(file_path, encoding)` | 以指定编码读取全文（仅小文件场景） |
+| `read_page(file_path, encoding, start_line, max_lines)` | 按行分页读取，只解码到当前页结束；超长单行截断并标记 |
 | `iterate_lines(file_path, encoding)` | 按行迭代，产出 (行号, 行文本)，统计与搜索共用 |
 | `get_stats(file_path)` | 统计行数、字符数、字数 |
 
@@ -87,9 +91,12 @@
 ```
 FileInfo       → id, filename, size, mime_type, mime_type_detected, mime_mismatch, md5, sha256
 TextContent    → content, encoding
+TextLine       → line, text, truncated
+TextPage       → encoding, start_line, lines, has_more, truncated_lines
 HexData        → offset, total_size, bytes, ascii
 TextStats      → lines, chars, words
 SearchMatch    → line, col, text
+SearchResult   → matches, truncated
 ExifEntry      → tag_id, tag_name, value, ifd
 Analysis       → structure_kind, format, format_label, preview, encoding, structure_available
 StructureNode  → kind, name, label, offset, length, description, preview, children, extra
@@ -122,7 +129,7 @@ App
 | `FileDropZone` | 导入文件；导入后通知 MainPage 加载分析结果 |
 | `FileMetaInfo` | 展示文件元信息卡片；list 结构额外显示行数和字符数，图片额外显示 EXIF 分组 |
 | `EncodingSelector` | 下拉选择编码；切换时请求后端以新编码重新解码 |
-| `TextPreview` | 等宽字体源文预览，固定 400px 高度，超出可滚动 |
+| `TextPreview` | 等宽字体源文分页预览，固定 400px 高度；只渲染当前页，翻页与搜索定位按需加载 |
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
@@ -135,8 +142,8 @@ App
 ```
 FileDropZone ──(file_id)──→ MainPage
   ├── /meta + /analysis 并行 ──→ FileMetaInfo / tab 组合 / EncodingSelector
-  ├── list 结构 ──→ /text、/stats（按检测编码）──→ TextPreview
-  ├── 选择编码 ──→ /text?encoding=xxx ──→ TextPreview
+  ├── list 结构 ──→ /text 首页 ──→ TextPreview；/stats 后台加载 ──→ FileMetaInfo
+  ├── 选择编码 ──→ /text?encoding=xxx&start=1（只取首页）+ /stats 后台重算 ──→ TextPreview
   ├── preview=image ──→ /exif ──→ FileMetaInfo；/raw ──→ ImageViewer
   ├── structure_available ──→ /structure ──→ StructureView
   └── bytes 结构 ──→ /hex ──→ HexViewer

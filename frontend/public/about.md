@@ -5,11 +5,11 @@
 ### 图片
 - JPG / JPEG
 
-### Markdown
-- MD
+### 结构化文本
+- MD / JSON / XML / HTML / CSS / JS
 
 ### 纯文本
-- TXT / JSON / XML / HTML / CSS / JS
+- TXT
 
 ## 免责声明
 - 本站仅供个人为学习与研究目的免费使用。
