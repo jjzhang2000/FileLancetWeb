@@ -36,7 +36,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   markdown: "预览",
   image: "预览",
   structure: "结构",
-  bytes: "字节",
+  bytes: "Hex",
 };
 
 /** 单次请求的行数（与后端默认值保持一致）；实际展示行数按可视高度裁剪，支持软换行 */
@@ -451,7 +451,7 @@ export function MainPage() {
       ) : (
         analysis && (
           <>
-            {(tabs.length > 1 || analysis.structure_kind === "list") && (
+            {tabs.length > 0 && (
               <div className="flex items-center border-b">
                 <div className="flex">
                   {tabs.map((key) => (

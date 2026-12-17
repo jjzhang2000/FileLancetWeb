@@ -40,8 +40,10 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
 
   if (!hexData) {
     return (
-      <div className="text-sm text-muted-foreground text-center p-8">
-        加载中...
+      <div className="border border-border rounded-2xl bg-card shadow-panel">
+        <div className="text-sm text-muted-foreground text-center p-8">
+          加载中...
+        </div>
       </div>
     );
   }
@@ -58,56 +60,9 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const canNext = offset + PAGE_SIZE < fileSize;
 
   return (
-    <div className="flex flex-col min-h-0 space-y-2">
-      {/* 分页控制 */}
-      <div className="flex items-center text-sm">
-        <div className="flex gap-1">
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={!canPrev || loading}
-            onClick={() => loadPage(0)}
-          >
-            <ChevronsLeft className="size-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={!canPrev || loading}
-            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-        </div>
-        <span className="text-muted-foreground flex-1 text-center">
-          地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
-          {Math.min(offset + PAGE_SIZE, fileSize)
-            .toString(16)
-            .padStart(8, "0")}{" "}
-          / 0x{fileSize.toString(16).padStart(8, "0")}
-        </span>
-        <div className="flex gap-1">
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={!canNext || loading}
-            onClick={() => loadPage(offset + PAGE_SIZE)}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={!canNext || loading}
-            onClick={() => loadPage(Math.max(0, Math.floor((fileSize - 1) / PAGE_SIZE) * PAGE_SIZE))}
-          >
-            <ChevronsRight className="size-4" />
-          </Button>
-        </div>
-      </div>
-
+    <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
       {/* Hex 表格 */}
-      <div className="border border-border rounded-2xl bg-card shadow-panel overflow-auto font-mono text-sm">
+      <div className="overflow-auto font-mono text-sm">
         <table className="w-full border-collapse">
           <tbody>
             {rows.map((row, rowIdx) => (
@@ -146,6 +101,60 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* 地址与分页控制（固定在 Hex 框底部） */}
+      <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
+        <div className="flex gap-1">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(0)}
+            title="首页"
+          >
+            <ChevronsLeft className="size-4" />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canPrev || loading}
+            onClick={() => loadPage(Math.max(0, offset - PAGE_SIZE))}
+            title="上一页"
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+        </div>
+        <span className="flex-1 text-center text-muted-foreground">
+          地址: 0x{offset.toString(16).padStart(8, "0")} — 0x
+          {Math.min(offset + PAGE_SIZE, fileSize)
+            .toString(16)
+            .padStart(8, "0")}{" "}
+          / 0x{fileSize.toString(16).padStart(8, "0")}
+          {loading && "（加载中...）"}
+        </span>
+        <div className="flex gap-1">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canNext || loading}
+            onClick={() => loadPage(offset + PAGE_SIZE)}
+            title="下一页"
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!canNext || loading}
+            onClick={() =>
+              loadPage(Math.max(0, Math.floor((fileSize - 1) / PAGE_SIZE) * PAGE_SIZE))
+            }
+            title="末页"
+          >
+            <ChevronsRight className="size-4" />
+          </Button>
+        </div>
       </div>
     </div>
   );
