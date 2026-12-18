@@ -105,8 +105,8 @@ export function TextPreview({
 
   if (!page) {
     return (
-      <div className="border border-border rounded-2xl bg-card shadow-panel">
-        <div className="text-sm text-muted-foreground text-center p-8">
+      <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
           {loading ? "正在加载..." : "暂无文本内容"}
         </div>
       </div>
@@ -115,8 +115,8 @@ export function TextPreview({
 
   if (page.lines.length === 0) {
     return (
-      <div className="border border-border rounded-2xl bg-card shadow-panel">
-        <div className="text-sm text-muted-foreground text-center p-8">
+      <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
           暂无文本内容
         </div>
       </div>
@@ -138,10 +138,10 @@ export function TextPreview({
     (fromIndex + shownCount < page.lines.length || page.has_more) && !loading;
 
   return (
-    <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
+    <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
       <div
         ref={bodyRef}
-        className="font-mono text-sm overflow-hidden h-[400px]"
+        className="font-mono text-sm overflow-hidden flex-1 min-h-0"
       >
         <table
           className="w-full border-collapse"
@@ -176,13 +176,13 @@ export function TextPreview({
       </div>
 
       {page.truncated_lines > 0 && (
-        <div className="px-3 py-1 text-xs text-amber-300/80 border-t border-border">
+        <div className="shrink-0 px-3 py-1 text-xs text-amber-300/80 border-t border-border">
           本页有 {page.truncated_lines} 行内容过长，已截断展示
         </div>
       )}
 
       {/* 分页控制（固定在源文框底部） */}
-      <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
+      <div className="shrink-0 flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
         <Button
           size="icon-xs"
           variant="ghost"

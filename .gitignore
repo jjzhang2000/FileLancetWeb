@@ -9,6 +9,9 @@ backend/data/
 dist/
 build/
 
+# Fixed local temp root (browser profiles, e2e deps, screenshots, packages)
+.tmp/
+
 # Python
 __pycache__/
 *.py[cod]

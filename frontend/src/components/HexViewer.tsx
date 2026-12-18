@@ -55,24 +55,24 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const canNext = hexData !== null && offset + PAGE_SIZE < fileSize;
 
   return (
-    <div className="border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
+    <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
       {/* Hex 表格 */}
-      <div className="overflow-auto font-mono text-sm">
+      <div className="flex-1 min-h-0 overflow-auto font-mono text-sm">
         <table className="w-full border-collapse">
           <tbody>
             {rows.map((row, rowIdx) => (
               <tr key={rowIdx} className="hover:bg-muted/30">
-                <td className="text-faint select-none px-2 py-0.5 border-r whitespace-nowrap bg-muted/40 text-right">
+                <td className="text-faint select-none pl-1.5 pr-4 py-0.5 border-r whitespace-nowrap bg-muted/40 text-right">
                   {hexData
                     ? (offset + rowIdx * BYTES_PER_ROW)
                         .toString(16)
                         .padStart(8, "0")
                     : "\u00A0"}
                 </td>
-                <td className="px-2 py-0.5 whitespace-nowrap">
+                <td className="pl-4 pr-1.5 py-0.5 whitespace-nowrap">
                   {row.map((b, j) => (
                     <span key={j}>
-                      {j > 0 && j % 8 === 0 ? "  " : " "}
+                      {j > 0 && j % 8 === 0 ? " - " : " "}
                       <span
                         className={
                           b === null
@@ -86,7 +86,7 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
                     </span>
                   ))}
                 </td>
-                <td className="px-2 py-0.5 border-l text-muted-foreground">
+                <td className="pl-1.5 pr-1.5 py-0.5 border-l text-muted-foreground">
                   {row.map((b) =>
                     b === null
                       ? "\u00A0"
@@ -102,7 +102,7 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
       </div>
 
       {/* 地址与分页控制（固定在 Hex 框底部） */}
-      <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
+      <div className="shrink-0 flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
         <div className="flex gap-1">
           <Button
             size="icon-xs"

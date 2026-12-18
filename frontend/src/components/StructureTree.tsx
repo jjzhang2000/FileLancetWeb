@@ -26,7 +26,7 @@ export function StructureTree({ nodes, totalSize }: StructureTreeProps) {
   };
 
   return (
-    <div className="flex flex-col min-h-0">
+    <div className="flex flex-1 flex-col min-h-0">
       <div className="flex items-center gap-2 py-1 border-b border-border text-muted-foreground font-medium shrink-0">
         <span className="w-[84px] shrink-0">标记</span>
         <span className="w-[64px] shrink-0">名称</span>

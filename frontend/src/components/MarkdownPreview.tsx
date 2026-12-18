@@ -82,14 +82,14 @@ export function MarkdownBody({ content, className }: { content: string; classNam
 export function MarkdownPreview({ content }: MarkdownPreviewProps) {
   if (!content) {
     return (
-      <div className="text-sm text-muted-foreground text-center p-8">
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground p-8">
         暂无内容
       </div>
     );
   }
 
   return (
-    <div className="border border-border rounded-2xl shadow-panel overflow-auto h-[400px] bg-card">
+    <div className="h-full border border-border rounded-2xl shadow-panel overflow-auto bg-card">
       <MarkdownBody content={content} />
     </div>
   );

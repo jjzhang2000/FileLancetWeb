@@ -30,22 +30,22 @@ export function StructureView({ fileId }: StructureViewProps) {
 
   if (failed) {
     return (
-      <p className="text-sm text-muted-foreground text-center p-8">
+      <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
         无法解析文件结构
-      </p>
+      </div>
     );
   }
 
   if (!structure) {
     return (
-      <p className="text-sm text-muted-foreground text-center p-8">
+      <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
         正在解析结构...
-      </p>
+      </div>
     );
   }
 
   return (
-    <div className="border border-border rounded-2xl bg-card shadow-panel p-2 text-xs font-mono flex flex-col min-h-0">
+    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-panel p-2 text-xs font-mono min-h-0">
       {structure.references.length > 0 && (
         <div className="mb-2 text-muted-foreground shrink-0">
           规范定义：

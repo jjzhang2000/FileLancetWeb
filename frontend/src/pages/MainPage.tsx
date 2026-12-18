@@ -7,7 +7,7 @@ import { HexViewer } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
-import { SiteIntro } from "@/components/SiteIntro";
+import { Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
 import {
   FILE_ANALYZED_EVENT,
@@ -17,6 +17,7 @@ import {
   getFileStats,
   getFileMeta,
   getFileExif,
+  getSiteStats,
   searchFile,
 } from "@/services/api";
 import type {
@@ -67,23 +68,30 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
   return tabs;
 }
 
-/** 双列布局（640+640）所需的最小可视宽度，窄于此宽度改为单列堆叠，避免横向溢出挤压 */
-const MULTI_COLUMN_MIN_WIDTH = 1340;
+/** 单列布局的内容栏宽度：页首与所有框共用同一宽度 */
+const CONTENT_MAX_WIDTH = "max-w-[800px]";
+
+/** 预览框整体固定高度：切换标签、加载与翻页都不改变下方区域位置 */
+const PREVIEW_BOX_HEIGHT = 520;
 
 export function MainPage() {
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [isWide, setIsWide] = useState(
-    () => window.innerWidth >= MULTI_COLUMN_MIN_WIDTH
-  );
+  // 页首累计分析计数：新文件分析完成后由 FILE_ANALYZED_EVENT 触发刷新
+  const [analyzedFiles, setAnalyzedFiles] = useState<number | null>(null);
 
-  // 监听窗口尺寸变化，宽度足够时才启用双列布局
   useEffect(() => {
-    const check = () => setIsWide(window.innerWidth >= MULTI_COLUMN_MIN_WIDTH);
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
+    const loadSiteStats = () => {
+      getSiteStats()
+        .then((stats) => setAnalyzedFiles(stats.analyzed_files))
+        .catch(() => {
+          // 统计接口不可用时保持原值
+        });
+    };
+    loadSiteStats();
+    window.addEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
+    return () => window.removeEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
   }, []);
 
   // 文本（列表结构）状态：只保存当前页，不把整篇文本放入内存/React 树
@@ -201,7 +209,6 @@ export function MainPage() {
       // 后端已完成分析计数，通知累计计数器刷新
       window.dispatchEvent(new Event(FILE_ANALYZED_EVENT));
       resetTextState();
-      setLoading(true);
       try {
         const [meta, result] = await Promise.all([
           getFileMeta(response.id),
@@ -241,8 +248,6 @@ export function MainPage() {
         setAnalysis(FALLBACK_ANALYSIS);
         setActiveTab("bytes");
         setExifEntries([]);
-      } finally {
-        setLoading(false);
       }
     },
     [loadTextPage, loadStats, resetTextState]
@@ -417,7 +422,7 @@ export function MainPage() {
     };
   }, [activeTab, fileInfo, currentEncoding, fullContent]);
 
-  // 左侧/顶部面板：基础属性并入拖拽框右侧，EXIF 分组仍在拖拽框下方
+  // 拖拽框（含基础属性）与图片 EXIF 属性框
   const filePanel = (
     <>
       <FileDropZone
@@ -432,105 +437,92 @@ export function MainPage() {
           ) : null
         }
       />
-      {loading && (
-        <p className="text-sm text-muted-foreground text-center">正在加载...</p>
-      )}
       {analysis?.preview === "image" && exifEntries.length > 0 && (
         <FileExifProps exifEntries={exifEntries} />
       )}
     </>
   );
 
-  // 预览面板
-  const previewPanel = !fileInfo && !isWide ? null : (
-    <div
-      className={`flex flex-col gap-3 ${
-        isWide ? "w-[640px]" : ""
-      }`}
-    >
-      {!fileInfo ? (
-        <div className="border border-border rounded-2xl bg-card shadow-panel flex-1" />
-      ) : (
-        analysis && (
-          <>
-            {tabs.length > 0 && (
-              <div className="flex items-center border-b">
-                <div className="flex">
-                  {tabs.map((key) => (
-                    <button
-                      key={key}
-                      className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
-                        activeTab === key
-                          ? "border-primary"
-                          : "border-transparent text-muted-foreground"
-                      }`}
-                      onClick={() => setActiveTab(key)}
-                    >
-                      {TAB_LABELS[key]}
-                    </button>
-                  ))}
+  // 预览框：仅在有文件且分析结果就绪后整块出现；固定高度，切换标签 / 翻页都不改变下方区域高度
+  const previewPanel =
+    fileInfo && analysis ? (
+      <div className="flex flex-col gap-2" style={{ height: PREVIEW_BOX_HEIGHT }}>
+        {tabs.length > 0 && (
+          <div className="flex shrink-0 items-center border-b">
+            <div className="flex">
+              {tabs.map((key) => (
+                <button
+                  key={key}
+                  className={`px-3 py-1 text-sm font-medium border-b-2 -mb-[1px] ${
+                    activeTab === key
+                      ? "border-primary"
+                      : "border-transparent text-muted-foreground"
+                  }`}
+                  onClick={() => setActiveTab(key)}
+                >
+                  {TAB_LABELS[key]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {activeTab === "source" && (
+            <div className="flex min-w-0 shrink-0 items-center gap-2 px-1">
+              <SearchBar
+                onSearch={handleSearch}
+                onClear={handleClearSearch}
+                onNavigate={handleSearchNavigate}
+                matchCount={searchMatches.length}
+                message={searchMessage}
+                loading={searching}
+              />
+              {analysis.structure_kind === "list" && (
+                <EncodingSelector
+                  detectedEncoding={analysis.encoding ?? ""}
+                  currentEncoding={currentEncoding}
+                  onEncodingChange={handleEncodingChange}
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === "source" && textError && (
+            <p className="shrink-0 text-xs text-destructive px-1">{textError}</p>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col">
+            {activeTab === "source" && (
+              <TextPreview
+                page={textPage}
+                loading={textLoading}
+                totalLines={txtLines}
+                align={pageAlign}
+                onPrev={handlePrevPage}
+                onNext={handleNextPage}
+                onVisibleRangeChange={handleVisibleRangeChange}
+                highlights={searchMatches}
+                activeIndex={activeMatch}
+              />
+            )}
+
+            {activeTab === "markdown" &&
+              (fileInfo.size > MARKDOWN_FULL_MAX_BYTES ? (
+                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
+                  文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。
                 </div>
-              </div>
-            )}
-
-            {activeTab === "source" && (
-              <div className="flex min-w-0 items-center gap-2 px-1">
-                <SearchBar
-                  onSearch={handleSearch}
-                  onClear={handleClearSearch}
-                  onNavigate={handleSearchNavigate}
-                  matchCount={searchMatches.length}
-                  message={searchMessage}
-                  loading={searching}
-                />
-                {analysis.structure_kind === "list" && (
-                  <EncodingSelector
-                    detectedEncoding={analysis.encoding ?? ""}
-                    currentEncoding={currentEncoding}
-                    onEncodingChange={handleEncodingChange}
-                  />
-                )}
-              </div>
-            )}
-
-            {activeTab === "source" && (
-              <>
-                {textError && (
-                  <p className="text-xs text-destructive px-1">{textError}</p>
-                )}
-                <TextPreview
-                  page={textPage}
-                  loading={textLoading}
-                  totalLines={txtLines}
-                  align={pageAlign}
-                  onPrev={handlePrevPage}
-                  onNext={handleNextPage}
-                  onVisibleRangeChange={handleVisibleRangeChange}
-                  highlights={searchMatches}
-                  activeIndex={activeMatch}
-                />
-              </>
-            )}
-
-            {activeTab === "markdown" && (
-              <>
-                {fileInfo.size > MARKDOWN_FULL_MAX_BYTES ? (
-                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-muted-foreground text-center p-8">
-                    文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。
-                  </div>
-                ) : fullContentError ? (
-                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-destructive text-center p-8">
-                    {fullContentError}
-                  </div>
-                ) : fullContentLoading || fullContent === null ? (
-                  <div className="border border-border rounded-2xl bg-card shadow-panel text-sm text-muted-foreground text-center p-8">
-                    正在加载...
-                  </div>
-                ) : (
-                  <MarkdownPreview content={fullContent} />
-                )}
-              </>
-            )}
+              ) : fullContentError ? (
+                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-destructive">
+                  {fullContentError}
+                </div>
+              ) : fullContentLoading || fullContent === null ? (
+                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
+                  正在加载...
+                </div>
+              ) : (
+                <MarkdownPreview content={fullContent} />
+              ))}
 
             {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
 
@@ -541,55 +533,55 @@ export function MainPage() {
             {activeTab === "bytes" && (
               <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
             )}
-          </>
-        )
-      )}
-    </div>
-  );
+          </div>
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div className="min-h-dvh flex flex-col text-foreground">
       <header className="flex-shrink-0 border-b border-border bg-background/60 backdrop-blur-xl">
-        <div className={`px-6 py-2 text-center ${isWide ? "max-w-[1372px] mx-auto w-full" : ""}`}>
-          <div className="inline-flex items-center gap-3 text-left">
-            <span
-              className="material-symbols-outlined shrink-0 text-primary"
-              style={{ fontSize: 68, lineHeight: 1 }}
-              aria-hidden="true"
-            >
-              quick_reference
-            </span>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight leading-7">
-                File Lancet
-              </h1>
-              <p className="text-xs text-muted-foreground leading-5">v0.1.0</p>
-              <p className="text-xs text-muted-foreground leading-5">
-                深入解析文件结构，查阅预览文件内容
-              </p>
-            </div>
+        {/* 三列：左 logo（定宽）/ 中三行标题左对齐 / 右计数器，底对齐使计数与第三行同基线 */}
+        <div className={`mx-auto flex w-full ${CONTENT_MAX_WIDTH} items-end gap-3 px-4 py-2`}>
+          <span
+            className="material-symbols-outlined shrink-0 text-primary"
+            style={{ fontSize: 80, lineHeight: 1 }}
+            aria-hidden="true"
+          >
+            quick_reference
+          </span>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-semibold tracking-tight leading-8">
+              File Lancet
+            </h1>
+            <p className="text-base text-muted-foreground leading-6">v0.1.0</p>
+            <p className="text-base text-muted-foreground leading-6">
+              深入解析文件结构，查阅预览文件内容
+            </p>
           </div>
+          {analyzedFiles !== null && (
+            <p className="shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground leading-6">
+              累计分析{" "}
+              <span className="text-base font-bold text-accent-foreground">
+                {analyzedFiles.toLocaleString()}
+              </span>{" "}
+              个文件
+            </p>
+          )}
         </div>
       </header>
-      <div className={`flex flex-col p-4 gap-3 ${isWide ? "max-w-[1372px] mx-auto w-full" : ""}`}>
-        <div
-          className={`grid gap-3 ${
-            isWide ? "grid-cols-[640px_640px]" : "grid-cols-1"
-          }`}
-        >
-          {/* 拖拽框 + 属性框 */}
-          <div className="flex flex-col gap-3 min-w-0">
-            {filePanel}
-          </div>
-          {/* 预览框 */}
-          {previewPanel}
-          {/* about 框：宽屏时跨两列，宽度等于两个框之和（含列间距） */}
-          <div className={isWide ? "col-span-2" : ""}>
-            <SiteIntro />
-          </div>
-        </div>
+      <div className={`mx-auto flex w-full ${CONTENT_MAX_WIDTH} flex-col gap-3 p-4`}>
+        {/* 拖拽框 + 属性框 */}
+        <div className="flex min-w-0 flex-col gap-3">{filePanel}</div>
+        {/* 预览框 */}
+        {previewPanel}
+        {/* 支持的文件格式 */}
+        <SupportFormats />
+        {/* 免责声明（含累计分析计数） */}
+        <Disclaimer />
       </div>
       <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border bg-background/60 backdrop-blur-xl">
+        <span>© {new Date().getFullYear()} File Lancet</span>
         <a
           href="https://beian.miit.gov.cn/"
           target="_blank"

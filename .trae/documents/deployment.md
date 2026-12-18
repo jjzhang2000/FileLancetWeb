@@ -1,6 +1,6 @@
 # FileLancetWeb 生产部署记录（artozi.com）
 
-> 更新时间：2026-12-17
+> 更新时间：2026-12-18
 > 状态：已上线，HTTPS 正常，8080 已关闭
 > 对外入口：`https://artozi.com/filelancet/`
 > ICP 备案号：`沪ICP备2026063802号-1`
@@ -397,8 +397,8 @@ tar -czf ..\.tmp\pkg\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 
 ```
 dist/index.html                      600 B
-dist/assets/index-DyvKj_Km.js       377348 B
-dist/assets/index-Dz82zCAL.css       28549 B
+dist/assets/index-Dd-_tv6f.js       377957 B
+dist/assets/index-D1IM0y_v.css       28560 B
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
 dist/about.md                         508 B
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
@@ -437,8 +437,14 @@ sudo rm -rf /var/www/filelancet/dist.old
 页脚在 `frontend/src/pages/MainPage.tsx`，同时含 ICP 备案与公安备案，徽标走站点根路径：
 
 ```tsx
-<footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-  <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+<footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border">
+  <span>© {new Date().getFullYear()} File Lancet</span>
+  <a
+    href="https://beian.miit.gov.cn/"
+    target="_blank"
+    rel="noopener noreferrer"
+    className="hover:text-foreground transition-colors"
+  >
     沪ICP备2026063802号-1
   </a>
   <a
@@ -455,6 +461,7 @@ sudo rm -rf /var/www/filelancet/dist.old
 
 要点：
 
+- 页脚版权文案自 2026-12-18 构建起上线，年份取浏览器当前年份（`new Date().getFullYear()`）。
 - ICP 备案号随 2026-12-02 构建上线；公安备案号（`沪公网安备31010702011005号`）随 2026-12-12 构建上线。
 - 徽标**不在前端产物里**，由站点根路径提供：`/var/www/artozi/assets/police-badge.png`（11143 B，`location /` → `root /var/www/artozi`）。
 - 因此 `img src` 必须写成站点根路径 `/assets/police-badge.png`。写成相对路径 `assets/...` 会被解析成 `/filelancet/assets/...`（那是 Vite 产物目录），直接 404。
@@ -712,3 +719,8 @@ sudo systemctl reload nginx
 | 2026-12-17 | 仅前端发布：Markdown 文件「预览」标签置首并默认选中，同时修复 MD 预览代码块换行失效。`MainPage` 的 `buildTabs` 对 `preview === "markdown"` 的文件先追加 `markdown`（标签文案「预览」），列表结构再追加 `source`，默认标签仍取 `tabs[0]`，因此 MD 打开即停在整体预览；`MarkdownPreview` 原以 `!className` 判断行内代码，导致无语言围栏代码块被当成行内代码渲染（`bg-muted px-1`、`white-space: normal`）而丢失换行，改为「有 `language-` 类或内容含换行」判定为代码块，并在 `<pre>` 与内部 `<code>` 显式加 `whitespace-pre`。产物 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；本地 dev 起后端 + 前端实测上传测试 MD：首标签为「预览」且带 `border-primary` 选中态，无语言代码块 `line one/line two/line three` 三行独占；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器实测同样两项通过，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
 | 2026-12-17 | 仅前端发布：MD 预览代码块空格对齐修复（字体核对 + 中文等宽）。核查结论：围栏代码块与行内代码原本就落在等宽栈（Windows 实测 Consolas，ASCII 单元格 6.598px、i/M/空格同宽、无字距调整与合字），纯 ASCII 用空格对齐是精确的；真正错位来自中文——汉字 1em=12px ≈ 1.82 个单元格，中英混排表格每列逐行偏移（实测 `\|` 坐标 45/117.56/190.14/262.72 对 45/115.17/185.36/255.55，分别偏 2.39/4.78/7.17px）。修法：`index.css` 新增 `@theme --font-code`（优先 `Sarasa Mono SC` / `Sarasa Term SC` / `Noto Sans Mono CJK SC` / `Microsoft YaHei Mono` / `MS Gothic` / `NSimSun`，再回退 ui-monospace 与 Consolas），`MarkdownPreview` 的 `<pre>`、块内 `<code>` 与行内代码改用 `font-code`；其中块内 `<code>` 必须显式加类，因为 Tailwind 预置样式会给 `code` 单独指定默认等宽字体、不继承 `pre`（首轮只改 `pre` 时实测仍偏 2.39/4.78/7.17px）；行内代码同时加 `whitespace-pre-wrap`，保留多个空格。本机命中 MS Gothic（半角 6px、全角 12px），四行 `\|` 实测均为 45/111/177/243，偏差 0px。产物 `index-CAXvNCDP.js` / `index-B6hLen6E.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器复测偏差 0px，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
 | 2026-12-17 | 仅前端发布：按用户要求回退上一批等宽字体改动。删除 `index.css` 中新增的 `@theme --font-code`，`MarkdownPreview` 的 `<pre>`、块内 `<code>`、行内代码恢复为 `font-mono`（行内代码同时去掉 `whitespace-pre-wrap`）；保留此前两项修复：Markdown「预览」标签置首并默认选中（`buildTabs`）、代码块按「`language-` 类或内容含换行」判定且 `<pre>`/`<code>` 保留 `whitespace-pre`。回退后源码与上一版产物完全等价，构建 hash 回到 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、引用上述产物、`/filelancet/api/health` 正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
+| 2026-12-17 | 仅前端发布：页首三行文字各放大两个字号——标题「File Lancet」由 `text-lg/leading-7`（18/28）改为 `text-2xl/leading-8`（24/32），版本号 `v0.1.0` 与简介「深入解析文件结构，查阅预览文件内容」由 `text-xs/leading-5`（12/20）改为 `text-base/leading-6`（16/24）；左侧 `quick_reference` logo 由 68px 同步放大到 80px，与三行文字总高 32+24+24=80 一致并垂直居中。`py-2` 内边距与 `items-center` 居中方式不变，页首高度由约 92px 增至约 104px，上下留白比例与放大前一致。产物 `index-BvQwvdqR.js` / `index-BR5ooWTH.css`；本地 vite preview 与线上均实测图标 80×80 与文字块 80px 等高（top 均为 8px、中心均为 48px），三行字号 24/16/16；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/about.md` 与 `/filelancet/api/health` 正常、页脚备案号正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
+| 2026-12-18 | 仅前端发布：主页面由双栏（640+640 网格 + 下方 about 框）改为单列纵向布局，从上到下固定为「页首（logo + 版本号 + 简介）→ 拖拽框（含基础属性、图片 EXIF）→ 内容框（Tab 预览区）→ 支持列表框 → 免责声明框 → 版权与备案页脚」。要点：① 单列宽度取 `max-w-[960px]`，页首与内容区共用同一宽度，`MainPage` 删除 `isWide` 与 `MULTI_COLUMN_MIN_WIDTH` 及 resize 监听，不再有 `grid-cols-[640px_640px]`；② `SiteIntro` 拆分导出 `SupportFormats` 与 `Disclaimer` 两个独立框，`about.md` 只请求一次并按 `##` 二级标题取段，累计分析计数移入免责声明框（`text-xs`，数字 `text-base font-bold` 不变）；③ 预览框改为固定 520px 高（`PREVIEW_BOX_HEIGHT`），`TextPreview`/`HexViewer`/`MarkdownPreview`/`ImageViewer`/`StructureView` 全部改为 `h-full` + 内部弹性滚动，未上传占位与数据态等高，切换标签、加载态与翻页均不改变下方支持列表/免责声明/页脚位置；④ 页脚在原有 ICP 与公安备案链接、徽标前补充 `© {当年} File Lancet` 版权文案。`html` 的 `scrollbar-gutter: stable` 保持不变。产物 `index-C737aqj2.js` / `index-jGB3L2Hf.css`；本地 dev（后端 8000 + vite 5173）用 Playwright 实测：1440px 空态与 txt/md/jpg/bin 四种文件下四框同宽同左（928@251）、预览框恒 520、逐个标签 8 帧采样下方 top 恒为 856、翻页不变、900px 窄屏无横向滚动条（890/900）；workbench 上传后原子替换并 reload nginx，公网验证页面 200、引用新产物、`/filelancet/about.md` 与 `/filelancet/api/health` 200、公安徽标 `naturalWidth>0`、页脚版权与两个备案号齐全，公网上传 txt 复测标签切换与下方位置同样不动，验证后删除服务器 `dist.old` 与 `/tmp` 上传包、本地 `.tmp` 产物，服务器不保留产物/版本备份 |
+| 2026-12-18 | 仅前端发布：单列宽度由 960px 收窄为 800px（内容区 768px），页首与所有框同宽同左；页首改为三列——左 `quick_reference` logo（80px 定宽）、中间三行标题整体左对齐、右侧累计计数器右对齐，容器用 `items-end` 让计数器底边与第三行（项目简介）底边对齐，即与简介同一基线；计数器由免责声明框移入页首（文案改为「累计分析 N 个文件」，数字仍 `text-base font-bold`），`MainPage` 直接请求 `/api/stats` 并订阅 `FILE_ANALYZED_EVENT` 刷新，`Disclaimer` 只渲染 about.md 原文、不再调用统计接口。产物 `index-BYqEUp5m.js` / `index-zDCMeSyC.css`；本地 dev 实测 1440px：四框 768@331、页首行高 96、logo 80×80 与内容左边界对齐、计数器右边界 1099 = 内容右边界、计数器与简介底边均为 88、免责声明框无计数器；txt/md/jpg/bin 四类文件逐标签 8 帧采样下方 top 恒定、预览框恒 520、900 与 1024 视口均无横向滚动条。workbench 上传后原子替换并 reload nginx，公网复测同上 12 项全部通过（页面 200、引用新产物、`/filelancet/api/health` 200），验证后删除服务器 `dist.old` 与 `/tmp` 上传包、本地 `.tmp` 产物，服务器不保留产物/版本备份 |
+| 2026-12-18 | 仅前端发布：① 未上传文件时不再渲染内容框整块，只有拖拽框 + 支持列表 + 免责声明三块；`MainPage` 删除 `loading` 状态（占位「正在加载...」随内容框一起移除），预览框改为 `fileInfo && analysis` 成立后一次性插入，上传过渡 45 帧采样为 `3→4` 且不回退、页首 top 恒为 0；② 支持列表与免责声明框内边距由 24px（卡片 `p-2` + Markdown `p-4`）缩为 16px（`SECTION_CLASS` 加 `p-2`），缩小约 1/3；③ 拖拽框左右两栏 `w-1/3`/`w-2/3` 改为 `w-1/4`/`w-3/4`（实测 191:573）；④ Hex 地址列 `px-2` 改为 `pl-2 pr-6`，地址与字节值间距 16px → 33px（翻倍），表格仍 766px 不产生内横向滚动。产物 `index-MTub3NDa.js` / `index-Dhk-ORLs.css`；本地 dev 29/29 通过（1440px 四块 768 宽同左、预览框 520、txt/md/jpg/bin 逐标签 8 帧采样 top 恒定、900 视口 890/900 无横向滚动条），公网复测 22/22 通过（空态三块、介绍框内边距 8px、1:3 比例、逐标签无位移与无横向滚动条、Hex 间距 33px）；验证后删除服务器 `dist.old` 与 `/tmp` 上传包、本地 `.tmp` 产物，服务器不保留产物/版本备份 |
+| 2026-12-18 | 仅前端发布：Hex 表间距与可读性修正。① 上一版把总间距全加在地址列右侧（`pr-6` + 字节列 `pl-2`），分割线偏向字节值一侧；本次改为地址列 `pr-4`、字节值列 `pl-4`，分割线两侧各 16px（总间距仍 33px），实测左右留白 17/17 像素级相等；② 字节值列由 `px-2` 改为 `pl-4 pr-1.5`、ASCII 列由 `px-2` 改为 `px-1.5`、地址列左侧由 `pl-2` 改为 `pl-1.5`，在总间距不变的前提下回收出「` - `」所需宽度：8/16 字节之间的单空格改为空格+连字符+空格；表格仍为 766px 整宽（列宽和 766 = 容器 766），ASCII 列 16 位完整显示、无内部横向滚动、页面无横向滚动条；③ 校验切换标签不影响版面：源文/Hex 切换 8 帧采样下方各块 top 恒为 113/317/849/1076。产物 `index-Dd-_tv6f.js` / `index-D1IM0y_v.css`；本地 dev 9/9、公网 10/10 全部通过（含页面 200、引用新产物、分割线对称、` - ` 分隔、ASCII 完整、无横向滚动）；验证后删除服务器 `dist.old` 与 `/tmp` 上传包（`/tmp/filelancetweb` 为 www-data 的运行时目录，保留）、本地 `.tmp` 产物，服务器不保留产物/版本备份 |
