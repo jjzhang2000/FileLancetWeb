@@ -8,12 +8,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from app.structure.adapters import jpeg
-from app.structure.model import NodeKind, StructureNode, StructureReference
+from app.structure.adapters import jpeg, json_tree
+from app.structure.model import (
+    NodeKind,
+    StructureNode,
+    StructureReference,
+    StructureResult,
+)
 
 
 # 结构构建函数：输入文件路径，返回结构根节点
 StructureBuilder = Callable[[Path], StructureNode]
+
+# 惰性结构构建函数：按节点路径与子项分页返回，避免一次性解析整份大文件
+PagedStructureBuilder = Callable[..., StructureResult]
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,8 @@ class FormatSpec:
     image_preview: bool = False
     markdown_preview: bool = False
     builder: StructureBuilder | None = None
+    # 惰性构建：结构很大、需要按节点分页展开时使用（如 JSON）
+    paged_builder: PagedStructureBuilder | None = None
     references: tuple[StructureReference, ...] = ()
 
 
@@ -79,6 +89,18 @@ MARKDOWN_FORMAT = FormatSpec(
     markdown_preview=True,
 )
 
+# JSON 仍是文本（list），源文按行分页；结构由惰性适配器按节点展开成 tree
+JSON_FORMAT = FormatSpec(
+    id="json",
+    label="JSON 数据",
+    kind=NodeKind.LIST,
+    extensions=frozenset({"json", "jsonc", "geojson"}),
+    mimes=frozenset({"application/json", "application/geo+json"}),
+    detected_mimes=frozenset({"application/json"}),
+    paged_builder=json_tree.build_result,
+    references=json_tree.JSON_REFERENCES,
+)
+
 TEXT_FORMAT = FormatSpec(
     id="text",
     label="纯文本",
@@ -86,7 +108,10 @@ TEXT_FORMAT = FormatSpec(
     extensions=frozenset({"txt"}),
     mimes=frozenset({"application/json", "application/xml"}),
     mime_prefixes=("text/",),
-    detected_mimes=frozenset({"text/plain"}),
+    # 内容检测出的结构化文本同样按文本展示
+    detected_mimes=frozenset(
+        {"text/plain", "application/json", "application/xml"}
+    ),
 )
 
 BINARY_FORMAT = FormatSpec(
@@ -100,6 +125,7 @@ FORMATS: tuple[FormatSpec, ...] = (
     JPEG_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
+    JSON_FORMAT,
     TEXT_FORMAT,
 )
 

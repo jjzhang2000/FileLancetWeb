@@ -30,12 +30,26 @@ def analyze(
         format_label=spec.label,
         preview=preview,
         encoding=encoding,
-        structure_available=spec.builder is not None,
+        structure_available=spec.builder is not None
+        or spec.paged_builder is not None,
     )
 
 
-def build_structure(spec: registry.FormatSpec, path: Path) -> StructureResult:
-    """按格式适配器构建结构树，返回统一的结构结果。"""
+def build_structure(
+    spec: registry.FormatSpec,
+    path: Path,
+    pointer: str = "",
+    offset: int = 0,
+    limit: int = 100,
+    want_value: bool = False,
+) -> StructureResult:
+    """按格式适配器构建结构树，返回统一的结构结果。
+
+    惰性格式（如 JSON）按节点路径与子项分页返回，其余格式忽略分页参数。
+    """
+    if spec.paged_builder is not None:
+        return spec.paged_builder(path, pointer, offset, limit, want_value)
+
     if spec.builder is None:
         raise ValueError(f"{spec.label}不支持结构解析")
 

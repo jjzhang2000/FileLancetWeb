@@ -15,7 +15,7 @@
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
-| GET | `/filelancet/api/file/{id}/structure` | — | `{ "format", "kind", "total_size", "root", "references" }` | 获取统一节点模型的结构树 |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON 支持按 JSON Pointer 定位节点、子项分页与按需取完整值 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
@@ -74,17 +74,21 @@
 
 | 模块 | 职责 |
 |---|---|
-| `model.py` | 统一节点模型 `StructureNode`（kind/name/label/offset/length/preview/children/extra）与 `Analysis`、`StructureResult` |
-| `registry.py` | 格式注册表：以结构种类（tree/list/bytes）描述各格式的分析与展示能力 |
+| `model.py` | 统一节点模型 `StructureNode`（kind/name/label/offset/length/preview/children/extra）与 `Analysis`、`StructureResult`（含惰性结构的分页与取值字段） |
+| `registry.py` | 格式注册表：以结构种类（tree/list/bytes）描述各格式的分析与展示能力；`paged_builder` 表示按节点路径分页构建的惰性适配器 |
 | `adapters/jpeg.py` | JPEG 段结构 → tree；字节区间 → bytes；EXIF 段复用 TIFF 适配器 |
 | `adapters/tiff.py` | TIFF/IFD 内部结构 → tree（IFD、条目、Tag/Value 字节节点） |
+| `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
+
+JSON 在注册表里仍是 `list`（源文按行分页、编码可切换），同时提供 `paged_builder`，
+因此前端会同时出现「源文」与「结构」两个标签页；结构结果本身 `kind=tree`。
 
 #### 2.1.6 `analysis_service.py` — 分析入口
 
 | 职责 | 说明 |
 |---|---|
-| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码 |
-| `build_structure(spec, path)` | 调用格式适配器构建结构树 |
+| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码；`structure_available` 由 `builder` 或 `paged_builder` 决定 |
+| `build_structure(spec, path, pointer, offset, limit, want_value)` | 惰性格式走 `paged_builder`（按路径/分页），其余格式调用 `builder` 一次性构建 |
 
 #### 2.1.7 `schemas.py` — 数据模型
 
@@ -100,7 +104,7 @@ SearchResult   → matches, truncated
 ExifEntry      → tag_id, tag_name, value, ifd
 Analysis       → structure_kind, format, format_label, preview, encoding, structure_available
 StructureNode  → kind, name, label, offset, length, description, preview, children, extra
-StructureResult→ format, kind, total_size, root, references
+StructureResult→ format, kind, total_size, root, references, path, has_more, next_offset, value, value_truncated
 ```
 
 ### 2.2 前端模块
@@ -118,7 +122,8 @@ App
     │   ├── 预览Tab          → MarkdownPreview # Markdown 渲染（preview=markdown）
     │   ├── 预览Tab          → ImageViewer     # 图片预览（preview=image）
     │   ├── 结构Tab          → StructureView   # 统一节点模型的结构树
-    │   └── 字节Tab          → HexViewer       # 字节序列：Hex 分页视图
+    │   │       └── JsonStructureTree          # JSON：按节点懒加载的结构树
+    │   └── 字节Tab          → HexViewer       # 字节序列：Hex 分页视图（固定最后，兜底）
     └── SiteIntro            # 网站简介（底部about框，MarkdownBody 渲染）
 ```
 
@@ -133,8 +138,9 @@ App
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
-| `StructureView` | 请求 `/structure`，渲染规范链接与结构树 |
+| `StructureView` | 请求 `/structure`，渲染规范链接与结构树；`format=json` 时改用 `JsonStructureTree`。在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
 | `StructureTree` | 通用结构树：渲染统一节点模型，字节节点展示 hexdump 预览 |
+| `JsonStructureTree` | JSON 结构树：名称/索引、类型、大小、值四列；展开节点与「加载更多」按需请求，长字符串展开取完整值 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -155,12 +161,16 @@ FileDropZone ──(file_id)──→ MainPage
 后端 /analysis 返回 structure_kind 与能力，前端不再按扩展名判断：
 
 tabs = []
-structure_kind == "list"  → 源文（Markdown 追加预览）
+structure_available       → 结构（放最左，并作为默认选中的标签页）
+preview == "markdown"     → 预览
+structure_kind == "list"  → 源文
 preview == "image"        → 预览
-structure_available       → 结构
-structure_kind == "bytes" → 字节
+Hex（bytes）              → 对所有文件常驻，固定最后作为兜底
 
 单 tab 时不渲染标签栏（如纯二进制文件直接显示 Hex）。
+JSON：源文 + 结构 + Hex，默认停在结构（结构固定最左）。
+JPEG：结构 + 预览 + Hex，默认停在结构。
+Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保持原样。
 ```
 
 ---
@@ -239,6 +249,28 @@ MarkdownPreview（文件预览） ─┐
 SiteIntro（/about.md 简介）  ─┘
 ```
 
+### 3.6 JSON 惰性结构（大文件不整篇解析）
+
+```
+输入: 文件路径, JSON Pointer（path）, 子项起始序号 offset, 单页数量 limit, 是否取值 value
+流程:
+  1. mmap 只读映射文件，跳过 BOM 与前导空白；
+  2. 按 JSON Pointer 逐层定位：每层用子项游标「先产出名称/值起点，前进时才跳过该值」，
+     不匹配的兄弟只做字节跳过，不构造任何 Python 对象；
+  3. 对目标容器取一层直接子项：子项只带 名称/索引、类型、值预览（≤200 字符）与字节区间，
+     一页默认 100 项、上限 500 项，页满即返回 has_more=true；
+  4. 单个子项跳过超过 80ms 探测预算时不再计算其长度（显示为「—」），
+     保证「容器尾部是几十 MB 大值」时首屏仍只付出有上限的成本；
+  5. value=1 时只对字符串/标量返回完整值（上限 20 万字符），对象/数组返回错误。
+
+前端:
+  - 首屏只渲染第一页；点开节点才请求该路径的下一层；
+  - 页满时显示「加载更多…」，按 next_offset 追加；
+  - 长字符串（json_truncated）点开后才请求完整值，用等宽 pre 换行展示；
+  - 缩进按层递增但最多 8 层（每层 12px），列宽用 flex + truncate/break-all，
+    深层嵌套与超长值都不产生横向滚动条。
+```
+
 ---
 
 ## 四、项目结构
@@ -257,6 +289,7 @@ FileLancetWeb/
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 结构树）
 │   │   │   ├── StructureTree.tsx    # 通用结构树渲染
+│   │   │   ├── JsonStructureTree.tsx # JSON 结构树（懒加载 / 分页 / 完整值）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
@@ -292,9 +325,11 @@ FileLancetWeb/
 │   │   │   ├── registry.py         # 格式注册表
 │   │   │   └── adapters/
 │   │   │       ├── jpeg.py         # JPEG 段结构
-│   │   │       └── tiff.py         # TIFF/IFD 内部结构
+│   │   │       ├── tiff.py         # TIFF/IFD 内部结构
+│   │   │       └── json_tree.py    # JSON 惰性结构（按路径分页）
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
+│   ├── tests/                   # 后端单元测试（unittest）
 │   ├── requirements.txt
 │   └── pyproject.toml
 └── .trae/

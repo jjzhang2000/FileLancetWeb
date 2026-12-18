@@ -146,9 +146,30 @@ export async function getFileAnalysis(id: string): Promise<FileAnalysis> {
   return request<FileAnalysis>(`/file/${id}/analysis`);
 }
 
-/** 获取文件结构树 */
-export async function getFileStructure(id: string): Promise<FileStructure> {
-  return request<FileStructure>(`/file/${id}/structure`);
+/** 结构查询：惰性结构（JSON）按节点路径、子项分页或完整值请求 */
+export interface StructureQuery {
+  /** JSON Pointer，缺省为根节点 */
+  path?: string;
+  /** 子项起始序号 */
+  offset?: number;
+  /** 单页子项数量 */
+  limit?: number;
+  /** 是否返回该节点的完整值 */
+  value?: boolean;
+}
+
+/** 获取文件结构树（JSON 为按节点分页的惰性结构） */
+export async function getFileStructure(
+  id: string,
+  query?: StructureQuery
+): Promise<FileStructure> {
+  const params = new URLSearchParams();
+  if (query?.path) params.set("path", query.path);
+  if (query?.offset) params.set("offset", String(query.offset));
+  if (query?.limit) params.set("limit", String(query.limit));
+  if (query?.value) params.set("value", "1");
+  const qs = params.toString();
+  return request<FileStructure>(`/file/${id}/structure${qs ? `?${qs}` : ""}`);
 }
 
 /** 获取 EXIF 数据 */

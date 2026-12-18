@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getFileStructure } from "@/services/api";
 import type { FileStructure } from "@/types";
 import { StructureTree } from "@/components/StructureTree";
+import { JsonStructureTree } from "@/components/JsonStructureTree";
 
 interface StructureViewProps {
   fileId: string;
@@ -64,10 +65,14 @@ export function StructureView({ fileId }: StructureViewProps) {
           ))}
         </div>
       )}
-      <StructureTree
-        nodes={structure.root.children}
-        totalSize={structure.total_size}
-      />
+      {structure.format === "json" ? (
+        <JsonStructureTree fileId={fileId} structure={structure} />
+      ) : (
+        <StructureTree
+          nodes={structure.root.children}
+          totalSize={structure.total_size}
+        />
+      )}
     </div>
   );
 }

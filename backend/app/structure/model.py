@@ -62,6 +62,13 @@ class StructureResult(BaseModel):
     # 结构根节点：自身不展示，前端渲染 root.children
     root: StructureNode
     references: list[StructureReference] = Field(default_factory=list)
+    # 惰性结构（如 JSON）：当前节点路径与子项分页状态
+    path: str = ""
+    has_more: bool = False
+    next_offset: int = 0
+    # 按需展开的完整值（仅 value=1 请求时返回，超长部分截断并标记）
+    value: str | None = None
+    value_truncated: bool = False
 
 
 class Analysis(BaseModel):

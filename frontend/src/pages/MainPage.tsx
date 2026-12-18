@@ -60,11 +60,12 @@ const FALLBACK_ANALYSIS: FileAnalysis = {
 
 function buildTabs(analysis: FileAnalysis): TabKey[] {
   const tabs: TabKey[] = [];
-  // Markdown 文件的整体预览固定放在最左侧，作为默认选中的标签页
+  // 有结构解析能力时，结构固定放最左并作为默认选中的标签页（JSON、JPEG 等）
+  if (analysis.structure_available) tabs.push("structure");
+  // Markdown 文件的整体预览排在结构之后
   if (analysis.preview === "markdown") tabs.push("markdown");
   if (analysis.structure_kind === "list") tabs.push("source");
   if (analysis.preview === "image") tabs.push("image");
-  if (analysis.structure_available) tabs.push("structure");
   // Hex 对所有文件常驻，且固定排在最后，作为类型识别失败时的兜底预览
   tabs.push("bytes");
   return tabs;
@@ -493,7 +494,7 @@ export function MainPage() {
         )}
 
         <div
-          className="flex min-h-0 flex-col gap-2"
+          className="relative flex min-h-0 flex-col gap-2"
           style={{ height: contentHeight }}
         >
           {activeTab === "source" && (
@@ -554,14 +555,25 @@ export function MainPage() {
 
             {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
 
-            {activeTab === "structure" && (
-              <StructureView fileId={fileInfo.id} />
-            )}
-
             {activeTab === "bytes" && (
               <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
             )}
           </div>
+
+          {/* 结构视图保留挂载：切走时只隐藏、不卸载，展开层级/已加载分页/滚动位置都保留。
+              始终绝对定位于内容区，避免切换标签时高度变化导致内部滚动位置被截断。 */}
+          {analysis.structure_available && (
+            <div
+              aria-hidden={activeTab !== "structure"}
+              className={
+                activeTab === "structure"
+                  ? "absolute inset-0 flex min-h-0 flex-col"
+                  : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col overflow-hidden"
+              }
+            >
+              <StructureView key={fileInfo.id} fileId={fileInfo.id} />
+            </div>
+          )}
         </div>
       </div>
     ) : null;

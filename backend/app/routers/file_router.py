@@ -113,15 +113,32 @@ def get_analysis(file_id: str):
 
 
 @router.get("/file/{file_id}/structure")
-def get_structure(file_id: str):
-    """获取文件结构树"""
+def get_structure(
+    file_id: str,
+    path: str = "",
+    offset: int = 0,
+    limit: int = 100,
+    value: bool = False,
+):
+    """获取文件结构树。
+
+    path/offset/limit/value 仅用于惰性结构（JSON）：按 JSON Pointer 定位节点、
+    分页返回直接子项、按需返回完整值；其他格式忽略这些参数。
+    """
     try:
         info = file_service.get_file_info(file_id)
-        path = file_service.get_file_path(file_id)
+        file_path = file_service.get_file_path(file_id)
         spec = registry.match(
             info["filename"], info["mime_type"], info["mime_type_detected"]
         )
-        return analysis_service.build_structure(spec, path)
+        return analysis_service.build_structure(
+            spec,
+            file_path,
+            pointer=path,
+            offset=max(0, offset),
+            limit=min(max(limit, 1), 500),
+            want_value=value,
+        )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
