@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileDropZone } from "@/components/FileDropZone";
 import { FileBaseProps, FileExifProps } from "@/components/FileProperties";
 import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
-import { HexViewer } from "@/components/HexViewer";
+import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
 import { Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
+import { Button } from "@/components/ui/button";
+import { ChevronLeft } from "lucide-react";
 import {
   FILE_ANALYZED_EVENT,
   getFileAnalysis,
@@ -71,9 +73,6 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
 /** 单列布局的内容栏宽度：页首与所有框共用同一宽度 */
 const CONTENT_MAX_WIDTH = "max-w-[800px]";
 
-/** 预览框整体固定高度：切换标签、加载与翻页都不改变下方区域位置 */
-const PREVIEW_BOX_HEIGHT = 520;
-
 export function MainPage() {
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
@@ -92,6 +91,31 @@ export function MainPage() {
     loadSiteStats();
     window.addEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
     return () => window.removeEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
+  }, []);
+
+  // 预览框内容区高度 = Hex 单页行数 × 实测行高 + 底部工具栏 + 卡片上下边框，
+  // 让 Hex 恰好容纳 16 行（不多留白、不挤压），其他标签页沿用同一高度
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const root = rulerRef.current;
+      if (!root) return;
+      const table = root.querySelector("table");
+      const toolbar = root.lastElementChild as HTMLElement | null;
+      if (!table || !toolbar) return;
+      setContentHeight(
+        Math.ceil(table.getBoundingClientRect().height) +
+          Math.ceil(toolbar.getBoundingClientRect().height) +
+          2
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    // 字体加载完成后行高可能变化，需要重新标定
+    void document.fonts?.ready.then(measure);
+    return () => window.removeEventListener("resize", measure);
   }, []);
 
   // 文本（列表结构）状态：只保存当前页，不把整篇文本放入内存/React 树
@@ -443,10 +467,11 @@ export function MainPage() {
     </>
   );
 
-  // 预览框：仅在有文件且分析结果就绪后整块出现；固定高度，切换标签 / 翻页都不改变下方区域高度
+  // 预览框：仅在有文件且分析结果就绪后整块出现；内容区高度由 Hex 行高推导，
+  // 切换标签 / 翻页都不改变下方区域高度
   const previewPanel =
-    fileInfo && analysis ? (
-      <div className="flex flex-col gap-2" style={{ height: PREVIEW_BOX_HEIGHT }}>
+    fileInfo && analysis && contentHeight !== null ? (
+      <div className="flex flex-col gap-2">
         {tabs.length > 0 && (
           <div className="flex shrink-0 items-center border-b">
             <div className="flex">
@@ -467,7 +492,10 @@ export function MainPage() {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div
+          className="flex min-h-0 flex-col gap-2"
+          style={{ height: contentHeight }}
+        >
           {activeTab === "source" && (
             <div className="flex min-w-0 shrink-0 items-center gap-2 px-1">
               <SearchBar
@@ -575,6 +603,30 @@ export function MainPage() {
         <div className="flex min-w-0 flex-col gap-3">{filePanel}</div>
         {/* 预览框 */}
         {previewPanel}
+        {/* 行高标尺：不可见，仅用于实测 Hex 行高与底部工具栏高度，推导预览框内容区高度 */}
+        <div
+          ref={rulerRef}
+          aria-hidden="true"
+          className="pointer-events-none invisible absolute -left-[9999px] top-0"
+        >
+          <div className="font-mono text-sm">
+            <table className="border-collapse">
+              <tbody>
+                {Array.from({ length: HEX_ROWS_PER_PAGE }, (_, index) => (
+                  <tr key={index}>
+                    <td className="py-0.5">00</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
+            <Button size="icon-xs" variant="ghost">
+              <ChevronLeft className="size-4" />
+            </Button>
+            <span className="flex-1 text-center text-muted-foreground">0–0</span>
+          </div>
+        </div>
         {/* 支持的文件格式 */}
         <SupportFormats />
         {/* 免责声明（含累计分析计数） */}

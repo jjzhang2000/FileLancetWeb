@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useWheelPaging } from "@/lib/wheel-paging";
 import type { TextPage } from "@/types";
 
 interface TextPreviewProps {
@@ -51,6 +52,17 @@ export function TextPreview({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // 内容框高度由 Hex 行高推导，可能在字体加载后才稳定，需要跟着重新测量可见行数
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() =>
+      setMeasureTick((tick) => tick + 1)
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [page]);
+
   // 逐行累加实际高度，凑满可视区域约 16 个视觉行；
   // align=end 时从数据块末行向前凑，用于「上一页」精确停在当前页前一行
   useLayoutEffect(() => {
@@ -97,6 +109,19 @@ export function TextPreview({
   const visibleStart = pageStart + fromIndex;
   const visibleEnd = visibleStart + shownCount - 1;
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  const canPrev = visibleStart > 1 && !loading;
+  const canNext =
+    (fromIndex + shownCount < pageLineCount || Boolean(page?.has_more)) &&
+    !loading;
+
+  // 滚轮翻页：向下滚翻下一页，向上滚翻上一页（一次手势只翻一页）
+  useWheelPaging(
+    cardRef,
+    { canPrev, canNext, onPrev, onNext: () => onNext(visibleEnd + 1) },
+    page
+  );
+
   // 把可见范围回报给父组件，供搜索定位与翻页使用
   useEffect(() => {
     if (!page || page.lines.length === 0) return;
@@ -105,7 +130,7 @@ export function TextPreview({
 
   if (!page) {
     return (
-      <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
+      <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
           {loading ? "正在加载..." : "暂无文本内容"}
         </div>
@@ -115,7 +140,7 @@ export function TextPreview({
 
   if (page.lines.length === 0) {
     return (
-      <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
+      <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
           暂无文本内容
         </div>
@@ -133,12 +158,8 @@ export function TextPreview({
     highlightMap[h.line].push({ col: h.col, text: h.text, idx });
   });
 
-  const canPrev = visibleStart > 1 && !loading;
-  const canNext =
-    (fromIndex + shownCount < page.lines.length || page.has_more) && !loading;
-
   return (
-    <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
+    <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
       <div
         ref={bodyRef}
         className="font-mono text-sm overflow-hidden flex-1 min-h-0"

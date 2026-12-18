@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getFileHex } from "@/services/api";
+import { useWheelPaging } from "@/lib/wheel-paging";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import type { HexData } from "@/types";
 
@@ -10,8 +11,9 @@ interface HexViewerProps {
 }
 
 const BYTES_PER_ROW = 16;
-const ROWS_PER_PAGE = 16;
-const PAGE_SIZE = BYTES_PER_ROW * ROWS_PER_PAGE; // 256
+/** 单页字节行数，同时决定预览框内容区高度（见 MainPage 的行高标尺） */
+export const HEX_ROWS_PER_PAGE = 16;
+const PAGE_SIZE = BYTES_PER_ROW * HEX_ROWS_PER_PAGE; // 256
 
 export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const [offset, setOffset] = useState(0);
@@ -54,8 +56,17 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   const canPrev = hexData !== null && offset > 0;
   const canNext = hexData !== null && offset + PAGE_SIZE < fileSize;
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  // 滚轮翻页：向下滚翻下一页，向上滚翻上一页（一次手势只翻一页）
+  useWheelPaging(cardRef, {
+    canPrev: canPrev && !loading,
+    canNext: canNext && !loading,
+    onPrev: () => loadPage(Math.max(0, offset - PAGE_SIZE)),
+    onNext: () => loadPage(offset + PAGE_SIZE),
+  });
+
   return (
-    <div className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
+    <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
       {/* Hex 表格 */}
       <div className="flex-1 min-h-0 overflow-auto font-mono text-sm">
         <table className="w-full border-collapse">
