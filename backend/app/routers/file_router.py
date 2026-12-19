@@ -26,7 +26,7 @@ from app.services import (
     stats_service,
     text_service,
 )
-from app.structure import registry
+from app.structure import LazyStructureError, registry
 
 router = APIRouter(tags=["file"])
 
@@ -117,13 +117,13 @@ def get_structure(
     file_id: str,
     path: str = "",
     offset: int = 0,
-    limit: int = 100,
+    limit: int = analysis_service.DEFAULT_PAGE_SIZE,
     value: bool = False,
 ):
     """获取文件结构树。
 
-    path/offset/limit/value 仅用于惰性结构（JSON）：按 JSON Pointer 定位节点、
-    分页返回直接子项、按需返回完整值；其他格式忽略这些参数。
+    所有可结构解析的格式（JSON / XML / HTML / CSS / JPEG / TIFF）都按同一套契约
+    工作：path 定位节点、offset/limit 分页返回直接子项、value=1 取该节点的完整值。
     """
     try:
         info = file_service.get_file_info(file_id)
@@ -135,16 +135,20 @@ def get_structure(
             spec,
             file_path,
             pointer=path,
-            offset=max(0, offset),
-            limit=min(max(limit, 1), 500),
+            offset=offset,
+            limit=limit,
             want_value=value,
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        # 结构无法解析（格式错误、路径不存在、节点没有值）：给出可读原因
+        raise HTTPException(status_code=400, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"无法解析文件结构: {str(e)}")
+    except Exception:
+        # 兜底：不把 Python 异常原文暴露给前端
+        raise HTTPException(status_code=400, detail="无法解析该文件的结构")
 
 
 @router.get("/file/{file_id}/text")

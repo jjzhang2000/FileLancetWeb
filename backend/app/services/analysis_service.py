@@ -2,9 +2,25 @@
 
 from pathlib import Path
 
-from app.services import text_service
+from app.services import bytes_view, text_service
 from app.structure import registry
+from app.structure.adapters.lazy_common import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.structure.model import Analysis, NodeKind, StructureResult
+
+# 内容签名只读文件头，够 8 字节即可覆盖 JPEG/TIFF 的签名
+_SNIFF_BYTES = 8
+
+
+def _content_matches(spec: registry.FormatSpec, path: Path) -> bool:
+    """结构格式的内容签名校验：扩展名与内容不符时不给结构能力。
+
+    例如 PNG 内容命名为 .jpg（内容检测未识别为图片时），不把结构标签页亮出来，
+    直接回退到 Hex 兜底。
+    """
+    if not spec.signatures:
+        return True
+    head = bytes_view.read_range(path, 0, _SNIFF_BYTES)
+    return any(head.startswith(signature) for signature in spec.signatures)
 
 
 def analyze(
@@ -30,8 +46,8 @@ def analyze(
         format_label=spec.label,
         preview=preview,
         encoding=encoding,
-        structure_available=spec.builder is not None
-        or spec.paged_builder is not None,
+        structure_available=spec.paged_builder is not None
+        and _content_matches(spec, path),
     )
 
 
@@ -40,24 +56,20 @@ def build_structure(
     path: Path,
     pointer: str = "",
     offset: int = 0,
-    limit: int = 100,
+    limit: int = DEFAULT_PAGE_SIZE,
     want_value: bool = False,
 ) -> StructureResult:
-    """按格式适配器构建结构树，返回统一的结构结果。
+    """按格式适配器构建结构树：只返回目标节点的一层子项。
 
-    惰性格式（如 JSON）按节点路径与子项分页返回，其余格式忽略分页参数。
+    路径、分页与取值参数由惰性适配器统一处理；不支持结构的格式直接报错。
     """
-    if spec.paged_builder is not None:
-        return spec.paged_builder(path, pointer, offset, limit, want_value)
-
-    if spec.builder is None:
+    if spec.paged_builder is None:
         raise ValueError(f"{spec.label}不支持结构解析")
 
-    root = spec.builder(path)
-    return StructureResult(
-        format=spec.id,
-        kind=spec.kind,
-        total_size=path.stat().st_size,
-        root=root,
-        references=list(spec.references),
+    return spec.paged_builder(
+        path,
+        pointer,
+        max(0, offset),
+        min(max(1, limit), MAX_PAGE_SIZE),
+        want_value,
     )

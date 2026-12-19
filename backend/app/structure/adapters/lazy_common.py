@@ -1,8 +1,8 @@
 """惰性结构适配器的共享件：路径、预览与统一节点构建。
 
-XML/HTML/CSS 与 JSON 一样，不能在请求里整文件解析，也不能一次把整棵树传给
-前端。这里集中放置三者共用的分页常量、路径解析与节点构造，避免每个适配器
-重复实现同一套约定：
+XML/HTML/CSS、JSON 与 JPEG/TIFF 一样，不能在请求里整文件解析，也不能一次把
+整棵树传给前端。这里集中放置各适配器共用的分页常量、路径解析、节点构造与
+取值上限，避免每个适配器重复实现同一套约定：
 
 - 路径统一用「从根开始的子项序号」表示（``/0/2/1``），与 JSON Pointer 的
   转义规则一致；
@@ -12,6 +12,7 @@ XML/HTML/CSS 与 JSON 一样，不能在请求里整文件解析，也不能一�
 
 from __future__ import annotations
 
+from app.services import bytes_view
 from app.structure.model import NodeKind, StructureNode
 
 # 单次返回的子项数量：默认一页 100 项，上限 500 项
@@ -25,6 +26,11 @@ VALUE_MAX_CHARS = 200_000
 # 预览/取值时读取的字节上限（UTF-8 单字符最多 4 字节）
 PREVIEW_MAX_BYTES = PREVIEW_CHARS * 4
 VALUE_MAX_BYTES = VALUE_MAX_CHARS * 4
+
+# 字节节点的 hexdump 预览字节数（每个字节约 4 个字符）
+HEX_PREVIEW_BYTES = 64
+# 字节节点按需取完整值时的字节上限：hexdump 每字节约 4 字符，与字符上限对齐
+HEX_VALUE_MAX_BYTES = VALUE_MAX_CHARS // 4
 
 # 首屏探测预算：单个子项跳过超过该时长就放弃取长度，把大值交给「加载更多」
 PROBE_SECONDS = 0.08
@@ -118,3 +124,69 @@ def skip_ws(data, i: int, stop: int | None = None) -> int:
     while i < limit and data[i] in WS:
         i += 1
     return i
+
+
+def node_from(desc: dict, path: str) -> StructureNode:
+    """把适配器描述符转成统一节点。
+
+    描述符键：type / label / start / end / description，可选 container /
+    has_children / truncated / preview。二进制格式（JPEG/TIFF）用它构造节点，
+    与 JSON/XML/CSS 共用同一套 extra 字段与前台上限。
+    """
+    node = make_node(
+        node_type=desc["type"],
+        label=desc["label"],
+        path=path,
+        offset=desc["start"],
+        length=max(0, desc["end"] - desc["start"]),
+        description=desc.get("description", ""),
+        container=bool(desc.get("container", False)),
+        has_children=bool(desc.get("has_children", False)),
+        truncated=bool(desc.get("truncated", False)),
+    )
+    if desc.get("preview"):
+        node.preview = desc["preview"]
+    return node
+
+
+def resolve_value(data, spec: tuple) -> tuple[str, bool]:
+    """按描述符的 value 规格取完整值，返回 (文本, 是否截断)。
+
+    spec 为 ``("text", start, end)``（解码为文本）或 ``("hex", start, end)``
+    （格式化为 hexdump）；文本按字符上限、hexdump 按字节上限截断。
+    """
+    kind, start, end = spec[0], spec[1], spec[2]
+    end = max(start, min(end, len(data)))
+    if kind == "hex":
+        truncated = end - start > HEX_VALUE_MAX_BYTES
+        stop = min(end, start + HEX_VALUE_MAX_BYTES)
+        return (
+            bytes_view.format_range(data, start, stop - start, HEX_VALUE_MAX_BYTES),
+            truncated,
+        )
+    return value_text(decode(data, start, end))
+
+
+def page_descriptors(
+    source, offset: int, limit: int
+) -> tuple[list[dict], bool, int]:
+    """从子项迭代器取一页描述符。
+
+    先跳过前 offset 项，再取最多 limit 项；返回 (本页, 是否还有更多, 下一 offset)。
+    取满一页时再取一项判断是否还有后续（该项被丢弃，翻页时重新计算）。
+    """
+    items: list[dict] = []
+    index = 0
+    while index < offset:
+        if next(source, None) is None:
+            break
+        index += 1
+    while True:
+        item = next(source, None)
+        if item is None:
+            break
+        if len(items) >= limit:
+            return items, True, offset + len(items)
+        items.append(item)
+        index += 1
+    return items, False, offset + len(items)

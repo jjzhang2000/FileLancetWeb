@@ -8,7 +8,7 @@ interface LazyStructureTreeProps {
   structure: FileStructure;
 }
 
-/** 节点上由惰性适配器附带的结构信息（JSON 为 json_*，XML/HTML/CSS 为 tree_*） */
+/** 节点上由惰性适配器附带的结构信息（JSON 为 json_*，其余格式为 tree_*） */
 interface LazyNodeExtra {
   json_path?: string;
   json_type?: string;
@@ -39,7 +39,7 @@ interface ChildPage {
 const INDENT_STEP = 12;
 const INDENT_MAX_DEPTH = 8;
 
-/** XML/HTML/CSS 节点类型的中文展示名；JSON 类型沿用原有英文名 */
+/** 节点类型的中文展示名；JSON 数值类型沿用原有英文名 */
 const TYPE_LABELS: Record<string, string> = {
   element: "元素",
   attribute: "属性",
@@ -53,10 +53,20 @@ const TYPE_LABELS: Record<string, string> = {
   "at-rule": "@规则",
   declaration: "声明",
   stylesheet: "样式表",
+  segment: "段",
+  table: "表",
+  header: "头部",
+  ifd: "IFD",
+  entry: "条目",
+  data: "数据",
 };
 
 function indentFor(depth: number): number {
   return Math.min(depth, INDENT_MAX_DEPTH) * INDENT_STEP;
+}
+
+function formatOffset(n: number): string {
+  return `0x${n.toString(16).toUpperCase().padStart(8, "0")}`;
 }
 
 function nodeMeta(node: StructureNode): NodeMeta {
@@ -74,8 +84,9 @@ function nodeMeta(node: StructureNode): NodeMeta {
 }
 
 /**
- * 惰性结构树：JSON / XML / HTML / CSS 共用。
- * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文。
+ * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF 共用。
+ * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
+ * 字节节点（JPEG/TIFF 的 Data、Tag、Value）展示 hexdump 预览。
  */
 export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -214,6 +225,9 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
               <span className="w-[64px] shrink-0 truncate text-emerald-300">
                 {meta.type}
               </span>
+              <span className="w-[76px] shrink-0 text-right text-muted-foreground">
+                {formatOffset(node.offset)}
+              </span>
               <span className="w-[56px] shrink-0 text-right text-muted-foreground">
                 {formatSize(node.length)}
               </span>
@@ -224,6 +238,14 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
                 {node.description}
               </span>
             </div>
+            {node.preview && (
+              <pre
+                className="whitespace-pre-wrap break-all rounded bg-muted/40 px-2 py-1 text-muted-foreground"
+                style={{ marginLeft: indentFor(depth) + 16 }}
+              >
+                {node.preview}
+              </pre>
+            )}
             {isExpanded && value && (
               <pre
                 className="whitespace-pre-wrap break-all rounded bg-muted/40 px-2 py-1 text-muted-foreground"
@@ -270,6 +292,7 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
       <div className="flex items-center gap-2 py-1 border-b border-border text-muted-foreground font-medium shrink-0">
         <span className="min-w-0 flex-1">名称 / 索引</span>
         <span className="w-[64px] shrink-0">类型</span>
+        <span className="w-[76px] shrink-0 text-right">偏移</span>
         <span className="w-[56px] shrink-0 text-right">大小</span>
         <span className="min-w-0 flex-[2]">值</span>
       </div>
@@ -280,6 +303,9 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
           <div className="flex items-start gap-2 py-0.5">
             <span className="w-[64px] shrink-0 truncate text-emerald-300">
               {rootMeta.type}
+            </span>
+            <span className="w-[76px] shrink-0 text-right text-muted-foreground">
+              {formatOffset(structure.root.offset)}
             </span>
             <span className="w-[56px] shrink-0 text-right text-muted-foreground">
               {formatSize(structure.root.length)}

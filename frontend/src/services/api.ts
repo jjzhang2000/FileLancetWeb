@@ -146,9 +146,9 @@ export async function getFileAnalysis(id: string): Promise<FileAnalysis> {
   return request<FileAnalysis>(`/file/${id}/analysis`);
 }
 
-/** 结构查询：惰性结构（JSON）按节点路径、子项分页或完整值请求 */
+/** 结构查询：按节点路径定位、子项分页或按需取完整值 */
 export interface StructureQuery {
-  /** JSON Pointer，缺省为根节点 */
+  /** 节点路径（从根开始的子项序号，如 /1/0） */
   path?: string;
   /** 子项起始序号 */
   offset?: number;
@@ -158,7 +158,7 @@ export interface StructureQuery {
   value?: boolean;
 }
 
-/** 获取文件结构树（JSON 为按节点分页的惰性结构） */
+/** 获取文件结构树（JSON / XML / HTML / CSS / JPEG / TIFF 均为按节点分页的惰性结构） */
 export async function getFileStructure(
   id: string,
   query?: StructureQuery

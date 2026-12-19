@@ -10,17 +10,13 @@ from pathlib import Path
 from typing import Callable
 
 from app.services.file_service import mime_family
-from app.structure.adapters import css_tree, jpeg, json_tree, markup_tree
+from app.structure.adapters import css_tree, jpeg, json_tree, markup_tree, tiff
 from app.structure.model import (
     NodeKind,
-    StructureNode,
     StructureReference,
     StructureResult,
 )
 
-
-# 结构构建函数：输入文件路径，返回结构根节点
-StructureBuilder = Callable[[Path], StructureNode]
 
 # 惰性结构构建函数：按节点路径与子项分页返回，避免一次性解析整份大文件
 PagedStructureBuilder = Callable[..., StructureResult]
@@ -38,10 +34,11 @@ class FormatSpec:
     mime_prefixes: tuple[str, ...] = ()
     # 内容检测出的 MIME 也算命中（用于纠正错误扩展名）
     detected_mimes: frozenset[str] = frozenset()
+    # 结构格式的文件头签名：扩展名与内容不符时不给结构能力
+    signatures: tuple[bytes, ...] = ()
     image_preview: bool = False
     markdown_preview: bool = False
-    builder: StructureBuilder | None = None
-    # 惰性构建：结构很大、需要按节点分页展开时使用（如 JSON）
+    # 惰性构建：结构很大、需要按节点分页展开时使用（JSON / XML / JPEG 等）
     paged_builder: PagedStructureBuilder | None = None
     references: tuple[StructureReference, ...] = ()
 
@@ -52,26 +49,31 @@ IMAGE_EXTS = frozenset({
     "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
 })
 
-JPEG_REFERENCES = (
-    StructureReference(label="JFIF v1.02", url="https://www.w3.org/Graphics/JPEG/jfif3.pdf"),
-    StructureReference(label="ITU-T T.81", url="https://www.itu.int/rec/T-REC-T.81"),
-    StructureReference(
-        label="EXIF 2.3",
-        url="https://www.cipa.jp/std/documents/e/DC-008-2012_E.pdf",
-    ),
-)
-
 
 JPEG_FORMAT = FormatSpec(
     id="jpeg",
     label="JPEG 图片",
     kind=NodeKind.TREE,
-    extensions=frozenset({"jpg", "jpeg"}),
+    extensions=frozenset({"jpg", "jpeg", "jpe", "jfif"}),
     mimes=frozenset({"image/jpeg"}),
     detected_mimes=frozenset({"image/jpeg"}),
+    signatures=(b"\xff\xd8",),
     image_preview=True,
-    builder=jpeg.build_structure,
-    references=JPEG_REFERENCES,
+    paged_builder=jpeg.build_result,
+    references=jpeg.JPEG_REFERENCES,
+)
+
+TIFF_FORMAT = FormatSpec(
+    id="tiff",
+    label="TIFF 图片",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"tif", "tiff"}),
+    mimes=frozenset({"image/tiff"}),
+    detected_mimes=frozenset({"image/tiff"}),
+    signatures=(b"II*\x00", b"MM\x00*"),
+    image_preview=True,
+    paged_builder=tiff.build_result,
+    references=tiff.TIFF_REFERENCES,
 )
 
 IMAGE_FORMAT = FormatSpec(
@@ -160,6 +162,7 @@ BINARY_FORMAT = FormatSpec(
 # 顺序即匹配优先级
 FORMATS: tuple[FormatSpec, ...] = (
     JPEG_FORMAT,
+    TIFF_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
     JSON_FORMAT,
@@ -176,6 +179,9 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     内容检测为二进制、而扩展名属于文本类时，不再信任扩展名，直接走字节兜底，
     避免把二进制内容按 HTML/JSON 等文本格式解析出乱码结构（图片扩展名等
     本身即二进制的格式不受影响）。
+
+    图片族里内容检测优先于扩展名：PNG 改名成 .jpg 不会再按 JPEG 解析出空结构，
+    直接走图片字节兜底。
     """
     if (
         mime_detected is not None
@@ -183,6 +189,17 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
         and mime_family(mime_type) == "text"
     ):
         return BINARY_FORMAT
+
+    if (
+        mime_detected is not None
+        and mime_detected.startswith("image/")
+        and mime_family(mime_detected) == "binary"
+    ):
+        for spec in FORMATS:
+            if mime_detected in spec.detected_mimes:
+                return spec
+        # 已知是图片但不是有结构解析的格式（PNG / WebP / HEIC 等）
+        return IMAGE_FORMAT
 
     ext = Path(filename).suffix.lower().lstrip(".")
 

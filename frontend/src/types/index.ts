@@ -114,7 +114,7 @@ export interface FileStructure {
   total_size: number;
   root: StructureNode;
   references: StructureReference[];
-  /** 惰性结构（JSON）：当前节点路径 */
+  /** 惰性结构：当前节点路径 */
   path?: string;
   /** 当前节点的子项是否还有下一页 */
   has_more?: boolean;

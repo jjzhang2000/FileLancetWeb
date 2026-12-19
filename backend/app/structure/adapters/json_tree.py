@@ -1,4 +1,4 @@
-"""JSON 结构适配器：按 JSON Pointer 惰性展开，不整文件解析。
+﻿"""JSON 结构适配器：按 JSON Pointer 惰性展开，不整文件解析。
 
 大 JSON 不能在请求里整篇 ``json.loads``，也不能一次把整棵树传给前端。这里在
 mmap 上做字节级扫描：每次只定位目标节点并解析它的一层直接子项，子项只带名称/
@@ -15,6 +15,17 @@ import time
 from pathlib import Path
 
 from app.services import bytes_view
+from app.structure.adapters.lazy_common import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    PREVIEW_CHARS,
+    PREVIEW_MAX_BYTES,
+    PROBE_SECONDS,
+    TOTAL_PROBE_SECONDS,
+    VALUE_MAX_BYTES,
+    VALUE_MAX_CHARS,
+    LazyStructureError,
+)
 from app.structure.model import (
     NodeKind,
     StructureNode,
@@ -32,23 +43,6 @@ JSON_REFERENCES = (
         url="https://www.rfc-editor.org/rfc/rfc6901",
     ),
 )
-
-# 单次返回的子项数量：默认一页 100 项，上限 500 项
-DEFAULT_PAGE_SIZE = 100
-MAX_PAGE_SIZE = 500
-
-# 节点值预览的字符上限（长字符串截断展示，展开后再取完整值）
-PREVIEW_CHARS = 200
-# 展开查看完整值时最多返回的字符数，避免单个超大字符串撑爆浏览器渲染
-VALUE_MAX_CHARS = 200_000
-# 预览/取值时读取的字节上限（UTF-8 单字符最多 4 字节）
-_PREVIEW_MAX_BYTES = PREVIEW_CHARS * 4
-_VALUE_MAX_BYTES = VALUE_MAX_CHARS * 4
-
-# 首屏探测预算：单个子项跳过超过该时长就放弃取长度，把大值交给「加载更多」
-PROBE_SECONDS = 0.08
-# 一次请求内所有子项探测的总预算
-TOTAL_PROBE_SECONDS = 1.2
 
 _WS = b" \t\r\n"
 _BOM = b"\xef\xbb\xbf"
@@ -68,7 +62,7 @@ _ESCAPES = {
 _CONTAINER_TYPES = ("object", "array")
 
 
-class JsonStructureError(ValueError):
+class JsonStructureError(LazyStructureError):
     """JSON 结构无法解析（非法 JSON 或路径不存在）。"""
 
 
@@ -313,7 +307,7 @@ def _container_has_children(data, start: int) -> bool:
 def _string_preview(data, start: int, end: int) -> tuple[str, bool]:
     """长字符串只解码前缀，返回 (预览文本, 是否截断)。"""
     inner_len = max(0, end - start - 2)
-    stop = min(end - 1, start + 1 + _PREVIEW_MAX_BYTES)
+    stop = min(end - 1, start + 1 + PREVIEW_MAX_BYTES)
     sample = bytes(data[start + 1:stop])
     text = _unescape_common(sample.decode("utf-8", "replace"))
     truncated = len(text) > PREVIEW_CHARS or inner_len > len(sample)
@@ -346,7 +340,7 @@ def _make_node(
     value_type = _value_type(data, start)
     is_container = value_type in _CONTAINER_TYPES
     has_children = _container_has_children(data, start) if is_container else False
-    desc_end = end if end is not None else start + _PREVIEW_MAX_BYTES + 2
+    desc_end = end if end is not None else start + PREVIEW_MAX_BYTES + 2
     description, truncated = _describe(data, start, desc_end, value_type, has_children)
     if end is None:
         truncated = True
@@ -370,8 +364,8 @@ def _make_node(
 def _full_string_value(data, start: int, end: int) -> tuple[str, bool]:
     """展开时取完整字符串值；超过上限部分截断并标记。"""
     inner_len = max(0, end - start - 2)
-    truncated = inner_len > _VALUE_MAX_BYTES
-    stop = end - 1 if not truncated else start + 1 + _VALUE_MAX_BYTES
+    truncated = inner_len > VALUE_MAX_BYTES
+    stop = end - 1 if not truncated else start + 1 + VALUE_MAX_BYTES
     text = _unescape_common(bytes(data[start + 1:stop]).decode("utf-8", "replace"))
     if len(text) > VALUE_MAX_CHARS:
         text = text[:VALUE_MAX_CHARS]
@@ -455,7 +449,7 @@ def build_result(
             except _SkipTimeout:
                 value_end = None
 
-        desc_end = value_end if value_end is not None else value_start + _PREVIEW_MAX_BYTES + 2
+        desc_end = value_end if value_end is not None else value_start + PREVIEW_MAX_BYTES + 2
         description, truncated = _describe(
             data, value_start, desc_end, value_type, has_children
         )

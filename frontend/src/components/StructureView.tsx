@@ -1,17 +1,13 @@
 import { useEffect, useState } from "react";
 import { getFileStructure } from "@/services/api";
 import type { FileStructure } from "@/types";
-import { StructureTree } from "@/components/StructureTree";
 import { LazyStructureTree } from "@/components/LazyStructureTree";
 
 interface StructureViewProps {
   fileId: string;
 }
 
-/** 使用惰性结构（按节点路径分页展开）的格式 */
-const LAZY_FORMATS = new Set(["json", "xml", "html", "css"]);
-
-/** 结构视图：按格式适配器给出的统一节点模型渲染结构树。 */
+/** 结构视图：按格式适配器给出的统一节点模型渲染惰性结构树。 */
 export function StructureView({ fileId }: StructureViewProps) {
   const [structure, setStructure] = useState<FileStructure | null>(null);
   const [failed, setFailed] = useState(false);
@@ -68,14 +64,7 @@ export function StructureView({ fileId }: StructureViewProps) {
           ))}
         </div>
       )}
-      {LAZY_FORMATS.has(structure.format) ? (
-        <LazyStructureTree fileId={fileId} structure={structure} />
-      ) : (
-        <StructureTree
-          nodes={structure.root.children}
-          totalSize={structure.total_size}
-        />
-      )}
+      <LazyStructureTree fileId={fileId} structure={structure} />
     </div>
   );
 }
