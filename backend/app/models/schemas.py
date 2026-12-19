@@ -50,6 +50,8 @@ class HexData(BaseModel):
     total_size: int
     bytes: list[int]
     ascii: str
+    # 统一格式的 hexdump 文本（与结构树字节节点预览共用同一实现）
+    dump: str
 
 
 class TextStats(BaseModel):

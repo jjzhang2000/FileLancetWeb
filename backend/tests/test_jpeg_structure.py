@@ -314,6 +314,27 @@ class JpegValueTest(_TempCase):
         self.assertIn("11 22 33", result.value)
         self.assertFalse(result.value_truncated)
 
+    def test_large_data_preview_capped_at_1k(self):
+        for size in (1024, 1025, 4096):
+            scan = b"\x11" * size
+            content = b"\xff\xd8" + sos_segment(scan) + b"\xff\xd9"
+            node = self.build(content, pointer="/1").root.children[1]
+            self.assertEqual(node.label, "Data")
+            self.assertEqual(node.length, size)
+            lead = node.offset % 16
+            self.assertEqual(
+                len(node.preview.split("\n")),
+                (min(size, 1024) + lead + 15) // 16,
+            )
+            if size > 1024:
+                self.assertIn("仅显示前 1K", node.description)
+                self.assertIn(f"{size} B", node.description)
+                self.assertTrue(node.extra["tree_truncated"])
+                self.assertTrue(node.preview.endswith(" …"))
+            else:
+                self.assertFalse(node.extra["tree_truncated"])
+                self.assertFalse(node.preview.endswith(" …"))
+
 
 class JpegRegistryTest(_TempCase):
     """注册表与内容检测：错配不产出空结构。"""
@@ -325,10 +346,11 @@ class JpegRegistryTest(_TempCase):
             path, name, info["mime_type"], info["mime_type_detected"]
         )
 
-    def test_png_named_jpg_falls_back_to_image(self):
+    def test_png_named_jpg_is_parsed_as_png(self):
+        # 图片族内容检测优先：PNG 改名成 .jpg 后按 PNG 解析，不再走图片字节兜底
         result = self.analyze(PNG_1PX, "photo.jpg")
-        self.assertEqual(result.format, "image")
-        self.assertFalse(result.structure_available)
+        self.assertEqual(result.format, "png")
+        self.assertTrue(result.structure_available)
 
     def test_valid_jpeg_has_structure(self):
         result = self.analyze(sample_jpeg(), "photo.jpg")

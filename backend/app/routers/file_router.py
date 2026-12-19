@@ -122,8 +122,9 @@ def get_structure(
 ):
     """获取文件结构树。
 
-    所有可结构解析的格式（JSON / XML / HTML / CSS / JPEG / TIFF）都按同一套契约
-    工作：path 定位节点、offset/limit 分页返回直接子项、value=1 取该节点的完整值。
+    所有可结构解析的格式（JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF）都按
+    同一套契约工作：path 定位节点、offset/limit 分页返回直接子项、value=1 取该节点
+    的完整值。
     """
     try:
         info = file_service.get_file_info(file_id)

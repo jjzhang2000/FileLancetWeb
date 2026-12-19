@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Callable
 
 from app.services.file_service import mime_family
-from app.structure.adapters import css_tree, jpeg, json_tree, markup_tree, tiff
+from app.structure.adapters import (
+    css_tree,
+    gif,
+    jpeg,
+    json_tree,
+    markup_tree,
+    png,
+    tiff,
+)
 from app.structure.model import (
     NodeKind,
     StructureReference,
@@ -45,7 +53,7 @@ class FormatSpec:
 
 # 图片扩展名（与原前端 IMAGE_EXTS 保持一致）
 IMAGE_EXTS = frozenset({
-    "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png",
+    "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png", "gif",
     "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
 })
 
@@ -74,6 +82,32 @@ TIFF_FORMAT = FormatSpec(
     image_preview=True,
     paged_builder=tiff.build_result,
     references=tiff.TIFF_REFERENCES,
+)
+
+PNG_FORMAT = FormatSpec(
+    id="png",
+    label="PNG 图片",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"png"}),
+    mimes=frozenset({"image/png"}),
+    detected_mimes=frozenset({"image/png"}),
+    signatures=(png.SIGNATURE,),
+    image_preview=True,
+    paged_builder=png.build_result,
+    references=png.PNG_REFERENCES,
+)
+
+GIF_FORMAT = FormatSpec(
+    id="gif",
+    label="GIF 图片",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"gif"}),
+    mimes=frozenset({"image/gif"}),
+    detected_mimes=frozenset({"image/gif"}),
+    signatures=gif.SIGNATURES,
+    image_preview=True,
+    paged_builder=gif.build_result,
+    references=gif.GIF_REFERENCES,
 )
 
 IMAGE_FORMAT = FormatSpec(
@@ -163,6 +197,8 @@ BINARY_FORMAT = FormatSpec(
 FORMATS: tuple[FormatSpec, ...] = (
     JPEG_FORMAT,
     TIFF_FORMAT,
+    PNG_FORMAT,
+    GIF_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
     JSON_FORMAT,

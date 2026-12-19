@@ -12,6 +12,8 @@ XML/HTML/CSS、JSON 与 JPEG/TIFF 一样，不能在请求里整文件解析，�
 
 from __future__ import annotations
 
+import time
+
 from app.services import bytes_view
 from app.structure.model import NodeKind, StructureNode
 
@@ -27,10 +29,12 @@ VALUE_MAX_CHARS = 200_000
 PREVIEW_MAX_BYTES = PREVIEW_CHARS * 4
 VALUE_MAX_BYTES = VALUE_MAX_CHARS * 4
 
-# 字节节点的 hexdump 预览字节数（每个字节约 4 个字符）
-HEX_PREVIEW_BYTES = 64
-# 字节节点按需取完整值时的字节上限：hexdump 每字节约 4 字符，与字符上限对齐
-HEX_VALUE_MAX_BYTES = VALUE_MAX_CHARS // 4
+# 字节节点的 hexdump 预览字节数：统一在 1K 处截断，超出部分既不返回也不渲染
+HEX_PREVIEW_BYTES = 1024
+# 预览超出上限时节点描述里的提示（真实总长度另由描述前缀给出）
+HEX_PREVIEW_NOTE = "仅显示前 1K"
+# 字节节点按需取值同样夹在 1K 内：结构树的字节展示口径与预览一致
+HEX_VALUE_MAX_BYTES = HEX_PREVIEW_BYTES
 
 # 首屏探测预算：单个子项跳过超过该时长就放弃取长度，把大值交给「加载更多」
 PROBE_SECONDS = 0.08
@@ -46,6 +50,26 @@ class LazyStructureError(ValueError):
 
 class ScanTimeout(Exception):
     """探测预算耗尽：超大子项不做完整扫描。"""
+
+
+class ProbeDeadline:
+    """单个子项的探测预算：请求方在每次取子项前刷新，扫描侧据此放弃。"""
+
+    def __init__(self) -> None:
+        self.at: float | None = None
+
+    def due(self) -> bool:
+        return self.at is not None and time.perf_counter() > self.at
+
+
+def paced(source, deadline: ProbeDeadline, total_deadline: float):
+    """在每次取子项前刷新单子项预算，让扫描侧能及时放弃。"""
+    while True:
+        deadline.at = min(time.perf_counter() + PROBE_SECONDS, total_deadline)
+        item = next(source, None)
+        if item is None:
+            return
+        yield item
 
 
 def parse_indices(pointer: str) -> list[int]:
@@ -86,6 +110,18 @@ def value_text(text: str) -> tuple[str, bool]:
     if len(text) <= VALUE_MAX_CHARS:
         return text, False
     return text[:VALUE_MAX_CHARS], True
+
+
+def hex_descriptor(length: int, description: str | None = None) -> tuple[str, bool]:
+    """字节节点的描述与截断标记。
+
+    hexdump 统一在 1K 处截断：超出部分既不返回也不渲染，描述里保留真实总长度
+    并补「仅显示前 1K」，避免误以为数据只有这么长。
+    """
+    text = description or f"{length} B"
+    if length > HEX_PREVIEW_BYTES:
+        return f"{text}（{HEX_PREVIEW_NOTE}）", True
+    return text, False
 
 
 def make_node(

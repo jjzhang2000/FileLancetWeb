@@ -205,9 +205,10 @@ class BinaryFallbackTest(unittest.TestCase):
             )
             self.assertEqual(spec.id, "binary")
 
-    def test_png_extension_keeps_image_format(self):
+    def test_png_extension_matches_png_format(self):
         spec = registry.match("photo.png", "image/png", "image/png")
-        self.assertEqual(spec.id, "image")
+        self.assertEqual(spec.id, "png")
+        self.assertIsNotNone(spec.paged_builder)
 
     def test_text_html_still_uses_structure(self):
         with tempfile.TemporaryDirectory() as tmp:

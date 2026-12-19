@@ -143,18 +143,19 @@ def _read_be16(data, offset: int) -> int:
 def _data_descriptor(
     data, label: str, start: int, end: int, description: str | None = None
 ) -> dict:
-    """字节节点描述符：带 hexdump 预览与按需取值区间。"""
+    """字节节点描述符：统一 hexdump 预览 + 按需取值区间（预览上限 1K）。"""
     length = max(0, end - start)
+    text, truncated = lazy_common.hex_descriptor(length, description)
     return {
         "type": "data",
         "label": label,
         "start": start,
         "end": end,
-        "description": description or f"{length} B",
+        "description": text,
         "preview": bytes_view.format_range(
             data, start, length, lazy_common.HEX_PREVIEW_BYTES
         ),
-        "truncated": length > lazy_common.HEX_PREVIEW_BYTES,
+        "truncated": truncated,
         "value": ("hex", start, end),
     }
 
