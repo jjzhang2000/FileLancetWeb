@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileDropZone } from "@/components/FileDropZone";
-import { FileBaseProps, FileExifProps } from "@/components/FileProperties";
+import { FileProps } from "@/components/FileProperties";
 import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
 import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
@@ -103,11 +103,11 @@ export function MainPage() {
     const measure = () => {
       const root = rulerRef.current;
       if (!root) return;
-      const table = root.querySelector("table");
+      const rows = root.firstElementChild as HTMLElement | null;
       const toolbar = root.lastElementChild as HTMLElement | null;
-      if (!table || !toolbar) return;
+      if (!rows || !toolbar) return;
       setContentHeight(
-        Math.ceil(table.getBoundingClientRect().height) +
+        Math.ceil(rows.getBoundingClientRect().height) +
           Math.ceil(toolbar.getBoundingClientRect().height) +
           2
       );
@@ -239,8 +239,18 @@ export function MainPage() {
           getFileMeta(response.id),
           getFileAnalysis(response.id),
         ]);
+        // EXIF 与基础属性同批提交，属性区一次成型，避免拖拽框二次长高
+        let exif: ExifEntry[] = [];
+        if (result.preview === "image") {
+          try {
+            exif = (await getFileExif(response.id)).entries;
+          } catch {
+            exif = [];
+          }
+        }
         setFileInfo(meta);
         setAnalysis(result);
+        setExifEntries(exif);
         setActiveTab(buildTabs(result)[0] ?? null);
 
         if (result.structure_kind === "list") {
@@ -249,17 +259,6 @@ export function MainPage() {
           // 首屏只等第一页，统计结果稍后异步补上
           await loadTextPage(response.id, encoding, 1);
           void loadStats(response.id, encoding);
-        }
-
-        if (result.preview === "image") {
-          try {
-            const exifData = await getFileExif(response.id);
-            setExifEntries(exifData.entries);
-          } catch {
-            setExifEntries([]);
-          }
-        } else {
-          setExifEntries([]);
         }
       } catch {
         setFileInfo({
@@ -447,25 +446,22 @@ export function MainPage() {
     };
   }, [activeTab, fileInfo, currentEncoding, fullContent]);
 
-  // 拖拽框（含基础属性）与图片 EXIF 属性框
+  // 拖拽框：右侧属性区按类别（基础 → 图片 → EXIF → 其他）单列展示
   const filePanel = (
-    <>
-      <FileDropZone
-        onFileLoaded={handleFileLoaded}
-        details={
-          fileInfo ? (
-            <FileBaseProps
-              info={fileInfo}
-              lines={analysis?.structure_kind === "list" ? txtLines : undefined}
-              chars={analysis?.structure_kind === "list" ? txtChars : undefined}
-            />
-          ) : null
-        }
-      />
-      {analysis?.preview === "image" && exifEntries.length > 0 && (
-        <FileExifProps exifEntries={exifEntries} />
-      )}
-    </>
+    <FileDropZone
+      onFileLoaded={handleFileLoaded}
+      details={
+        fileInfo ? (
+          <FileProps
+            key={fileInfo.id}
+            info={fileInfo}
+            lines={analysis?.structure_kind === "list" ? txtLines : undefined}
+            chars={analysis?.structure_kind === "list" ? txtChars : undefined}
+            exifEntries={exifEntries}
+          />
+        ) : null
+      }
+    />
   );
 
   // 预览框：仅在有文件且分析结果就绪后整块出现；内容区高度由 Hex 行高推导，
@@ -622,15 +618,14 @@ export function MainPage() {
           className="pointer-events-none invisible absolute -left-[9999px] top-0"
         >
           <div className="font-mono text-sm">
-            <table className="border-collapse">
-              <tbody>
-                {Array.from({ length: HEX_ROWS_PER_PAGE }, (_, index) => (
-                  <tr key={index}>
-                    <td className="py-0.5">00</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {Array.from({ length: HEX_ROWS_PER_PAGE }, (_, index) => (
+              <div
+                key={index}
+                className="whitespace-pre py-0.5 pl-1.5 pr-4"
+              >
+                00000000  00 00 00 00 00 00 00 00 - 00 00 00 00 00 00 00 00  | ................{" "}
+              </div>
+            ))}
           </div>
           <div className="flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
             <Button size="icon-xs" variant="ghost">

@@ -49,6 +49,8 @@ export interface HexData {
   total_size: number;
   bytes: number[];
   ascii: string;
+  /** 统一格式的 hexdump 文本（与结构树字节节点预览共用同一实现） */
+  dump: string;
 }
 
 /** 文本统计 */

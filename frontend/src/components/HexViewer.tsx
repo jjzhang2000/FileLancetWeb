@@ -44,13 +44,11 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
   // 始终渲染满一页的行数：末页不足或数据未就绪时用空行补齐。
   // 加载态与翻页态行数一致，卡片高度不随数据到达/翻页变化，
   // 否则同排的拖拽框会因页面高度短暂变矮（滚动条出现/消失）而横向抖动。
-  const rows: (number | null)[][] = [];
-  for (let i = 0; i < PAGE_SIZE; i += BYTES_PER_ROW) {
-    const row: (number | null)[] = hexData
-      ? hexData.bytes.slice(i, i + BYTES_PER_ROW)
-      : [];
-    while (row.length < BYTES_PER_ROW) row.push(null);
-    rows.push(row);
+  // 行文本由后端 bytes_view.format_hexdump 统一格式化（与结构树字节节点预览同一实现）。
+  const lines = hexData ? hexData.dump.split("\n") : [];
+  const rows: (string | null)[] = [];
+  for (let i = 0; i < HEX_ROWS_PER_PAGE; i += 1) {
+    rows.push(lines[i] ?? null);
   }
 
   const canPrev = hexData !== null && offset > 0;
@@ -67,49 +65,17 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
 
   return (
     <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel overflow-hidden">
-      {/* Hex 表格 */}
+      {/* Hex 表格：整行文本由后端统一格式化，列宽与结构树字节节点预览一致 */}
       <div className="flex-1 min-h-0 overflow-auto font-mono text-sm">
-        <table className="w-full border-collapse">
-          <tbody>
-            {rows.map((row, rowIdx) => (
-              <tr key={rowIdx} className="hover:bg-muted/30">
-                <td className="text-faint select-none pl-1.5 pr-4 py-0.5 border-r whitespace-nowrap bg-muted/40 text-right">
-                  {hexData
-                    ? (offset + rowIdx * BYTES_PER_ROW)
-                        .toString(16)
-                        .padStart(8, "0")
-                    : "\u00A0"}
-                </td>
-                <td className="pl-4 pr-1.5 py-0.5 whitespace-nowrap">
-                  {row.map((b, j) => (
-                    <span key={j}>
-                      {j > 0 && j % 8 === 0 ? " - " : " "}
-                      <span
-                        className={
-                          b === null
-                            ? "text-muted-foreground/30"
-                            : "text-foreground"
-                        }
-                      >
-                        {/* 占位行用不换行空格撑出行高，保证加载态与数据态卡片等高 */}
-                        {b === null ? "\u00A0\u00A0" : b.toString(16).padStart(2, "0")}
-                      </span>
-                    </span>
-                  ))}
-                </td>
-                <td className="pl-1.5 pr-1.5 py-0.5 border-l text-muted-foreground">
-                  {row.map((b) =>
-                    b === null
-                      ? "\u00A0"
-                      : b >= 32 && b <= 126
-                        ? String.fromCharCode(b)
-                        : "."
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {rows.map((line, rowIdx) => (
+          <div
+            key={rowIdx}
+            className="whitespace-pre py-0.5 pl-1.5 pr-4 hover:bg-muted/30"
+          >
+            {/* 占位行用不换行空格撑出行高，保证加载态与数据态卡片等高 */}
+            {line ?? "\u00A0"}
+          </div>
+        ))}
       </div>
 
       {/* 地址与分页控制（固定在 Hex 框底部） */}

@@ -1,4 +1,11 @@
-import { useCallback, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { MAX_UPLOAD_BYTES, uploadFile } from "@/services/api";
 import type { FileUploadResponse } from "@/types";
@@ -13,6 +20,21 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 空白态高度作为下限：有属性内容时框高随内容收缩，但不会比没上传文件时更矮
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [emptyHeight, setEmptyHeight] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (details) return;
+    const measure = () => {
+      const el = boxRef.current;
+      if (el) setEmptyHeight(Math.ceil(el.getBoundingClientRect().height));
+    };
+    measure();
+    // 字体加载完成后空白态高度可能变化，需要重新标定
+    void document.fonts?.ready.then(measure);
+  }, [details]);
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -86,6 +108,8 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
   return (
     <div className="space-y-4">
       <div
+        ref={boxRef}
+        style={emptyHeight === null ? undefined : { minHeight: emptyHeight }}
         className={`border-2 border-dashed rounded-2xl transition-colors ${
           isDragging
             ? "border-primary bg-accent"

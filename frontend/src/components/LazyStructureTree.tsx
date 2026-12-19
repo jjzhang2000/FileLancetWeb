@@ -59,6 +59,19 @@ const TYPE_LABELS: Record<string, string> = {
   ifd: "IFD",
   entry: "条目",
   data: "数据",
+  signature: "签名",
+  chunk: "块",
+  field: "字段",
+  color: "颜色",
+  crc: "CRC",
+  screen: "逻辑屏幕",
+  palette: "调色板",
+  image: "图像",
+  "image-data": "图像数据",
+  subblock: "子块",
+  extension: "扩展",
+  application: "应用扩展",
+  trailer: "结束符",
 };
 
 function indentFor(depth: number): number {
@@ -84,9 +97,9 @@ function nodeMeta(node: StructureNode): NodeMeta {
 }
 
 /**
- * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF 共用。
+ * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF 共用。
  * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
- * 字节节点（JPEG/TIFF 的 Data、Tag、Value）展示 hexdump 预览。
+ * 字节节点（JPEG/TIFF/PNG/GIF 的 Data、Tag、Value）展示 hexdump 预览。
  */
 export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -240,7 +253,7 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
             </div>
             {node.preview && (
               <pre
-                className="whitespace-pre-wrap break-all rounded bg-muted/40 px-2 py-1 text-muted-foreground"
+                className="whitespace-pre rounded bg-muted/40 px-2 py-1 text-muted-foreground"
                 style={{ marginLeft: indentFor(depth) + 16 }}
               >
                 {node.preview}
@@ -248,11 +261,16 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
             )}
             {isExpanded && value && (
               <pre
-                className="whitespace-pre-wrap break-all rounded bg-muted/40 px-2 py-1 text-muted-foreground"
+                className={`${
+                  node.preview ? "whitespace-pre" : "whitespace-pre-wrap break-all"
+                } rounded bg-muted/40 px-2 py-1 text-muted-foreground`}
                 style={{ marginLeft: indentFor(depth) + 16 }}
               >
                 {value.text}
-                {value.truncated && "\n…（已截断，仅显示前 200000 个字符）"}
+                {value.truncated &&
+                  (node.preview
+                    ? "\n…（仅显示前 1K）"
+                    : "\n…（已截断，仅显示前 200000 个字符）")}
               </pre>
             )}
             {isExpanded && meta.hasChildren && (

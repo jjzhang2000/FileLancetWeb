@@ -56,15 +56,73 @@ function PropTable({ items }: { items: PropItem[] }) {
   );
 }
 
-interface FileBasePropsProps {
+interface PropCategory {
+  key: string;
+  title: string;
+  items: PropItem[];
+}
+
+/** IFD 分组顺序；Image 是图片自身属性，Exif 及之后是拍摄参数与扩展信息 */
+const EXIF_IFD_ORDER = ["Image", "Exif", "GPS", "Interop"];
+
+/** IFD 名 → 类别标题：Image/Exif 用约定名，其余沿用「XX 属性」 */
+function ifdTitle(ifd: string): string {
+  if (ifd === "Image") return "图片属性";
+  if (ifd === "Exif") return "EXIF";
+  return `${ifd} 属性`;
+}
+
+/** 一个属性类别：标题 + 属性表；可折叠的类别标题带展开箭头 */
+function Category({
+  title,
+  items,
+  collapsed = false,
+  onToggle,
+}: {
+  title: string;
+  items: PropItem[];
+  collapsed?: boolean;
+  onToggle?: () => void;
+}) {
+  return (
+    <div className="py-2 first:pt-0 last:pb-0">
+      <button
+        className="flex items-center gap-1 w-full text-left text-foreground py-0.5"
+        onClick={onToggle}
+      >
+        {collapsed ? (
+          <ChevronRight className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronDown className="size-3.5 shrink-0" />
+        )}
+        <span className="text-xs font-medium">{title}</span>
+      </button>
+      {!collapsed && (
+        <div className="mt-0.5">
+          <PropTable items={items} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface FilePropsProps {
   info: FileInfo;
   lines?: number;
   chars?: number;
+  exifEntries?: ExifEntry[];
 }
 
-/** 基础属性：无标题行，直接嵌入拖拽框右侧 */
-export function FileBaseProps({ info, lines, chars }: FileBasePropsProps) {
-  const items = useMemo<PropItem[]>(() => {
+/** 属性区：拖拽框右栏内的单列分类属性，按 基础 → 图片 → EXIF → 其他 排列 */
+export function FileProps({
+  info,
+  lines,
+  chars,
+  exifEntries = [],
+}: FilePropsProps) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const baseItems = useMemo<PropItem[]>(() => {
     const result: PropItem[] = [
       { label: "文件名", value: info.filename },
       { label: "大小", value: formatSize(info.size) },
@@ -106,78 +164,50 @@ export function FileBaseProps({ info, lines, chars }: FileBasePropsProps) {
     return result;
   }, [info, lines, chars]);
 
-  return <PropTable items={items} />;
-}
-
-interface PropSection {
-  name: string;
-  items: PropItem[];
-}
-
-/** EXIF 属性：按 IFD 分组，可折叠 */
-export function FileExifProps({ exifEntries }: { exifEntries: ExifEntry[] }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-
-  const sections = useMemo<PropSection[]>(() => {
+  /** EXIF 按 IFD 分组，各自成为一个类别；无数据的 IFD 不出现 */
+  const exifCategories = useMemo<PropCategory[]>(() => {
     const groups = exifEntries.reduce<Record<string, ExifEntry[]>>((acc, e) => {
       if (!acc[e.ifd]) acc[e.ifd] = [];
       acc[e.ifd].push(e);
       return acc;
     }, {});
 
-    const order = ["Image", "Exif", "GPS", "Interop"];
-    const result: PropSection[] = [];
-    for (const ifd of order) {
-      const entries = groups[ifd];
-      if (entries) {
-        result.push({
-          name: `${ifd} 属性`,
-          items: entries.map((e) => ({ label: e.tag_name, value: e.value })),
-        });
-      }
+    const build = (ifd: string): PropCategory => ({
+      key: `ifd-${ifd}`,
+      title: ifdTitle(ifd),
+      items: groups[ifd].map((e) => ({ label: e.tag_name, value: e.value })),
+    });
+
+    const result: PropCategory[] = [];
+    for (const ifd of EXIF_IFD_ORDER) {
+      if (groups[ifd]) result.push(build(ifd));
     }
     // 其余未分类的 IFD
-    for (const [ifd, entries] of Object.entries(groups)) {
-      if (!order.includes(ifd)) {
-        result.push({
-          name: `${ifd} 属性`,
-          items: entries.map((e) => ({ label: e.tag_name, value: e.value })),
-        });
-      }
+    for (const ifd of Object.keys(groups)) {
+      if (!EXIF_IFD_ORDER.includes(ifd)) result.push(build(ifd));
     }
     return result;
   }, [exifEntries]);
 
-  const toggle = (name: string) =>
-    setCollapsed((prev) => ({ ...prev, [name]: !prev[name] }));
+  const categories: PropCategory[] = [
+    { key: "base", title: "基础属性", items: baseItems },
+    ...exifCategories,
+  ];
 
-  if (sections.length === 0) return null;
+  const toggle = (key: string) =>
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
 
   return (
-    <div className="border border-border rounded-2xl bg-card shadow-panel p-4 max-h-[50vh] overflow-y-auto">
-      {sections.map((section) => {
-        const isCollapsed = collapsed[section.name] ?? false;
-        return (
-          <div key={section.name} className="mb-2 last:mb-0">
-            <button
-              className="flex items-center gap-1 w-full text-left hover:text-foreground text-muted-foreground transition-colors py-0.5"
-              onClick={() => toggle(section.name)}
-            >
-              {isCollapsed ? (
-                <ChevronRight className="size-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="size-3.5 shrink-0" />
-              )}
-              <span className="text-xs font-medium">{section.name}</span>
-            </button>
-            {!isCollapsed && (
-              <div className="ml-4 mt-0.5">
-                <PropTable items={section.items} />
-              </div>
-            )}
-          </div>
-        );
-      })}
+    <div className="flex flex-col">
+      {categories.map((category) => (
+        <Category
+          key={category.key}
+          title={category.title}
+          items={category.items}
+          collapsed={collapsed[category.key] ?? false}
+          onToggle={() => toggle(category.key)}
+        />
+      ))}
     </div>
   );
 }

@@ -2,6 +2,8 @@
 
 ### 图片
 - JPG / JPEG
+- PNG
+- GIF
 
 ### 结构化文本
 - MD / JSON / XML / HTML / CSS
