@@ -15,7 +15,7 @@
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF 统一按节点路径定位、子项分页与按需取完整值 |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF 统一按节点路径定位、子项分页与按需取完整值 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
@@ -69,9 +69,9 @@
 |---|---|
 | `mapped(file_path)` | 以只读 mmap 访问文件字节，避免整文件读入内存 |
 | `read_range(file_path, offset, length)` | 读取字节区间 |
-| `read_hex(file_path, offset, length)` | 按偏移量和长度读取字节，返回原始字节和 ASCII 对照 |
-| `format_hexdump(data, columns)` | 统一的「十六进制 \|ASCII\|」紧凑格式 |
-| `format_range(data, offset, length, limit)` | 区间 hexdump 预览，超长以省略号结尾 |
+| `read_hex(file_path, offset, length)` | 按偏移量和长度读取字节，返回原始字节、ASCII 对照与统一格式的 `dump` 文本 |
+| `format_hexdump(data, offset)` | 唯一的 hexdump 实现：地址列 + 每行 16 字节（前 8/后 8 用 `-` 分隔）+ `\|` 起的 ASCII 列，Hex 视图与结构树字节节点共用 |
+| `format_range(data, offset, length, limit)` | 区间 hexdump 预览（地址取绝对偏移），超长以省略号结尾 |
 | `compute_hashes(file_path)` | 计算 MD5 和 SHA256 哈希值 |
 
 #### 2.1.4 `image_service.py` / `exif_tags.py` — 图片属性
@@ -90,6 +90,8 @@
 | `registry.py` | 格式注册表：以结构种类（tree/list/bytes）描述各格式的分析与展示能力；`paged_builder` 表示按节点路径分页构建的惰性适配器；`signatures` 提供结构格式的文件头签名（扩展名与内容不符时不给结构能力）；图片族内容检测优先于扩展名 |
 | `adapters/jpeg.py` | JPEG → tree（惰性）：段/扫描 → 头部与压缩数据，EXIF 段复用 TIFF 适配器 |
 | `adapters/tiff.py` | TIFF/IFD → tree（惰性）：IFD、条目、Tag/Value 字节节点；被 JPEG 的 APP1 复用，也独立服务 `.tif/.tiff` |
+| `adapters/png.py` | PNG → tree（惰性）：签名 + 块表，IHDR 字段、PLTE 颜色项、连续 IDAT 聚合、tEXt/zTXt/iTXt 文本取值 |
+| `adapters/gif.py` | GIF → tree（惰性）：文件头、逻辑屏幕、全局/局部调色板、逐块图像与图像数据子块、扩展（含 NETSCAPE 循环次数） |
 | `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
 | `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造与描述符转换 |
 | `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错 |
@@ -102,9 +104,11 @@ XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码�
 JSON 在注册表里仍是 `list`（源文按行分页、编码可切换），同时提供 `paged_builder`，
 因此前端会同时出现「源文」与「结构」两个标签页；结构结果本身 `kind=tree`。
 
-JPEG / TIFF 是二进制格式，注册表里是 `tree` + `paged_builder`（不被当作源文解码），
-只出现「结构 + 预览 + Hex」；两者的 `signatures` 用于内容校验，`.jpg` 里装 PNG
-时不会亮出结构标签页，而是回退到图片字节视图。
+JPEG / TIFF / PNG / GIF 是二进制格式，注册表里是 `tree` + `paged_builder`（不被当作
+源文解码），只出现「结构 + 预览 + Hex」；四者的 `signatures` 用于内容校验，
+`.jpg` 里装 PNG 时不会亮出结构标签页，而是回退到图片字节视图。图片族的内容检测
+优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，JPEG 内容命名成 `.png` / `.gif`
+时按 JPEG 解析。
 
 #### 2.1.6 `analysis_service.py` — 分析入口
 
@@ -159,10 +163,10 @@ App
 | `EncodingSelector` | 下拉选择编码；切换时请求后端以新编码重新解码 |
 | `TextPreview` | 等宽字体源文分页预览，固定 400px 高度；只渲染当前页，翻页与搜索定位按需加载 |
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
-| `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
+| `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
-| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；字节节点展示 hexdump 预览，节点类型按中文展示 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；字节节点展示统一的 hexdump 预览（1K 上限，超出标注真实长度与「仅显示前 1K」），节点类型按中文展示 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -249,11 +253,14 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
   4. ascii = 每个字节映射为可打印字符:
        - 32 <= b <= 126 → chr(b)
        - 否则 → '.'
-  5. 返回 { offset, bytes, ascii }
+  5. 返回 { offset, bytes, ascii, dump }（dump 由 format_hexdump 统一生成）
 
-Hex 视图布局:
-  地址(8位)  十六进制(16字节每组)  ASCII
-  00000000   48 65 6C 6C 6F 20 57 6F 72 6C 64 21 0A 00 FF 00   Hello World!....
+Hex 视图 / 结构树字节节点共用的行格式（唯一实现：bytes_view.format_hexdump）:
+  00000000  89 50 4E 47 0D 0A 1A 0A - 00 00 00 0D 49 48 44 52  | .PNG........IHDR
+  - 地址列 8 位十六进制（小写），取文件绝对偏移；
+  - 每行 16 字节，大写十六进制；第 8、9 字节之间用「 - 」分隔，其余用一个空格；
+  - ASCII 列以「|」起、左右各留一个空格，行末不再加闭合的「|」；不可打印字节显示「.」；
+  - 末行不足 16 字节时按空位补齐，列宽与对齐不变。
   每页 ROWS_PER_PAGE=16 行, 每行 BYTES_PER_ROW=16 字节, PAGE_SIZE=256 字节
 ```
 
@@ -337,7 +344,7 @@ CSS:
     深层嵌套与超长值都不产生横向滚动条。
 ```
 
-### 3.8 JPEG / TIFF 惰性结构
+### 3.8 JPEG / TIFF / PNG / GIF 惰性结构
 
 ```
 JPEG（adapters/jpeg.py，与 JSON/XML/CSS 同一套 path/offset/limit/value 契约）:
@@ -351,7 +358,11 @@ JPEG（adapters/jpeg.py，与 JSON/XML/CSS 同一套 path/offset/limit/value 契
   4. 容错：段头不足、段长非法、段长超过文件末尾都照常产出节点并标 truncated，
      不抛 IndexError；内容缺少 SOI 时抛 LazyStructureError，路由转成可读 400；
   5. 取值：COM 注释为文本值（预览超 200 字符即标 truncated，value=1 取全文），
-     字节节点（Data/Tag/Value）为 hexdump 值（按字节上限截断）。
+     字节节点（Data/Tag/Value）为统一 hexdump 值（按 1K 上限截断）。
+
+所有格式的字节节点（Data / CRC / 子块 / Tag/Value / 字段）统一走
+bytes_view.format_hexdump：预览与取值都夹在 1K（1024 字节）内，超出部分不返回、
+不渲染；节点描述保留真实总长度并补「仅显示前 1K」，预览末行以「 …」收尾。
 
 TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
   1. 上下文带硬边界 [base, base+length)：IFD 偏移、值偏移都夹在段内，
@@ -360,6 +371,32 @@ TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
   3. 条目描述带标签名、类型 × 个数、值预览；超出 8 个元素或 200 字符标 truncated，
      value=1 按完整值格式取回（受 VALUE_MAX_CHARS 约束）；
   4. 前端类型列按「头部 / IFD / 条目 / 数据」中文展示，与 XML/CSS 一致。
+
+PNG（adapters/png.py，与 JPEG 同一套 path/offset/limit/value 契约）:
+  1. 先校验 8 字节签名（89 50 4E 47 0D 0A 1A 0A），不符直接抛 LazyStructureError；
+  2. 块表逐块产出一层子项：Signature → IHDR → PLTE → … → IEND，每块给出名称、
+     长度与字节区间，默认一页 100 项，超出按 offset/limit 分页；
+  3. IHDR → 宽度/高度/位深/颜色类型/压缩/滤波/隔行 7 个字段；
+     PLTE → 颜色项（#RRGGBB）；
+     连续 IDAT 聚合成一个节点（块数与总字节数），展开后逐个列出，再展开到 Data/CRC；
+     tEXt/zTXt/iTXt 在描述里给出文本预览，value=1 按块内格式解压取全文；
+     tIME/gAMA/cHRM/iCCP/sRGB/pHYs 按名称与长度列出，其余块只给长度；
+  4. CRC 只做可选校验：数据量超过 256KB 或探测预算耗尽时跳过，校验失败仅写入
+     描述（「CRC 错误」），不拒绝解析；
+  5. 容错：块头不足、块长超过文件末尾、CRC 缺失都照常产出节点并标 truncated，
+     不抛 IndexError；IDAT 块过多超出预算时停止聚合并把长度标为未知。
+
+GIF（adapters/gif.py）:
+  1. 文件头必须是 GIF87a / GIF89a，否则抛 LazyStructureError；
+  2. 层级：Header → Logical Screen Descriptor → Global Color Table →
+     Graphic Control / Comment / Plain Text / Application 扩展 →
+     逐块 Image（→ Local Color Table + Image Data）→ Trailer；
+  3. Image Data 聚合子块：描述里给出 LZW 最小码长、子块数与总字节数，展开后逐个
+     列出子块（长度字节 + 数据）；
+  4. 应用扩展解析标识与校验码（如 NETSCAPE2.0），并从 0x01 子块读出循环次数
+     （0 显示「循环 无限」）；注释扩展给出文本预览，value=1 取完整注释；
+  5. 容错：LSD/调色板/子块越过文件末尾、缺少结束符时标 truncated 并停止后续解析，
+     子块扫描超过单子项预算时长度标为未知。
 ```
 
 ---
@@ -379,7 +416,7 @@ FileLancetWeb/
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树）
-│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF：懒加载 / 分页 / 完整值 / 偏移列）
+│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF：懒加载 / 分页 / 完整值 / 偏移列）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
@@ -416,6 +453,8 @@ FileLancetWeb/
 │   │   │   └── adapters/
 │   │   │       ├── jpeg.py         # JPEG 段/扫描惰性结构（含 EXIF 段）
 │   │   │       ├── tiff.py         # TIFF/IFD 惰性结构（也被 JPEG 的 APP1 复用）
+│   │   │       ├── png.py          # PNG 块表惰性结构（IHDR/PLTE/IDAT 聚合/文本块）
+│   │   │       ├── gif.py          # GIF 块惰性结构（调色板/图像子块/扩展）
 │   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
 │   │   │       ├── lazy_common.py  # 惰性适配器共享件（路径/预览/取值上限）
 │   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
