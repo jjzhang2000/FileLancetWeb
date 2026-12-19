@@ -15,7 +15,7 @@
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON 支持按 JSON Pointer 定位节点、子项分页与按需取完整值 |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS 支持按节点路径定位、子项分页与按需取完整值 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
@@ -40,6 +40,18 @@
 | `get_file_path(id)` | 根据 ID 获取文件路径 |
 | `get_file_info(id)` | 获取文件基本信息（名称、大小、MIME） |
 | `cleanup()` | 清理临时目录中的过期文件 |
+
+内容检测（`_detect_type_info` / `_detect_mime`）规则：
+
+- `mime_type` 按扩展名推导；`mime_type_detected` 按文件头检测，二者独立比较。
+- 文件头检测顺序：`filetype` 已知签名 → UTF-8 BOM → UTF-16LE/BE BOM →
+  无 BOM UTF-16 的 NUL 分布特征（零字节占比 ≥20% 且集中在奇数/偶数位）→ 严格 UTF-8。
+- 解码成功后再做结构化嗅探：先剥掉开头的 U+FEFF，完整文件按 `json.loads` /
+  `ElementTree.fromstring` 判定 JSON / XML，超过嗅探窗口的文件按起始字符与结构特征判定。
+- 无法解码但控制字符占比低于 2%（如 GBK / Big5）仍归为 `text/plain`，避免误报二进制。
+- 其余非空文件归为 `application/octet-stream`（明确二进制）；空文件为 `null`。
+- `mime_mismatch` 只在文本族与二进制族之间比较；文本类扩展名遇到二进制内容、
+  或非空但无法归类的内容时置为 `true`，空文件不告警。
 
 #### 2.1.2 `text_service.py` — 列表结构（文本行）
 
@@ -79,6 +91,13 @@
 | `adapters/jpeg.py` | JPEG 段结构 → tree；字节区间 → bytes；EXIF 段复用 TIFF 适配器 |
 | `adapters/tiff.py` | TIFF/IFD 内部结构 → tree（IFD、条目、Tag/Value 字节节点） |
 | `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
+| `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造 |
+| `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错 |
+| `adapters/css_tree.py` | CSS → tree（惰性）：样式表 → 规则块/@规则 → 声明，支持嵌套规则 |
+
+XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码可切换），同时提供
+`paged_builder`，因此前端会出现「结构 + 源文 + Hex」三个标签页；结构结果本身
+`kind=tree`。
 
 JSON 在注册表里仍是 `list`（源文按行分页、编码可切换），同时提供 `paged_builder`，
 因此前端会同时出现「源文」与「结构」两个标签页；结构结果本身 `kind=tree`。
@@ -122,7 +141,8 @@ App
     │   ├── 预览Tab          → MarkdownPreview # Markdown 渲染（preview=markdown）
     │   ├── 预览Tab          → ImageViewer     # 图片预览（preview=image）
     │   ├── 结构Tab          → StructureView   # 统一节点模型的结构树
-    │   │       └── JsonStructureTree          # JSON：按节点懒加载的结构树
+    │   │       └── LazyStructureTree          # JSON/XML/HTML/CSS：按节点懒加载的结构树
+    │   │       └── StructureTree              # 其余格式：一次性返回的通用结构树
     │   └── 字节Tab          → HexViewer       # 字节序列：Hex 分页视图（固定最后，兜底）
     └── SiteIntro            # 网站简介（底部about框，MarkdownBody 渲染）
 ```
@@ -138,9 +158,9 @@ App
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
-| `StructureView` | 请求 `/structure`，渲染规范链接与结构树；`format=json` 时改用 `JsonStructureTree`。在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
+| `StructureView` | 请求 `/structure`，渲染规范链接与结构树；`format` 属于 json/xml/html/css 时改用 `LazyStructureTree`。在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
 | `StructureTree` | 通用结构树：渲染统一节点模型，字节节点展示 hexdump 预览 |
-| `JsonStructureTree` | JSON 结构树：名称/索引、类型、大小、值四列；展开节点与「加载更多」按需请求，长字符串展开取完整值 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS 共用）：名称/索引、类型、大小、值四列；展开节点与「加载更多」按需请求，长值展开取完整值；节点类型按中文展示 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -168,9 +188,13 @@ preview == "image"        → 预览
 Hex（bytes）              → 对所有文件常驻，固定最后作为兜底
 
 单 tab 时不渲染标签栏（如纯二进制文件直接显示 Hex）。
-JSON：源文 + 结构 + Hex，默认停在结构（结构固定最左）。
+JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构（结构固定最左）。
 JPEG：结构 + 预览 + Hex，默认停在结构。
 Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保持原样。
+
+内容检测为 `application/octet-stream` 时，注册表在匹配扩展名之前直接返回
+`binary`（bytes），因此即使扩展名是 `.html`/`.json`，也不会生成结构或源文
+标签：只保留 Hex，默认即 Hex 兜底，不对二进制做文本解码。
 ```
 
 ---
@@ -191,6 +215,9 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
 特殊情况处理:
   - 纯 ASCII 文本: chardet 可能返回 None → 默认 UTF-8
   - 空文件: 直接返回 UTF-8
+  - 指定编码无法解码（如对无 BOM 文件选 UTF-16）: 不抛 500，转换为带原因的
+    ValueError，由路由返回 400「无法按 xxx 解码该文件，请切换其他编码后重试」
+  - 有 BOM 的 UTF-8 / UTF-16 文件由 chardet 识别为 UTF-8-SIG / UTF-16 / UTF-16LE / UTF-16BE
 ```
 
 ### 3.2 文本统计
@@ -273,6 +300,38 @@ SiteIntro（/about.md 简介）  ─┘
 
 ---
 
+### 3.7 XML / HTML / CSS 惰性结构
+
+三者共用同一套契约（`path` / `offset` / `limit` / `value`），路径统一为
+「从根开始的子项序号」（`/0/2/1`），与 JSON Pointer 的转义规则一致。
+
+```
+XML / HTML:
+  1. mmap 只读映射，字节级找 '<'，解析起始/结束/注释/CDATA/DOCTYPE/处理指令；
+  2. 元素的直接子项 = 属性（名称/值）在前，内容（文本/注释/子元素）在后；
+  3. 定位某元素时只需跳过前面的兄弟，命中层不再预先计算区间；
+  4. 单个子元素扫描超过 80ms 预算即放弃长度（显示「—」），但保留内容起点，
+     仍可继续向下展开，因此超大文档任意层都能点开；
+  5. 容错（HTML）：标签名忽略大小写、空元素不参与嵌套、script/style 内部按
+     原始文本处理、p/li/td 等可选闭合标签遇同名兄弟或块级元素即隐式闭合、
+     EOF 未闭合时内容延伸到文件末尾、多余的闭合标签直接跳过。
+
+CSS:
+  1. 逐字节扫描，跳过注释、字符串与括号（url(...) 里的 ';' 不当作分隔符）；
+  2. 样式表 → 规则块（选择器）/ @media 等 at-rule → 声明（属性/值）；
+  3. 块内声明与嵌套规则按出现顺序混合列出，支持 CSS Nesting（&:hover 等）；
+  4. 选择器/属性名把内部换行压成单空格，避免长选择器撑破单行展示。
+
+前端统一由 LazyStructureTree 渲染：
+  - 首屏只渲染第一页；点开节点才请求该路径的下一层；
+  - 页满时显示「加载更多…」，按 next_offset 追加；
+  - 长值（truncated）点开后才请求完整值，用等宽 pre 换行展示；
+  - 缩进按层递增但最多 8 层（每层 12px），列宽用 flex + truncate/break-all，
+    深层嵌套与超长值都不产生横向滚动条。
+```
+
+---
+
 ## 四、项目结构
 
 ```
@@ -289,7 +348,7 @@ FileLancetWeb/
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 结构树）
 │   │   │   ├── StructureTree.tsx    # 通用结构树渲染
-│   │   │   ├── JsonStructureTree.tsx # JSON 结构树（懒加载 / 分页 / 完整值）
+│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS：懒加载 / 分页 / 完整值）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
@@ -326,7 +385,10 @@ FileLancetWeb/
 │   │   │   └── adapters/
 │   │   │       ├── jpeg.py         # JPEG 段结构
 │   │   │       ├── tiff.py         # TIFF/IFD 内部结构
-│   │   │       └── json_tree.py    # JSON 惰性结构（按路径分页）
+│   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
+│   │   │       ├── lazy_common.py  # 惰性适配器共享件（路径/预览/取值上限）
+│   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
+│   │   │       └── css_tree.py     # CSS 惰性结构
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
 │   ├── tests/                   # 后端单元测试（unittest）

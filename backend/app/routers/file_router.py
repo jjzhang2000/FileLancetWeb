@@ -165,6 +165,8 @@ def get_text(
         raise HTTPException(status_code=404, detail=str(e))
     except LookupError:
         raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/file/{file_id}/text/full")
@@ -178,6 +180,8 @@ def get_full_text(file_id: str, encoding: str = "utf-8"):
         raise HTTPException(status_code=404, detail=str(e))
     except LookupError:
         raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/file/{file_id}/hex")
@@ -200,6 +204,10 @@ def get_stats(file_id: str, encoding: str = "utf-8"):
         return TextStats(**result)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except LookupError:
+        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/file/{file_id}/search")

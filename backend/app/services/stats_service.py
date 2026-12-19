@@ -18,10 +18,9 @@ def _read() -> dict:
 
 
 def _write(data: dict) -> None:
+    # 就地覆盖：计数每次 +1 都写盘，用“临时文件 + replace”会让旧文件被反复删除
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = _STATS_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(_STATS_FILE)
+    _STATS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _get_count(data: dict) -> int:

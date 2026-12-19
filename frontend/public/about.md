@@ -4,7 +4,7 @@
 - JPG / JPEG
 
 ### 结构化文本
-- MD / JSON / XML / HTML / CSS / JS
+- MD / JSON / XML / HTML / CSS
 
 ### 纯文本
 - TXT

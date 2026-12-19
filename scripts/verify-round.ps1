@@ -1,0 +1,88 @@
+﻿<#
+.SYNOPSIS
+    一轮内跑完后端单测、前端构建（可选 E2E），并报告本轮新增的回收站条目。
+
+.DESCRIPTION
+    存在的意义是把原本需要多次 powershell.exe 启动的探测合并到同一个进程：
+    每次 powershell.exe 启动都会在 %TEMP% 生成 1-2 个 __PSScriptPolicyTest_*，
+    沙箱内这些文件会变成回收站条目。
+    同时把 TMP/TEMP/PLAYWRIGHT_BROWSERS_PATH 统一指到项目 .tmp，避免脚本把临时
+    文件写到项目之外。
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-round.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-round.ps1 -WithE2E -MaxDelta 250
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipTests,
+    [switch]$SkipBuild,
+    [switch]$WithE2E,
+    [int]$MaxDelta = 250
+)
+
+$ErrorActionPreference = 'Stop'
+
+$repo = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\')
+$tmpDir = Join-Path $repo '.tmp\tmp'
+New-Item -ItemType Directory -Force -Path $tmpDir, (Join-Path $repo '.tmp\shots') | Out-Null
+
+$env:TMP = $tmpDir
+$env:TEMP = $tmpDir
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $repo '.tmp\browsers'
+
+function Get-RecycleCount {
+    $shell = New-Object -ComObject Shell.Application
+    return @($shell.NameSpace(10).Items()).Count
+}
+
+function Invoke-Step {
+    param([string]$Title, [string]$WorkDir, [scriptblock]$Action)
+    Write-Output "--- $Title ---"
+    Push-Location $WorkDir
+    try { & $Action } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "$Title 失败（exit $LASTEXITCODE）" }
+}
+
+$before = Get-RecycleCount
+Write-Output "回收站基线：$before 条"
+
+if (-not $SkipTests) {
+    Invoke-Step '后端单测' (Join-Path $repo 'backend') { python -m unittest discover -s tests }
+}
+if (-not $SkipBuild) {
+    Invoke-Step '前端构建' (Join-Path $repo 'frontend') { npm run build }
+}
+
+$preview = $null
+try {
+    if ($WithE2E) {
+        Write-Output '--- E2E 冒烟（临时启动 vite preview）---'
+        $preview = Start-Process -FilePath 'node' `
+            -ArgumentList 'node_modules\vite\bin\vite.js', 'preview', '--port', '4173', '--strictPort' `
+            -WorkingDirectory (Join-Path $repo 'frontend') -PassThru -WindowStyle Hidden
+        $ready = $false
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            try {
+                $response = Invoke-WebRequest 'http://localhost:4173/filelancet/' -UseBasicParsing -TimeoutSec 3
+                if ($response.StatusCode -eq 200) { $ready = $true; break }
+            }
+            catch { }
+        }
+        if (-not $ready) { throw 'vite preview 未在 20 次探测内就绪' }
+        Invoke-Step 'E2E 冒烟' (Join-Path $repo 'frontend') { npm run e2e }
+    }
+}
+finally {
+    if ($preview -and -not $preview.HasExited) { Stop-Process -Id $preview.Id -Force -ErrorAction SilentlyContinue }
+}
+
+$after = Get-RecycleCount
+$delta = $after - $before
+Write-Output ''
+Write-Output "回收站：$before -> $after（本轮新增 $delta 条）"
+if ($delta -gt $MaxDelta) {
+    throw "本轮新增 $delta 条，超过上限 $MaxDelta。请检查是否有逐文件删除或重复的一次性生成。"
+}
+Write-Output "OK：本轮增量在 $MaxDelta 条以内（沙箱内运行时即为条目下限，沙箱外应接近 0）"

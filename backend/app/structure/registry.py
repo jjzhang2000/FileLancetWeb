@@ -5,10 +5,12 @@
 """
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from app.structure.adapters import jpeg, json_tree
+from app.services.file_service import mime_family
+from app.structure.adapters import css_tree, jpeg, json_tree, markup_tree
 from app.structure.model import (
     NodeKind,
     StructureNode,
@@ -101,6 +103,41 @@ JSON_FORMAT = FormatSpec(
     references=json_tree.JSON_REFERENCES,
 )
 
+# XML / HTML / CSS 都是文本（list，源文按行分页），结构由惰性适配器按节点展开。
+# 匹配顺序在 TEXT_FORMAT 之前：否则 text/css 会被 mime_prefixes 的 text/ 先截走。
+XML_FORMAT = FormatSpec(
+    id="xml",
+    label="XML 文档",
+    kind=NodeKind.LIST,
+    extensions=frozenset({
+        "xml", "xsl", "xslt", "svg", "xsd", "plist", "rss", "atom", "bpmn",
+    }),
+    mimes=frozenset({"application/xml", "text/xml", "image/svg+xml"}),
+    detected_mimes=frozenset({"application/xml"}),
+    paged_builder=partial(markup_tree.build_result, mode="xml"),
+    references=markup_tree.XML_REFERENCES,
+)
+
+HTML_FORMAT = FormatSpec(
+    id="html",
+    label="HTML 文档",
+    kind=NodeKind.LIST,
+    extensions=frozenset({"html", "htm", "xhtml"}),
+    mimes=frozenset({"text/html", "application/xhtml+xml"}),
+    paged_builder=partial(markup_tree.build_result, mode="html"),
+    references=markup_tree.HTML_REFERENCES,
+)
+
+CSS_FORMAT = FormatSpec(
+    id="css",
+    label="CSS 样式表",
+    kind=NodeKind.LIST,
+    extensions=frozenset({"css"}),
+    mimes=frozenset({"text/css"}),
+    paged_builder=css_tree.build_result,
+    references=css_tree.CSS_REFERENCES,
+)
+
 TEXT_FORMAT = FormatSpec(
     id="text",
     label="纯文本",
@@ -126,12 +163,27 @@ FORMATS: tuple[FormatSpec, ...] = (
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
     JSON_FORMAT,
+    XML_FORMAT,
+    HTML_FORMAT,
+    CSS_FORMAT,
     TEXT_FORMAT,
 )
 
 
 def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpec:
-    """按文件名与 MIME 判定格式，未命中任何格式时归入字节序列兜底。"""
+    """按文件名与 MIME 判定格式，未命中任何格式时归入字节序列兜底。
+
+    内容检测为二进制、而扩展名属于文本类时，不再信任扩展名，直接走字节兜底，
+    避免把二进制内容按 HTML/JSON 等文本格式解析出乱码结构（图片扩展名等
+    本身即二进制的格式不受影响）。
+    """
+    if (
+        mime_detected is not None
+        and mime_family(mime_detected) == "binary"
+        and mime_family(mime_type) == "text"
+    ):
+        return BINARY_FORMAT
+
     ext = Path(filename).suffix.lower().lstrip(".")
 
     for spec in FORMATS:

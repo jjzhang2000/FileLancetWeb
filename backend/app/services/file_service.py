@@ -120,6 +120,17 @@ def get_file_info(file_id: str) -> dict:
 # 内容检测时读取的最大字节数（只读开头一小段，不整文件入内存）
 SNIFF_BYTES = 8192
 
+# 内容检测的二进制兜底类型：能解码为文本时返回具体文本 MIME，否则返回该值。
+# 与「无法识别」（空文件返回 None）区分，便于判断扩展名与内容是否相符。
+BINARY_MIME = "application/octet-stream"
+
+# UTF-16 无 BOM 时的 NUL 分布判据：ASCII 为主的 UTF-16 文本约一半字节为 0
+_UTF16_NUL_RATIO = 0.2
+_UTF16_PARITY_RATIO = 0.8
+
+# 控制字符占比上限：超过即视为二进制；GBK 等非 UTF-8 文本仍低于该值
+_TEXT_CONTROL_RATIO = 0.02
+
 # 纯文本扩展名的固定推导类型。
 # mimetypes 会受平台与版本影响：.yaml/.toml/.jsonl 等未知扩展名退化为
 # application/octet-stream（原先直接短路，不参与类型比较），Windows 还会按注册表
@@ -187,44 +198,113 @@ def _detect_type_info(file_path: Path, filename: str) -> dict:
     """按扩展名和文件头分别推断类型，并标记两者是否不符。"""
     mime_type = _guess_mime(filename)
     mime_detected = _detect_mime(file_path)
+    size = file_path.stat().st_size
     return {
         "mime_type": mime_type,
         "mime_type_detected": mime_detected,
-        "mime_mismatch": _is_mime_mismatch(mime_type, mime_detected),
+        "mime_mismatch": _is_mime_mismatch(mime_type, mime_detected, size),
     }
 
 
 def _detect_mime(file_path: Path) -> str | None:
-    """读取文件头做内容级类型识别，只读开头一小段，不整文件入内存。"""
+    """读取文件头做内容级类型识别，只读开头一小段，不整文件入内存。
+
+    返回具体文本 MIME（text/plain、application/json、application/xml）表示文本；
+    返回 ``BINARY_MIME`` 表示明确判定为二进制；空文件返回 None。
+    """
     kind = filetype.guess(str(file_path))
     if kind is not None:
         return kind.mime
 
-    # filetype 不识别纯文本，用启发式兜底，便于发现「文本改成图片扩展名」这类伪装
     size = file_path.stat().st_size
+    if size == 0:
+        return None
     with file_path.open("rb") as f:
         head = f.read(SNIFF_BYTES)
-    if not head or b"\x00" in head:
+    if not head:
         return None
+
     complete = size <= len(head)
-    text = _decode_head(head, final=complete)
-    if text is None:
-        return None
-    return _sniff_text_mime(text, complete=complete)
+    text = _decode_text_head(head, final=complete)
+    if text is not None:
+        return _sniff_text_mime(text, complete=complete)
+    # 既不是合法 UTF-8 也没有 UTF-16 特征：按控制字符占比区分「其他编码的文本」（如 GBK）与二进制
+    if _looks_like_text_bytes(head):
+        return "text/plain"
+    return BINARY_MIME
 
 
-def _decode_head(head: bytes, final: bool) -> str | None:
-    """按 UTF-8 增量解码文件头；截断在多字节字符中间时忽略残尾。"""
-    decoder = codecs.getincrementaldecoder("utf-8")()
+def _decode_text_head(head: bytes, final: bool) -> str | None:
+    """解码文件头：优先按 BOM，其次按 NUL 分布识别无 BOM 的 UTF-16，最后按 UTF-8。
+
+    截断在多字节字符中间时忽略残尾，避免读取窗口边界造成误判二进制。
+    """
+    for bom, encoding in (
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ):
+        if head.startswith(bom):
+            return _decode_bytes(head[len(bom):], encoding, final)
+
+    guessed = _guess_utf16_without_bom(head)
+    if guessed is not None:
+        text = _decode_bytes(head, guessed, final)
+        if text is not None:
+            return text
+
+    return _decode_bytes(head, "utf-8", final)
+
+
+def _decode_bytes(raw: bytes, encoding: str, final: bool) -> str | None:
+    """按指定编码增量解码；解码失败返回 None。"""
+    decoder = codecs.getincrementaldecoder(encoding)()
     try:
-        return decoder.decode(head, final)
+        return decoder.decode(raw, final)
     except UnicodeDecodeError:
         return None
 
 
+def _guess_utf16_without_bom(head: bytes) -> str | None:
+    """按 NUL 分布猜测无 BOM 的 UTF-16 字节序。
+
+    UTF-16LE 的零字节多出现在奇数位，UTF-16BE 多出现在偶数位；
+    二进制数据的 NUL 占比通常远低于阈值，不会命中。
+    """
+    pairs = len(head) // 2
+    if pairs < 2:
+        return None
+    even_nuls = sum(1 for i in range(0, pairs * 2, 2) if head[i] == 0)
+    odd_nuls = sum(1 for i in range(1, pairs * 2, 2) if head[i] == 0)
+    nul_ratio = (even_nuls + odd_nuls) / (pairs * 2)
+    if nul_ratio < _UTF16_NUL_RATIO:
+        return None
+    if odd_nuls >= pairs * _UTF16_PARITY_RATIO and even_nuls <= pairs * (
+        1 - _UTF16_PARITY_RATIO
+    ):
+        return "utf-16-le"
+    if even_nuls >= pairs * _UTF16_PARITY_RATIO and odd_nuls <= pairs * (
+        1 - _UTF16_PARITY_RATIO
+    ):
+        return "utf-16-be"
+    return None
+
+
+def _looks_like_text_bytes(head: bytes) -> bool:
+    """无 BOM、非 UTF-8 时，用控制字符占比判断字节流是否仍像文本。"""
+    if b"\x00" in head:
+        return False
+    control = sum(
+        1
+        for b in head
+        if (b < 0x20 and b not in (0x09, 0x0A, 0x0C, 0x0D)) or b == 0x7F
+    )
+    return control / len(head) < _TEXT_CONTROL_RATIO
+
+
 def _sniff_text_mime(text: str, complete: bool) -> str:
     """对纯文本再做结构化嗅探：能判定为 JSON / XML 时给出对应类型，否则 text/plain。"""
-    stripped = text.lstrip()
+    stripped = text.lstrip("\ufeff").lstrip()
     if not stripped:
         return "text/plain"
     if stripped[0] in "{[":
@@ -259,7 +339,7 @@ def _looks_like_xml_prefix(text: str) -> bool:
     return text.startswith("<?xml") or re.match(r"<[A-Za-z_]", text) is not None
 
 
-def _mime_family(mime: str) -> str:
+def mime_family(mime: str) -> str:
     """把 MIME 归入 text / binary / other，用于跨「文本 vs 二进制」比较。"""
     major, _, subtype = mime.partition("/")
     if major == "text":
@@ -279,16 +359,22 @@ def _mime_family(mime: str) -> str:
     return "other"
 
 
-def _is_mime_mismatch(mime_type: str, mime_detected: str | None) -> bool:
+def _is_mime_mismatch(
+    mime_type: str, mime_detected: str | None, size: int = 0
+) -> bool:
     """扩展名类型与内容类型是否语义上不一致。
 
     只在「文本 / 二进制」两族之间比较：application/json、+json、+xml 等文本型
     application 子类型与 text/plain 视为兼容，合法 JSON 等纯文本不再误报。
+
+    内容检测明确为二进制（或非空文件无法归类）时，文本类扩展名判为不符；
+    空文件没有内容可供比较，不告警。
     """
-    if not mime_detected or mime_type == "application/octet-stream":
+    if size == 0 or mime_type == BINARY_MIME:
         return False
-    ext_family = _mime_family(mime_type)
-    detected_family = _mime_family(mime_detected)
+    detected = mime_detected or BINARY_MIME
+    ext_family = mime_family(mime_type)
+    detected_family = mime_family(detected)
     if "other" in (ext_family, detected_family):
         return False
     if ext_family != detected_family:
@@ -297,8 +383,8 @@ def _is_mime_mismatch(mime_type: str, mime_detected: str | None) -> bool:
     return (
         ext_family == "binary"
         and mime_type.startswith("image/")
-        and mime_detected.startswith("image/")
-        and mime_type != mime_detected
+        and detected.startswith("image/")
+        and mime_type != detected
     )
 
 

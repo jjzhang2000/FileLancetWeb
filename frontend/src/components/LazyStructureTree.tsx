@@ -3,18 +3,31 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { getFileStructure } from "@/services/api";
 import type { FileStructure, StructureNode } from "@/types";
 
-interface JsonStructureTreeProps {
+interface LazyStructureTreeProps {
   fileId: string;
   structure: FileStructure;
 }
 
-/** 节点上由 JSON 适配器附带的结构信息 */
-interface JsonNodeExtra {
+/** 节点上由惰性适配器附带的结构信息（JSON 为 json_*，XML/HTML/CSS 为 tree_*） */
+interface LazyNodeExtra {
   json_path?: string;
   json_type?: string;
   json_container?: boolean;
   json_has_children?: boolean;
   json_truncated?: boolean;
+  tree_path?: string;
+  tree_type?: string;
+  tree_container?: boolean;
+  tree_has_children?: boolean;
+  tree_truncated?: boolean;
+}
+
+interface NodeMeta {
+  path: string;
+  type: string;
+  container: boolean;
+  hasChildren: boolean;
+  truncated: boolean;
 }
 
 interface ChildPage {
@@ -26,16 +39,45 @@ interface ChildPage {
 const INDENT_STEP = 12;
 const INDENT_MAX_DEPTH = 8;
 
+/** XML/HTML/CSS 节点类型的中文展示名；JSON 类型沿用原有英文名 */
+const TYPE_LABELS: Record<string, string> = {
+  element: "元素",
+  attribute: "属性",
+  text: "文本",
+  comment: "注释",
+  doctype: "文档类型",
+  "processing-instruction": "处理指令",
+  cdata: "CDATA",
+  bom: "BOM",
+  rule: "规则",
+  "at-rule": "@规则",
+  declaration: "声明",
+  stylesheet: "样式表",
+};
+
 function indentFor(depth: number): number {
   return Math.min(depth, INDENT_MAX_DEPTH) * INDENT_STEP;
 }
 
-function jsonExtra(node: StructureNode): JsonNodeExtra {
-  return (node.extra ?? {}) as JsonNodeExtra;
+function nodeMeta(node: StructureNode): NodeMeta {
+  const extra = (node.extra ?? {}) as LazyNodeExtra;
+  const type = extra.tree_type ?? extra.json_type ?? node.name;
+  return {
+    path: extra.tree_path ?? extra.json_path ?? "",
+    type: TYPE_LABELS[type] ?? type,
+    container: Boolean(extra.tree_container ?? extra.json_container),
+    hasChildren: Boolean(
+      extra.tree_has_children ?? extra.json_has_children
+    ),
+    truncated: Boolean(extra.tree_truncated ?? extra.json_truncated),
+  };
 }
 
-/** JSON 结构树：每次只请求一层直接子项，展开与「加载更多」按需拉取。 */
-export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps) {
+/**
+ * 惰性结构树：JSON / XML / HTML / CSS 共用。
+ * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文。
+ */
+export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // 各节点已加载的子项（根节点额外页也记在 "" 下）
   const [appended, setAppended] = useState<Record<string, StructureNode[]>>({});
@@ -112,23 +154,23 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
   );
 
   const toggle = (node: StructureNode) => {
-    const extra = jsonExtra(node);
-    const path = extra.json_path ?? "";
-    const isContainer = Boolean(extra.json_container);
-    const hasChildren = isContainer && Boolean(extra.json_has_children);
-    const truncated = Boolean(extra.json_truncated);
-    if (!hasChildren && !truncated) return;
+    const meta = nodeMeta(node);
+    if (!meta.hasChildren && !meta.truncated) return;
 
-    const willExpand = !expanded.has(path);
+    const willExpand = !expanded.has(meta.path);
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
+      if (next.has(meta.path)) next.delete(meta.path);
+      else next.add(meta.path);
       return next;
     });
     if (!willExpand) return;
-    if (hasChildren && !appended[path]) void loadChildren(path, 0);
-    if (!isContainer && truncated && !values[path]) void loadValue(path);
+    if (meta.hasChildren && !appended[meta.path]) {
+      void loadChildren(meta.path, 0);
+    }
+    if (!meta.container && meta.truncated && !values[meta.path]) {
+      void loadValue(meta.path);
+    }
   };
 
   const renderRows = (
@@ -138,17 +180,14 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
   ): ReactNode => (
     <>
       {nodes.map((node) => {
-        const extra = jsonExtra(node);
-        const path = extra.json_path ?? "";
-        const hasChildren = Boolean(extra.json_container && extra.json_has_children);
-        const truncated = Boolean(extra.json_truncated);
-        const expandable = hasChildren || truncated;
-        const isExpanded = expanded.has(path);
-        const value = values[path];
-        const childNodes = appended[path] ?? [];
+        const meta = nodeMeta(node);
+        const expandable = meta.hasChildren || meta.truncated;
+        const isExpanded = expanded.has(meta.path);
+        const value = values[meta.path];
+        const childNodes = appended[meta.path] ?? [];
 
         return (
-          <div key={path} className="min-w-0">
+          <div key={meta.path} className="min-w-0">
             <div
               className={`flex min-w-0 items-start gap-2 py-0.5 ${
                 expandable ? "cursor-pointer hover:bg-muted/50" : ""
@@ -173,11 +212,12 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
                 </span>
               </div>
               <span className="w-[64px] shrink-0 truncate text-emerald-300">
-                {extra.json_type ?? node.name}
+                {meta.type}
               </span>
               <span className="w-[56px] shrink-0 text-right text-muted-foreground">
                 {formatSize(node.length)}
-              </span>              <span
+              </span>
+              <span
                 className="min-w-0 flex-[2] truncate text-muted-foreground"
                 title={node.description}
               >
@@ -193,8 +233,8 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
                 {value.truncated && "\n…（已截断，仅显示前 200000 个字符）"}
               </pre>
             )}
-            {isExpanded && hasChildren && (
-              <>{renderRows(childNodes, path, depth + 1)}</>
+            {isExpanded && meta.hasChildren && (
+              <>{renderRows(childNodes, meta.path, depth + 1)}</>
             )}
           </div>
         );
@@ -212,7 +252,9 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
           type="button"
           className="block py-0.5 text-primary hover:underline"
           style={{ paddingLeft: indentFor(depth) + 16 }}
-          onClick={() => void loadChildren(parentPath, paging[parentPath].nextOffset)}
+          onClick={() =>
+            void loadChildren(parentPath, paging[parentPath].nextOffset)
+          }
         >
           加载更多…
         </button>
@@ -220,11 +262,8 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
     </>
   );
 
-  const rootExtra = jsonExtra(structure.root);
-  const rootNodes = [
-    ...structure.root.children,
-    ...(appended[""] ?? []),
-  ];
+  const rootMeta = nodeMeta(structure.root);
+  const rootNodes = [...structure.root.children, ...(appended[""] ?? [])];
 
   return (
     <div className="flex flex-1 flex-col min-h-0">
@@ -235,12 +274,12 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
         <span className="min-w-0 flex-[2]">值</span>
       </div>
       <div className="flex-1 overflow-auto">
-        {rootExtra.json_container ? (
+        {rootMeta.container ? (
           renderRows(rootNodes, "", 0)
         ) : (
           <div className="flex items-start gap-2 py-0.5">
             <span className="w-[64px] shrink-0 truncate text-emerald-300">
-              {rootExtra.json_type ?? "value"}
+              {rootMeta.type}
             </span>
             <span className="w-[56px] shrink-0 text-right text-muted-foreground">
               {formatSize(structure.root.length)}
@@ -256,7 +295,7 @@ export function JsonStructureTree({ fileId, structure }: JsonStructureTreeProps)
 }
 
 function formatSize(n: number): string {
-  // 超大子项未做完整跳过时长度未知（返回 0），用占位符表示
+  // 超大子项未做完整扫描时长度未知（返回 0），用占位符表示
   if (n <= 0) return "—";
   if (n < 1024) return `${n}B`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)}KB`;

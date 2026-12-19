@@ -45,10 +45,20 @@ TEXT_PAGE_LINES = 200
 SEARCH_MATCH_LIMIT = 5000
 
 
+def _decode_error(encoding: str, exc: UnicodeError) -> ValueError:
+    """把底层解码异常转换为可直接返回给前端的明确错误。"""
+    return ValueError(
+        f"无法按 {encoding} 解码该文件，请切换其他编码后重试（{exc}）"
+    )
+
+
 def read_text(file_path: Path, encoding: str = "utf-8") -> dict:
     """以指定编码读取文件文本内容（仅用于小文件，如 Markdown 预览）。"""
-    with open(file_path, encoding=encoding, errors="replace") as f:
-        content = f.read()
+    try:
+        with open(file_path, encoding=encoding, errors="replace") as f:
+            content = f.read()
+    except UnicodeError as e:
+        raise _decode_error(encoding, e) from e
     return {"content": content, "encoding": encoding}
 
 
@@ -70,23 +80,26 @@ def read_page(
     truncated_lines = 0
     has_more = False
 
-    with open(file_path, encoding=encoding, errors="replace", newline="") as f:
-        for line_no, raw in enumerate(f, start=1):
-            if line_no < start_line:
-                continue
+    try:
+        with open(file_path, encoding=encoding, errors="replace", newline="") as f:
+            for line_no, raw in enumerate(f, start=1):
+                if line_no < start_line:
+                    continue
 
-            text = raw.rstrip("\r\n")
-            truncated = len(text) > max_line_chars
-            if truncated:
-                text = text[:max_line_chars]
-                truncated_lines += 1
+                text = raw.rstrip("\r\n")
+                truncated = len(text) > max_line_chars
+                if truncated:
+                    text = text[:max_line_chars]
+                    truncated_lines += 1
 
-            lines.append({"line": line_no, "text": text, "truncated": truncated})
+                lines.append({"line": line_no, "text": text, "truncated": truncated})
 
-            if len(lines) >= max_lines:
-                # 只探测下一行是否存在，用于判断是否还有后续页
-                has_more = next(f, "") != ""
-                break
+                if len(lines) >= max_lines:
+                    # 只探测下一行是否存在，用于判断是否还有后续页
+                    has_more = next(f, "") != ""
+                    break
+    except UnicodeError as e:
+        raise _decode_error(encoding, e) from e
 
     return {
         "encoding": encoding,
@@ -99,9 +112,12 @@ def read_page(
 
 def iterate_lines(file_path: Path, encoding: str = "utf-8") -> Iterator[tuple[int, str]]:
     """按行迭代，产出 (行号, 行文本)，行文本保留行尾换行符。"""
-    with open(file_path, encoding=encoding, errors="replace") as f:
-        for line_no, line in enumerate(f, start=1):
-            yield line_no, line
+    try:
+        with open(file_path, encoding=encoding, errors="replace") as f:
+            for line_no, line in enumerate(f, start=1):
+                yield line_no, line
+    except UnicodeError as e:
+        raise _decode_error(encoding, e) from e
 
 
 def get_stats(file_path: Path, encoding: str = "utf-8") -> dict:
