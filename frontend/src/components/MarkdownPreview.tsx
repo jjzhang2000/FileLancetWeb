@@ -28,11 +28,19 @@ const components: Components = {
   li: ({ children }) => (
     <li className="text-sm">{children}</li>
   ),
-  a: ({ href, children }) => (
-    <a href={href} className="text-primary underline underline-offset-2 hover:text-accent-foreground" target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => {
+    // mailto 直接在当前页唤起邮件客户端；新窗口打开只会留下空白标签页
+    const isMailto = Boolean(href?.startsWith("mailto:"));
+    return (
+      <a
+        href={href}
+        className="text-primary underline underline-offset-2 hover:text-accent-foreground"
+        {...(isMailto ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+      >
+        {children}
+      </a>
+    );
+  },
   code: ({ className, children, ...props }) => {
     // 围栏代码块即使不写语言，内容也带结尾换行；行内代码通常没有换行也没有 language 类
     const isBlock =

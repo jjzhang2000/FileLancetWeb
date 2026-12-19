@@ -7,7 +7,7 @@ import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
-import { Disclaimer, SupportFormats } from "@/components/SiteIntro";
+import { BugReport, Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
@@ -639,6 +639,8 @@ export function MainPage() {
             <span className="flex-1 text-center text-muted-foreground">0–0</span>
           </div>
         </div>
+        {/* 问题反馈：与预览框同批插入，无文件时不渲染、不占位 */}
+        {fileInfo && <BugReport />}
         {/* 支持的文件格式 */}
         <SupportFormats />
         {/* 免责声明（含累计分析计数） */}

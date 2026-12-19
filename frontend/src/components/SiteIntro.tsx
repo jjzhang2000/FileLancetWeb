@@ -70,3 +70,16 @@ export function Disclaimer() {
     </div>
   );
 }
+
+const BUG_REPORT_SECTION = `## 问题反馈
+
+如果发现任何问题，请发送邮件至 [artozi@outlook.com](mailto:artozi@outlook.com) 提交错误，尽量详细地描述发现的问题，如果可能的话附上对应的文件。`;
+
+/** 问题反馈：仅在已有文件信息时插入，与预览框同批出现，无文件时不占位 */
+export function BugReport() {
+  return (
+    <div className="rounded-2xl border border-border bg-card shadow-panel p-2">
+      <MarkdownBody content={BUG_REPORT_SECTION} className={SECTION_CLASS} />
+    </div>
+  );
+}
