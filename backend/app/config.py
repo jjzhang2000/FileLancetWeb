@@ -1,11 +1,16 @@
 """Application configuration."""
 
 import os
-import tempfile
 from pathlib import Path
 
-# 临时文件存储目录（会话级别，进程退出后由系统清理）
-TEMP_DIR = Path(tempfile.gettempdir()) / "filelancetweb"
+# 临时文件存储目录（上传会话级别）：默认项目内 .tmp/tmp，可用 FLL_TEMP_DIR 覆盖。
+# 放在项目内是为了让临时文件全程可见、可一次性清理，而不是散落到系统 %TEMP%。
+TEMP_DIR = Path(
+    os.getenv(
+        "FLL_TEMP_DIR",
+        str(Path(__file__).resolve().parent.parent.parent / ".tmp" / "tmp"),
+    )
+)
 
 # 持久化数据目录（统计计数等，重启不丢）
 # 默认放在源码目录之外（仓库根 .data），避免打包部署时把运行时数据带进产物；

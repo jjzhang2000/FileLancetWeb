@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest  # noqa: E402  让 unittest 入口也应用 .tmp/tmp 临时目录与共享 fixture
 
 from app.services import file_service  # noqa: E402
 
@@ -46,13 +48,10 @@ class MimeMismatchTest(unittest.TestCase):
         self.assertFalse(info["mime_mismatch"])
 
     def test_large_json_not_mismatch(self):
-        # 超过嗅探窗口的 JSON 只读开头，需按结构特征判断
-        content = json.dumps(
-            {"items": [{"id": i, "name": f"item-{i}"} for i in range(2000)]},
-            ensure_ascii=False,
-        ).encode("utf-8")
-        self.assertGreater(len(content), file_service.SNIFF_BYTES)
-        info = self.detect("large.json", content)
+        # 超过嗅探窗口的 JSON 只读开头，需按结构特征判断；fixture 在 .tmp/fixtures 只生成一次
+        path = conftest.ensure_large_json(2000)
+        self.assertGreater(path.stat().st_size, file_service.SNIFF_BYTES)
+        info = file_service._detect_type_info(path, "large.json")
         self.assertEqual(info["mime_type_detected"], "application/json")
         self.assertFalse(info["mime_mismatch"])
 

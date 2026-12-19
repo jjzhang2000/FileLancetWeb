@@ -1,11 +1,15 @@
 """JSON 惰性结构适配器测试：按路径展开、分页与完整取值。"""
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from app.structure.adapters import json_tree
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest  # noqa: E402,F401  让 unittest 入口也应用 .tmp/tmp 临时目录
+
+from app.structure.adapters import json_tree  # noqa: E402
 
 
 class JsonTreeTest(unittest.TestCase):
