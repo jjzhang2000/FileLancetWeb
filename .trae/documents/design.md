@@ -16,7 +16,7 @@
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
 | GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF 统一按节点路径定位、子项分页与按需取完整值 |
-| GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd" }] }` | 提取图片 EXIF 属性 |
+| GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd", "detail?" }] }` | 提取图片 EXIF 属性；XMP / ICC / MakerNote 这类大段字节附带 `detail` 展开树 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
 ### 文件生命周期
@@ -74,13 +74,15 @@
 | `format_range(data, offset, length, limit)` | 区间 hexdump 预览（地址取绝对偏移），超长以省略号结尾 |
 | `compute_hashes(file_path)` | 计算 MD5 和 SHA256 哈希值 |
 
-#### 2.1.4 `image_service.py` / `exif_tags.py` — 图片属性
+#### 2.1.4 `image_service.py` / `exif_tags.py` / `meta_detail.py` — 图片属性
 
 | 职责 | 说明 |
 |---|---|
-| `extract_exif(file_path)` | 提取图片 EXIF 属性（Image / Exif / GPS / Interop 等 IFD） |
+| `extract_exif(file_path)` | 提取图片 EXIF 属性（Image / Exif / GPS / Interop 等 IFD）；JPEG 的 ICC 在 APP2 段，没有对应 EXIF 标签时从 `img.info["icc_profile"]` 补一条 Image 属性 |
 | `tag_name(tag_id, ifd)` | 标签 ID → 可读名称，属性面板与结构树共用 |
 | `lookup_meaning(tag_id, value)` | 标签值的标准化含义 |
+| `meta_detail.build_detail(tag_id, tag_name, raw, make_hint)` | XMP / ICC / MakerNote 的深入解析：返回 `{kind, note, nodes}` 展开树；不处理的标签返回 `None`，解析异常由调用方降级为原始字节 |
+| `meta_detail` 体积约束 | 节点数 ≤ 160、深度 ≤ 8、单值 ≤ 1K 字符；超出写进 `note`，可展开属性的值列只显示字节数（如 `1.2 KB`） |
 
 #### 2.1.5 `structure/` — 结构抽象
 
@@ -94,7 +96,7 @@
 | `adapters/gif.py` | GIF → tree（惰性）：文件头、逻辑屏幕、全局/局部调色板、逐块图像与图像数据子块、扩展（含 NETSCAPE 循环次数） |
 | `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
 | `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造与描述符转换 |
-| `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错 |
+| `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错。`scan_children` 对外暴露一层子项扫描，供属性面板解析 XMP 片段复用 |
 | `adapters/css_tree.py` | CSS → tree（惰性）：样式表 → 规则块/@规则 → 声明，支持嵌套规则 |
 
 XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码可切换），同时提供
@@ -128,7 +130,9 @@ HexData        → offset, total_size, bytes, ascii
 TextStats      → lines, chars, words
 SearchMatch    → line, col, text
 SearchResult   → matches, truncated
-ExifEntry      → tag_id, tag_name, value, ifd
+ExifEntry      → tag_id, tag_name, value, ifd, detail
+ExifDetail     → kind, note, nodes
+ExifDetailNode → label, value, children（可递归）
 Analysis       → structure_kind, format, format_label, preview, encoding, structure_available
 StructureNode  → kind, name, label, offset, length, description, preview, children, extra
 StructureResult→ format, kind, total_size, root, references, path, has_more, next_offset, value, value_truncated
@@ -142,7 +146,8 @@ StructureResult→ format, kind, total_size, root, references, path, has_more, n
 App
 └── MainPage                 # 按 /analysis 的 structure_kind 与能力推导 tab
     ├── FileDropZone         # 导入区域（拖拽 / 选择文件）
-    ├── FileMetaInfo         # 文件信息卡片（基础属性 + 行数/字符数 + EXIF 分组）
+    ├── FileMetaInfo         # 文件信息卡片（基础属性 + 行数/字符数 + EXIF 分组 + 大段属性展开）
+    ├── FileProperties       # 文件信息卡片的实现（基础属性 / 图片属性 / EXIF 分组，XMP、ICC、MakerNote 可展开）
     ├── EncodingSelector     # 编码选择器（list 结构显示）
     ├── 内容区域（按 tab 切换）
     │   ├── 源文Tab          → TextPreview    # 列表结构：等宽字体逐行预览
@@ -159,7 +164,7 @@ App
 | 组件 | 职责 |
 |---|---|
 | `FileDropZone` | 导入文件；导入后通知 MainPage 加载分析结果 |
-| `FileMetaInfo` | 展示文件元信息卡片；list 结构额外显示行数和字符数，图片额外显示 EXIF 分组 |
+| `FileMetaInfo` / `FileProperties` | 展示文件元信息卡片（`FileProperties.tsx` 导出 `FileProps`）；list 结构额外显示行数和字符数，图片额外显示 EXIF 分组；XMP / ICC / MakerNote 行的值列只显示字节数、行末右对齐「解析」开关，展开为节点树（ICC 为两列表格），展开期间锁住属性区高度、只在内部滚动 |
 | `EncodingSelector` | 下拉选择编码；切换时请求后端以新编码重新解码 |
 | `TextPreview` | 等宽字体源文分页预览，固定 400px 高度；只渲染当前页，翻页与搜索定位按需加载 |
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
@@ -176,7 +181,7 @@ FileDropZone ──(file_id)──→ MainPage
   ├── /meta + /analysis 并行 ──→ FileMetaInfo / tab 组合 / EncodingSelector
   ├── list 结构 ──→ /text 首页 ──→ TextPreview；/stats 后台加载 ──→ FileMetaInfo
   ├── 选择编码 ──→ /text?encoding=xxx&start=1（只取首页）+ /stats 后台重算 ──→ TextPreview
-  ├── preview=image ──→ /exif ──→ FileMetaInfo；/raw ──→ ImageViewer
+  ├── preview=image ──→ /exif ──→ FileProperties（XMP/ICC/MakerNote 的 detail 随之返回）；/raw ──→ ImageViewer
   ├── structure_available ──→ /structure ──→ StructureView
   └── bytes 结构 ──→ /hex ──→ HexViewer
 ```
@@ -366,11 +371,20 @@ bytes_view.format_hexdump：预览与取值都夹在 1K（1024 字节）内，�
 
 TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
   1. 上下文带硬边界 [base, base+length)：IFD 偏移、值偏移都夹在段内，
-     指向段外时标记 truncated 或跳过，绝不读到相邻 JPEG 段；
-  2. 层级：TIFF Header → IFD 链（IFD0 / 子 IFD / IFD (next)）→ 条目 → Tag/Value；
-  3. 条目描述带标签名、类型 × 个数、值预览；超出 8 个元素或 200 字符标 truncated，
-     value=1 按完整值格式取回（受 VALUE_MAX_CHARS 约束）；
-  4. 前端类型列按「头部 / IFD / 条目 / 数据」中文展示，与 XML/CSS 一致。
+     指向段外时产出 truncated 节点（或跳过该子项），绝不读到相邻 JPEG 段；
+  2. 字节序按头部自动切换：II（小端）/ MM（大端）；魔数 42 为 TIFF 6.0，
+     魔数 43 的 BigTIFF（64 位偏移）明确报「暂不支持」，不做 64 位解析；
+  3. 层级：TIFF Header → IFD 链（IFD0 / IFD1 … 逐页）→ 条目 → Tag/Value；
+     Exif/GPS/Interop 子 IFD 由指针标签（0x8769 / 0x8825 / 0xA005）挂出并可继续
+     下钻；循环或重复指针产出 truncated 节点后停止，不会死循环；
+  4. IFD 摘要给出尺寸、压缩方式与条带/瓦片数；条目描述带标签名、类型 × 个数、
+     值预览（最多 8 个元素 / 200 字符），value=1 按完整值格式取回；
+  5. 条带 StripOffsets/StripByteCounts、瓦片 TileOffsets/TileByteCounts 按配套
+     字节数切成字节节点（Strip 0 / Tile 0 …），与其它字节节点共用 hexdump 的
+     1K 上限；偏移数组很长时随条目子项按 offset/limit 分页；
+  6. 容错：IFD 偏移越界、IFD 头截断、值指针越界、非法 Tag 类型、循环指针都只
+     产出 truncated 节点或抛 LazyStructureError，不出现原生越界异常；
+  7. 前端类型列按「头部 / IFD / 条目 / 数据 / 条带 / 瓦片」中文展示。
 
 PNG（adapters/png.py，与 JPEG 同一套 path/offset/limit/value 契约）:
   1. 先校验 8 字节签名（89 50 4E 47 0D 0A 1A 0A），不符直接抛 LazyStructureError；
@@ -401,6 +415,62 @@ GIF（adapters/gif.py）:
 
 ---
 
+### 3.9 属性区大段字节属性（XMP / ICC / MakerNote）
+
+```
+统一入口 meta_detail.build_detail(tag_id, tag_name, raw, make_hint)：
+按 tag 700（XMLPacket）/ 34675（InterColorProfile）/ 37500（MakerNote）分发，
+返回 {kind, note, nodes}；不处理的 tag 返回 None。
+解析失败（含任何异常）返回 None，image_service 侧只把该属性的值保留为原始字节，
+不影响其他属性、也不让 /exif 报错。能展开的属性，值列只给字节数（如 1.2 KB）。
+
+XMP（_xmp_detail）:
+  1. 复用 structure/adapters/markup_tree.scan_children（严格 XML 扫描，不闭合不抛错），
+     一次只展开一层，递归到 MAX_DEPTH；
+  2. 元素节点：属性（含 xmlns 命名空间声明）作为子节点排在内容之前，
+     rdf:Bag / Seq / Alt 下的 rdf:li 即数组项，文本落成「文本」节点；
+  3. <?xpacket ...?> 只是包边界标记（首尾各一条），直接跳过；注释单独成节点，
+     开头 BOM 落成的文本节点跳过。
+
+ICC（_icc_detail）:
+  1. 至少 132 字节且 36..40 为 'acsp' 才算 ICC，否则降级；
+  2. 128 字节头：大小、版本（major.minor.bugfix）、设备类别、色彩空间、PCS、
+     创建时间、平台、渲染意图、创建者、illuminant 白点（s15Fixed16 XYZ → 色度 xy）、Profile ID；
+  3. Tag 表：132 起的 count × 12 字节（签名 / 偏移 / 长度），逐个 tag 取内容；
+  4. 头部字段与 tag 行平铺成同一层（不再有「Tag 列表」包裹节点），前端按两列渲染；
+  5. 文本型（text / desc / mluc）出文本，XYZ 出数值 + 色度，curv 出 gamma 或查找表项数，
+     para 出参数曲线类型与 gamma，9 个 s15Fixed16（chad）出 3×3 矩阵单行摘要，
+     mft1/mft2/mAB/mBA 出通道数与 CLUT 摘要，其他类型出十六进制；
+     越界 tag 标「越界」而不是抛错；
+  6. 额外给出「媒体白点（wtpt）」与「Gamma」（从 rTRC/gTRC/bTRC/kTRC 推导）。
+
+MakerNote（_maker_note_detail）:
+  1. 先按厂商标识判断布局：Nikon（Type 3 内嵌 TIFF 头 / 旧版裸 IFD）、Olympus、
+     Panasonic、FUJIFILM（头部偏移）、Sony、Apple、Samsung；
+  2. 已知布局按 TIFF IFD 展开（条目数、标签名、类型化值；外部数据偏移按布局基准换算，
+     越界只标偏移不猜内容）；
+  3. 无厂商标识时：EXIF Make 明确为 Canon 才按裸 IFD 解析并标注「偏移相对原始 TIFF 头」，
+     否则只给「厂商猜测 + 说明」，不做结构解析。
+
+体积控制（三类共用）:
+  节点数 ≤ 160、深度 ≤ 8、单值 ≤ 1K 字符；超出写进 note（「仅显示前 N 项」）。
+  展开内容末尾不再附原始字节节点，原始字节只在解析失败时回到值列（1K 截断）。
+```
+
+前端展开（FileProperties.tsx）：
+
+```
+1. 有 detail 的属性行：值列只显示字节数，行末右对齐「解析 + 箭头」开关，默认收起；
+2. 展开内容压在下一行（colSpan=2 的独立行），不再重复属性名标题；
+   XMP / MakerNote 用按层缩进的节点树（默认展开前 3 层），ICC 用两列表格
+   （名称列右对齐 / 值列左对齐，gap 固定，跨行对齐）；
+3. 第一次展开时把属性区根节点高度锁定为当前高度（openDetails 计数归零时解除），
+   展开/收起只在属性区内部滚动，拖拽框高度、预览框位置都不变；
+4. 值统一 break-all，长值与十六进制都在原行内换行，不产生横向滚动条。
+```
+
+---
+
 ## 四、项目结构
 
 ```
@@ -409,7 +479,7 @@ FileLancetWeb/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── FileDropZone.tsx     # 拖拽/选择文件导入
-│   │   │   ├── FileMetaInfo.tsx     # 文件元信息卡片（含行数/字符数、EXIF）
+│   │   │   ├── FileProperties.tsx   # 文件属性面板（基础/图片/EXIF 分组，XMP、ICC、MakerNote 可展开）
 │   │   │   ├── EncodingSelector.tsx # 编码选择器
 │   │   │   ├── TextPreview.tsx      # 文本源文预览区域
 │   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染（MarkdownBody 共用）
@@ -446,6 +516,7 @@ FileLancetWeb/
 │   │   │   ├── binary_service.py   # 文件哈希
 │   │   │   ├── bytes_view.py       # 字节序列底座（mmap、Hex、hexdump）
 │   │   │   ├── image_service.py    # 图片处理（EXIF 提取）
+│   │   │   ├── meta_detail.py      # 大段字节属性解析（XMP / ICC / MakerNote）
 │   │   │   └── exif_tags.py        # EXIF 标签名与含义共享表
 │   │   ├── structure/
 │   │   │   ├── model.py            # 统一节点模型（tree/list/bytes）
