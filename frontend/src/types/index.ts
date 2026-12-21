@@ -140,12 +140,28 @@ export interface FileAnalysis {
   structure_available: boolean;
 }
 
+/** 大段字节属性展开后的节点（XMP 树 / ICC 头部与 tag / MakerNote IFD） */
+export interface ExifDetailNode {
+  label: string;
+  value: string;
+  children?: ExifDetailNode[];
+}
+
+/** 大段字节属性的深入解析结果 */
+export interface ExifDetail {
+  kind: "xmp" | "icc" | "makernote" | string;
+  note: string;
+  nodes: ExifDetailNode[];
+}
+
 /** EXIF 条目 */
 export interface ExifEntry {
   tag_id: number;
   tag_name: string;
   value: string;
   ifd: string;
+  /** XMP / ICC / MakerNote 等大段属性的展开详情 */
+  detail?: ExifDetail | null;
 }
 
 /** EXIF 数据 */
