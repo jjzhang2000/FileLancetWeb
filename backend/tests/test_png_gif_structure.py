@@ -142,6 +142,17 @@ def sample_gif(frames: int = 1) -> bytes:
     return b"".join(parts)
 
 
+def big_png_bytes() -> bytes:
+    """20MB IDAT 的 PNG，用于大文件首屏测试；只在 .tmp/fixtures 生成一次。"""
+    return png.SIGNATURE + ihdr(4096, 4096) + chunk(b"IDAT", bytes(20 * 1024 * 1024)) + IEND
+
+
+def big_gif_bytes() -> bytes:
+    """20000 个子块的 GIF，用于大文件首屏测试；只在 .tmp/fixtures 生成一次。"""
+    blocks = b"\x02" + (b"\xff" + bytes(255)) * 20000 + b"\x00"
+    return gif_header() + gif_lsd(4096, 4096) + gif_image(blocks) + b"\x3b"
+
+
 class _TempCase(unittest.TestCase):
     """每个用例一个临时目录（.tmp/tmp 下，由 conftest 统一指定）。"""
 
@@ -555,9 +566,7 @@ class PngGifLargeFileTest(_TempCase):
     """大文件首屏：只返回一层，扫描成本有界。"""
 
     def test_large_png_first_screen(self):
-        payload = bytes(20 * 1024 * 1024)
-        content = png.SIGNATURE + ihdr(4096, 4096) + chunk(b"IDAT", payload) + IEND
-        path = self.write(content, "big.png")
+        path = conftest.ensure_fixture("png-idat-20mb.png", big_png_bytes)
 
         started = time.perf_counter()
         result = png.build_result(path, "", 0, 100, False)
@@ -569,9 +578,7 @@ class PngGifLargeFileTest(_TempCase):
         self.assertIn("1 个块聚合", result.root.children[2].description)
 
     def test_large_gif_first_screen(self):
-        blocks = b"\x02" + (b"\xff" + bytes(255)) * 20000 + b"\x00"
-        content = gif_header() + gif_lsd(4096, 4096) + gif_image(blocks) + b"\x3b"
-        path = self.write(content, "big.gif")
+        path = conftest.ensure_fixture("gif-20k-subblocks.gif", big_gif_bytes)
 
         started = time.perf_counter()
         result = gif.build_result(path, "", 0, 100, False)

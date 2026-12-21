@@ -3,8 +3,9 @@
     清理 FileLancetWeb 项目内 .tmp 下的一次性产物（永久删除，不进回收站）。
 
 .DESCRIPTION
-    必须在沙箱外执行：沙箱内的删除会被重定向进回收站，所以本脚本会在删除前后用
-    Shell.Application NameSpace(10) 统计回收站条目数，差值不为 0 即判定失败。
+    必须在沙箱外执行：沙箱内的删除会被重定向进回收站，所以本脚本会在删除前后统计
+    回收站条目数（按各盘 $Recycle.Bin 下的 $I* 记录，避免 Shell 快照过期），
+    差值不为 0 即判定失败。
 
     保留：browsers（浏览器二进制）、e2e（E2E 依赖）、fixtures（共享 fixture）、
           browser（固定复用的 Chrome profile）
@@ -31,8 +32,20 @@ if (-not (Test-Path -LiteralPath $root -PathType Container)) {
 }
 
 function Get-RecycleCount {
-    $shell = New-Object -ComObject Shell.Application
-    return @($shell.NameSpace(10).Items()).Count
+    # 统计「$I 索引 + 对应 $R 数据」成对存在的回收站条目：Shell.Application 会
+    # 返回过期快照，而孤立 $I 记录不算条目，两者都不能直接用来做前后对比。
+    $total = 0
+    foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
+        $root = Join-Path $drive.Root '$Recycle.Bin'
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($sid in Get-ChildItem -LiteralPath $root -Force -Directory -ErrorAction SilentlyContinue) {
+            foreach ($index in Get-ChildItem -LiteralPath $sid.FullName -Force -File -Filter '$I*' -ErrorAction SilentlyContinue) {
+                $payload = Join-Path $sid.FullName ('$R' + $index.Name.Substring(2))
+                if (Test-Path -LiteralPath $payload) { $total++ }
+            }
+        }
+    }
+    return $total
 }
 
 $script:removed = 0

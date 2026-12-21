@@ -33,6 +33,7 @@
 1. `backend/tests/conftest.py` 把 `tempfile.tempdir` 指到 `.tmp\tmp`。pytest 会自动导入 conftest；`python -m unittest discover -s tests` 不会，因此测试模块需显式 `import conftest`。
 2. 大文件 fixture 用 `conftest.ensure_large_json(...)` 生成到 `.tmp\fixtures`，只生成一次；禁止在 `%TEMP%` 反复造大文件。
 3. 运行时上传临时目录由 `backend/app/config.py` 的 `TEMP_DIR` 决定，默认 `.tmp\tmp`，可用 `FLL_TEMP_DIR` 覆盖；禁止改回 `tempfile.gettempdir()`。
+4. 大体积 fixture（≥1MB，尤其是 20MB 级 PNG/JPEG/GIF/JSON）必须用 `conftest.ensure_fixture("名字", 生成函数)` 生成到 `.tmp\fixtures`，禁止在用例里现场造：一次 `big.jpg` 20MB × 用例 × 轮次会把回收站推到几百 MB（2026-12-20 实测 575.8MB / 1682 条）。
 
 ### 清理（必须可验证）
 
@@ -69,14 +70,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-round.ps1 -Wi
 | `.data\stats.json` | 61 | 0 MB | 旧实现用“临时文件 + replace”，每次计数都删旧文件 | **已修**：就地覆盖，归零 |
 | npm 日志 / `git` 临时文件 | 12 | 0.2 MB | 工具自身 | 硬下限 |
 
-判断口径：**沙箱内一轮的合理下限 ≈ 150–250 条**（测试临时目录 + 构建产物 + profile 缓存 + 每个 PowerShell 进程 2 条）；**沙箱外应接近 0**，因为程序化删除不经过回收站。
+判断口径：**沙箱内仅跑单测（149 项）实测 324 条，全量一轮（单测+构建+E2E）约 450 条**，即该规模下的下限；**沙箱外应接近 0**，因为程序化删除不经过回收站。每条用例通常产生 2 条（临时目录 + 目录内文件），用例数增长会等比抬高下限。注意计数方式：`Shell.Application` 的 `NameSpace(10)` 在同一进程内可能返回过期快照（实测出现前后都为 5834 的假 0），脚本里一律按各盘 `$Recycle.Bin` 下的 `$I*` 记录计数。
+
+2026-12-20 复核（5463 条 / 588.9 MB，9 小时内多轮 PNG/GIF/hexdump/属性区任务）：
+
+| 异常项 | 数量 | 占用 | 超出预期的原因 |
+| --- | --- | --- | --- |
+| `.tmp\tmp\tmp*` 里的 `big.jpg` / `big.png` / `big.gif` | 37 | **575.8 MB（98.7%）** | 用例内现场生成 20MB 级图片，每个用例一份、每轮重来 |
+| `\.tmp\browser\profile` 缓存 | 1358 | 2.9 MB | 约 102 次浏览器会话，每次 6 个 LevelDB/Code Cache 目录 |
+| `__PSScriptPolicyTest_*` | 482 | 0 MB | 约 241 次 `powershell.exe` 启动，远超「单轮 ≤3 次」 |
+| `frontend\dist` + `.vite*` | 109 | 4.4 MB | 多轮构建（每轮约 24 条） |
+
+处置：20MB 级素材改为 `conftest.ensure_fixture` 复用（本轮已修），`big.*` 条目应归零；profile 与 dist 属于下限；PowerShell 次数靠 `verify-round.ps1` 收敛。
 
 ### 检查项（可直接执行）
 
 1. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\recycle-report.ps1 -Hours 12`：输出总量、按小时分布、按来源分类、Top 路径与最大条目。只读，不清理。
-2. `scripts\verify-round.ps1` 结束时打印的增量：沙箱内 ≤ 250 为合格；超过说明出现逐文件删除、重复一次性生成或重复跑测试。
-3. `scripts\clean-tmp.ps1` 结束时打印的增量：必须为 0，否则说明删除被重定向进回收站（未在沙箱外执行）。
+2. `scripts\verify-round.ps1` 结束时打印的增量：沙箱内全量一轮 ≤ 500 为合格；超过说明出现逐文件删除、重复一次性生成或重复跑测试。
+3. `scripts\clean-tmp.ps1` 结束时打印的增量：必须为 0，否则说明删除被重定向进回收站（未在沙箱外执行）。两个脚本都按各盘 `$Recycle.Bin` 下的 `$I*` 记录计数。
 4. 单轮 `powershell.exe` 进程数：除 `verify-round.ps1` / `clean-tmp.ps1` / `recycle-report.ps1` 三次外，不应再出现新的 `powershell` 调用。
+5. fixture 复用：重复执行单测后 `Get-ChildItem .tmp\fixtures` 的条目数与时间戳不应变化；`recycle-report.ps1` 的 Top 路径里不应再出现 `big.jpg` / `big.png` / `big.gif` 之类的 20MB 素材。
 
 ### 其他硬性约束
 
@@ -89,3 +102,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-round.ps1 -Wi
 
 - 2026-12-19：按回收站排查结论落地临时文件治理。Playwright 锁定 `1.65.2`（devDependency）并把浏览器装到 `.tmp\browsers`；E2E 改用 `frontend/e2e/smoke.mjs` 的 `launchPersistentContext` 固定 profile；新增 `backend/tests/conftest.py`（`.tmp\tmp` 重定向 + `.tmp\fixtures` 共享大 JSON）；`TEMP_DIR` 默认改到 `.tmp\tmp` 并新增 `FLL_TEMP_DIR`；新增 `scripts\clean-tmp.ps1`（路径校验 + 回收站基线校验）。
 - 2026-12-19（第二轮）：回收站再次涨到 2385 条 / 61.7 MB 后补充治理。新增 `scripts\recycle-report.ps1`（一次调用出全部分类与分布，替代多次临时探测）与 `scripts\verify-round.ps1`（单进程跑完单测+构建+E2E，并校验本轮回收站增量）；`stats_service._write` 改为就地覆盖，去掉每次计数都删除旧文件的做法；本章节补充「来源与下限」实测表、单轮进程上限与可执行检查项。
+- 2026-12-20：回收站涨到 5463 条 / 588.9 MB 后定位到主因——`test_jpeg_structure` / `test_png_gif_structure` 在用例内现场生成 20MB 级 `big.jpg` / `big.png` / `big.gif`（合计 575.8 MB，占 98.7%）。新增 `conftest.ensure_fixture(name, producer)`：大体积素材只在 `.tmp\fixtures` 生成一次并复用；本章节补充 2026-12-20 异常项表与 fixture 复用检查项。另外发现 `Shell.Application` 的条目数在同一进程内会返回过期快照（出现 5834 -> 5834 的假 0），`verify-round.ps1` / `clean-tmp.ps1` 的计数改为遍历各盘 `$Recycle.Bin` 下的 `$I*` 记录，单轮上限按实测（仅单测 324 条、全量约 450 条）调到 500。

@@ -33,6 +33,19 @@ def sos_segment(scan: bytes) -> bytes:
     return b"\xff\xda" + struct.pack(">H", len(head) + 2) + head + scan
 
 
+BIG_SCAN_BYTES = 20 * 1024 * 1024
+
+
+def big_jpeg_bytes() -> bytes:
+    """20MB 扫描段的 JPEG，用于大文件首屏测试；只在 .tmp/fixtures 生成一次。"""
+    return (
+        b"\xff\xd8"
+        + seg(0xE0, b"JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00")
+        + sos_segment(b"\x11" * BIG_SCAN_BYTES)
+        + b"\xff\xd9"
+    )
+
+
 def exif_tiff(make: str = "FileLancet") -> bytes:
     """最小 TIFF/EXIF：IFD0（Make + ExifIFD 指针）+ ExifIFD（曝光时间）。"""
     make_bytes = make.encode("ascii") + b"\x00"
@@ -428,14 +441,8 @@ class JpegLargeFileTest(_TempCase):
     """大文件首屏：只返回一层，扫描成本有界。"""
 
     def test_large_scan_first_screen(self):
-        scan = b"\x11" * (20 * 1024 * 1024)
-        content = (
-            b"\xff\xd8"
-            + seg(0xE0, b"JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00")
-            + sos_segment(scan)
-            + b"\xff\xd9"
-        )
-        path = self.write(content, "big.jpg")
+        # 20MB 扫描数据只在 .tmp/fixtures 生成一次，避免每个用例现场造 20MB
+        path = conftest.ensure_fixture("jpeg-scan-20mb.jpg", big_jpeg_bytes)
 
         started = time.perf_counter()
         result = jpeg.build_result(path, "", 0, 100, False)
@@ -445,7 +452,7 @@ class JpegLargeFileTest(_TempCase):
 
         scan_node = jpeg.build_result(path, "/2", 0, 100, False)
         self.assertEqual(self.labels(scan_node.root.children), ["Header", "Data"])
-        self.assertEqual(scan_node.root.children[1].length, len(scan))
+        self.assertEqual(scan_node.root.children[1].length, BIG_SCAN_BYTES)
 
 
 if __name__ == "__main__":

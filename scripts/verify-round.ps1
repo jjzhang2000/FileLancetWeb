@@ -18,7 +18,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$WithE2E,
-    [int]$MaxDelta = 250
+    [int]$MaxDelta = 500
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,8 +32,21 @@ $env:TEMP = $tmpDir
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $repo '.tmp\browsers'
 
 function Get-RecycleCount {
-    $shell = New-Object -ComObject Shell.Application
-    return @($shell.NameSpace(10).Items()).Count
+    # 按各盘 $Recycle.Bin 下「$I 记录 + 对应 $R 数据」成对存在的条目计数：
+    # 比 Shell.Application 稳定（后者会返回过期快照），也不会把清空后残留的
+    # 孤立 $I 索引记录算成条目。
+    $total = 0
+    foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
+        $root = Join-Path $drive.Root '$Recycle.Bin'
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($sid in Get-ChildItem -LiteralPath $root -Force -Directory -ErrorAction SilentlyContinue) {
+            foreach ($index in Get-ChildItem -LiteralPath $sid.FullName -Force -File -Filter '$I*' -ErrorAction SilentlyContinue) {
+                $payload = Join-Path $sid.FullName ('$R' + $index.Name.Substring(2))
+                if (Test-Path -LiteralPath $payload) { $total++ }
+            }
+        }
+    }
+    return $total
 }
 
 function Invoke-Step {
