@@ -1,7 +1,7 @@
 ## 支持的文件格式
 
 ### 图片
-- JPG / JPEG / PNG / GIF
+- JPG / JPEG / PNG / GIF / TIFF
 
 ### 结构化文本
 - MD / JSON / XML / HTML / CSS

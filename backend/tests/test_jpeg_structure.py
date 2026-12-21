@@ -254,7 +254,10 @@ class JpegExifTest(_TempCase):
         for child in result.root.children:
             self.assertGreaterEqual(child.offset, app1_start)
             self.assertLessEqual(child.offset + child.length, app1_end)
-        self.assertEqual(self.labels(result.root.children), ["TIFF Header"])
+        # 越界 IFD 指针只产出截断节点（不读段外、也不静默消失）
+        self.assertEqual(self.labels(result.root.children), ["TIFF Header", "IFD0"])
+        self.assertTrue(result.root.children[1].extra["tree_truncated"])
+        self.assertIn("越界", result.root.children[1].description)
 
 
 class JpegErrorTest(_TempCase):
