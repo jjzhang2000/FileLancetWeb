@@ -2,6 +2,9 @@
 
 属性面板走 Pillow 的高层接口；标签名与含义解释复用 exif_tags 的共享表，
 与结构树的 TIFF/IFD 适配器保持同一份数据来源。
+
+大段字节标签（XMP / ICC / MakerNote）的深入解析放在 meta_detail，这里只负责
+把原始字节交给它，并把可读摘要作为属性值、展开树作为 detail 一并返回。
 """
 
 import logging
@@ -9,9 +12,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.services import exif_tags
+from app.services import exif_tags, meta_detail
 
 logger = logging.getLogger(__name__)
+
+# 原始字节属性的十六进制预览上限：与属性区/字节视图的 1K 截断口径一致
+_RAW_PREVIEW_BYTES = 1024
 
 # ComponentsConfiguration 字节值 → 通道名称映射
 _COMPONENT_NAMES = {
@@ -45,6 +51,28 @@ def _decode_exif_encoded(raw: bytes) -> str | None:
     return None
 
 
+def _hex(raw: bytes) -> str:
+    """字节转十六进制文本；超过 1K 按属性区截断规则处理。"""
+    if len(raw) <= _RAW_PREVIEW_BYTES:
+        return raw.hex(" ")
+    return (
+        raw[:_RAW_PREVIEW_BYTES].hex(" ")
+        + f" …（共 {len(raw):,} 字节，仅显示前 1K）"
+    )
+
+
+def _format_size(size: int) -> str:
+    """大段属性在值列只显示字节数（1024 进制，一位小数，与前端一致）。"""
+    if size < 1024:
+        return f"{size} B"
+    value = size / 1024.0
+    for unit in ("KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.1f} GB"
+
+
 def _parse_value(value, tag_id: int = 0, tag_name: str = "") -> str:
     """将任意 EXIF 值转为可读字符串，遵循'原始值 [解释]'格式。"""
     note: str | None = None  # 解释文本
@@ -57,7 +85,7 @@ def _parse_value(value, tag_id: int = 0, tag_name: str = "") -> str:
         if tag_id in (0x9101, 37121) or tag_name == "ComponentsConfiguration":
             parts = [_COMPONENT_NAMES.get(b, str(b)) for b in raw]
             note = ", ".join(parts)
-            return _fmt(raw.hex(" "), note)
+            return _fmt(_hex(raw), note)
 
         # 1b. EXIF 编码前缀格式（UserComment、GPSProcessingMethod、GPSAreaInformation）
         if tag_id in (0x9286, 27, 28) and len(raw) > 8:
@@ -74,7 +102,7 @@ def _parse_value(value, tag_id: int = 0, tag_name: str = "") -> str:
                 return _with_date_or_meaning_note(decoded, tag_id)
         except UnicodeDecodeError:
             pass
-        return raw.hex(" ")
+        return _hex(raw)
 
     # ── 2. 数值类型 ──
     if isinstance(value, bool):
@@ -176,8 +204,18 @@ def _resolve_ifd(tag_id: int, ifd_name: str) -> str:
     return mapping.get(ifd_name, ifd_name)
 
 
-def _iter_ifd(exif_obj, ifd_id: int, ifd_name: str) -> list[dict]:
-    """迭代一个 IFD，返回条目列表。"""
+def _safe_detail(tag_id: int, tag_name: str, raw: bytes | None,
+                 make_hint: str) -> dict | None:
+    """深入解析的单点兜底：解析出任何问题都只影响该属性本身。"""
+    try:
+        return meta_detail.build_detail(tag_id, tag_name, raw, make_hint)
+    except Exception:
+        logger.warning("属性 %s 深入解析失败，降级为原始字节", tag_name, exc_info=True)
+        return None
+
+
+def _iter_ifd(exif_obj, ifd_id: int, ifd_name: str, make_hint: str = "") -> list[dict]:
+    """迭代一个 IFD，返回条目列表（大段字节属性附带展开详情）。"""
     entries: list[dict] = []
     try:
         if ifd_id == 0:
@@ -196,35 +234,70 @@ def _iter_ifd(exif_obj, ifd_id: int, ifd_name: str) -> list[dict]:
             continue
         ifd_label = ifd_name if ifd_name != "IFD" else _resolve_ifd(tag_id, "IFD")
         tag_name = exif_tags.tag_name(tag_id, ifd_label)
-        parsed = _parse_value(value, tag_id, tag_name)
+        # XMP / ICC / MakerNote 这类大段字节：先尝试深入解析，失败保留原始字节
+        raw_bytes = _to_bytes(value)
+        detail = _safe_detail(tag_id, tag_name, raw_bytes, make_hint)
+        if detail:
+            # 能展开的属性值列只显示字节数，内容看展开树
+            parsed = _format_size(len(raw_bytes))
+        else:
+            parsed = _parse_value(value, tag_id, tag_name)
         logger.debug(
             "EXIF tag=%d name=%s type=%s ifd=%s value=%s",
             tag_id, tag_name, type(value).__name__, ifd_label, parsed[:80],
         )
-        entries.append({
+        entry = {
             "tag_id": tag_id,
             "tag_name": tag_name,
             "value": parsed,
             "ifd": ifd_label,
-        })
+        }
+        if detail:
+            entry["detail"] = detail
+        entries.append(entry)
 
     return entries
 
 
 def extract_exif(file_path: Path) -> list[dict]:
-    """提取 JPEG 文件的 EXIF 数据，返回标签列表。"""
+    """提取图片的 EXIF 数据，返回标签列表。"""
     try:
-        img = Image.open(file_path)
-        exif_obj = img.getexif()
+        with Image.open(file_path) as img:
+            exif_obj = img.getexif()
+            icc_profile = img.info.get("icc_profile") if img.info else None
     except Exception:
         return []
 
     if not exif_obj:
         return []
 
+    try:
+        make = exif_obj.get(271) or ""
+    except Exception:
+        make = ""
+    make_hint = make if isinstance(make, str) else ""
+
     entries: list[dict] = []
 
     for ifd_id, ifd_name in [(0, "IFD"), (0x8769, "Exif"), (0x8825, "GPS"), (0xA005, "Interop")]:
-        entries.extend(_iter_ifd(exif_obj, ifd_id, ifd_name))
+        entries.extend(_iter_ifd(exif_obj, ifd_id, ifd_name, make_hint))
+
+    # JPEG 的 ICC 通常在 APP2 段而不是 EXIF 标签，Pillow 只在 info 里给原始字节
+    if (
+        isinstance(icc_profile, bytes)
+        and icc_profile
+        and not any(e["tag_id"] == 34675 for e in entries)
+    ):
+        detail = _safe_detail(
+            34675, "InterColorProfile", icc_profile, make_hint
+        )
+        if detail:
+            entries.append({
+                "tag_id": 34675,
+                "tag_name": "InterColorProfile",
+                "value": _format_size(len(icc_profile)),
+                "ifd": "Image",
+                "detail": detail,
+            })
 
     return entries

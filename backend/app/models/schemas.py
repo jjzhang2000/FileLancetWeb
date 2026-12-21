@@ -76,15 +76,34 @@ class SearchResult(BaseModel):
     truncated: bool = False
 
 
+class ExifDetailNode(BaseModel):
+    """大段字节属性展开后的一层节点：标签 + 值，可继续带子节点。"""
+    label: str
+    value: str = ""
+    children: list["ExifDetailNode"] = []
+
+
+class ExifDetail(BaseModel):
+    """属性展开详情：XMP 树、ICC 头部 + tag 表、MakerNote 的 IFD。"""
+    kind: str
+    note: str = ""
+    nodes: list[ExifDetailNode] = []
+
+
 class ExifEntry(BaseModel):
     tag_id: int
     tag_name: str
     value: str
     ifd: str
+    detail: ExifDetail | None = None
 
 
 class ExifData(BaseModel):
     entries: list[ExifEntry]
+
+
+# ExifDetailNode 自引用：在模块加载末尾显式重建，保证前向引用可解析
+ExifDetailNode.model_rebuild()
 
 
 class SiteStats(BaseModel):

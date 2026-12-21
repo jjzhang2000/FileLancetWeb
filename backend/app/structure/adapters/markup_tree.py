@@ -505,6 +505,16 @@ def _document_children(data, html: bool, deadline: float | None, eager_end: bool
     yield from _iter_children(data, start, len(data), None, html, deadline, eager_end)
 
 
+def scan_children(data, start: int, end: int):
+    """按一层枚举 [start, end) 内的子项描述（供内嵌 XML 片段复用）。
+
+    属性面板的 XMP 包解析直接复用这套标签扫描：不构建 StructureNode，只产出
+    与结构树一致的描述符（类型、名称、区间、内容范围）。严格 XML 模式、无预算，
+    标签不闭合时区间延伸到片段末尾，不会抛错。
+    """
+    yield from _iter_children(data, start, end, None, False, None)
+
+
 # ---------------------------------------------------------------------------
 # 定位与结果构建
 # ---------------------------------------------------------------------------
