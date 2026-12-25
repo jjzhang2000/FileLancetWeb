@@ -12,12 +12,14 @@ from typing import Callable
 from app.services.file_service import mime_family
 from app.structure.adapters import (
     css_tree,
+    epub,
     gif,
     jpeg,
     json_tree,
     markup_tree,
     png,
     tiff,
+    zip_tree,
 )
 from app.structure.model import (
     NodeKind,
@@ -46,6 +48,8 @@ class FormatSpec:
     signatures: tuple[bytes, ...] = ()
     image_preview: bool = False
     markdown_preview: bool = False
+    # 书籍预览：按 OPF 阅读顺序逐章渲染（EPUB）
+    epub_book_preview: bool = False
     # 惰性构建：结构很大、需要按节点分页展开时使用（JSON / XML / JPEG 等）
     paged_builder: PagedStructureBuilder | None = None
     references: tuple[StructureReference, ...] = ()
@@ -116,6 +120,36 @@ IMAGE_FORMAT = FormatSpec(
     kind=NodeKind.BYTES,
     extensions=IMAGE_EXTS,
     image_preview=True,
+)
+
+# 压缩包：条目取自中央目录，结构按条目分页；扩展名在不同平台会推成
+# application/zip 或 application/x-zip-compressed，两者都登记
+ZIP_FORMAT = FormatSpec(
+    id="zip",
+    label="ZIP 压缩包",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"zip"}),
+    mimes=frozenset({
+        "application/zip", "application/x-zip-compressed", "application/x-zip",
+    }),
+    detected_mimes=frozenset({"application/zip", "application/x-zip-compressed"}),
+    signatures=zip_tree.SIGNATURES,
+    paged_builder=zip_tree.build_result,
+    references=zip_tree.ZIP_REFERENCES,
+)
+
+# EPUB 是 ZIP 之上的书籍格式：容器层复用 ZIP 适配器，语义层由 epub 适配器补
+EPUB_FORMAT = FormatSpec(
+    id="epub",
+    label="EPUB 电子书",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"epub"}),
+    mimes=frozenset({"application/epub+zip"}),
+    detected_mimes=frozenset({"application/epub+zip"}),
+    signatures=zip_tree.SIGNATURES,
+    epub_book_preview=True,
+    paged_builder=epub.build_result,
+    references=epub.EPUB_REFERENCES,
 )
 
 MARKDOWN_FORMAT = FormatSpec(
@@ -199,6 +233,8 @@ FORMATS: tuple[FormatSpec, ...] = (
     TIFF_FORMAT,
     PNG_FORMAT,
     GIF_FORMAT,
+    EPUB_FORMAT,
+    ZIP_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
     JSON_FORMAT,
@@ -218,7 +254,18 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
 
     图片族里内容检测优先于扩展名：PNG 改名成 .jpg 不会再按 JPEG 解析出空结构，
     直接走图片字节兜底。
+
+    压缩包同样内容优先：ZIP 内容（内容检测为 application/zip）即使命名成 .txt /
+    .html 也按压缩包解析，不按文本格式解出乱码；扩展名为 .zip 而内容不是 ZIP 时
+    仍归 ZIP，由签名校验把结构能力关掉、回退 Hex。内容检测为 EPUB 时先按 EPUB
+    解析（EPUB 也是 ZIP，必须排在 ZIP 之前）。
     """
+    if mime_detected is not None and mime_detected in EPUB_FORMAT.detected_mimes:
+        return EPUB_FORMAT
+
+    if mime_detected is not None and mime_detected in ZIP_FORMAT.detected_mimes:
+        return ZIP_FORMAT
+
     if (
         mime_detected is not None
         and mime_family(mime_detected) == "binary"
@@ -251,3 +298,18 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
             return spec
 
     return BINARY_FORMAT
+
+
+def match_path(
+    path: Path, filename: str, mime_type: str, mime_detected: str | None
+) -> FormatSpec:
+    """在 `match` 之后补一道内容判定：只认出 ZIP 时再看是不是 EPUB 容器。
+
+    真实电子书的 mimetype 条目常常排在 container.xml 之后或压缩存储，按文件头只能
+    认出「ZIP」，若就此归入压缩包，书籍预览与 OPF 语义结构都会消失。这里按 ZIP 内的
+    OCF 标记兜底；普通 ZIP（没有 container.xml、也没有 mimetype 声明）仍然归 ZIP。
+    """
+    spec = match(filename, mime_type, mime_detected)
+    if spec.id == "zip" and epub.looks_like_epub(path):
+        return EPUB_FORMAT
+    return spec

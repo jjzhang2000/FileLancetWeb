@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conftest  # noqa: E402,F401  让 unittest 入口也把临时目录指到 .tmp/tmp
 
 from app.services import analysis_service, file_service  # noqa: E402
-from app.structure import LazyStructureError, registry  # noqa: E402
+from app.structure import LazyStructureError, node_view, registry  # noqa: E402
 from app.structure.adapters import gif, png  # noqa: E402
 
 
@@ -431,9 +431,12 @@ class GifStructureTest(_TempCase):
         self.assertEqual(self.labels(sub_blocks), ["子块 0"])
         self.assertEqual(sub_blocks[0].length, 3)  # 长度字节 + 2 字节数据
         self.assertEqual(sub_blocks[0].extra["tree_type"], "subblock")
+        self.assertIsInstance(sub_blocks[0].extra["tree_data"], dict)
 
-        value = self.build_gif(content, pointer="/2/0/0", want_value=True)
-        self.assertIn("44 01", value.value)
+        hexed = node_view.node_hex(
+            gif.build_result, self.write(content, "sample.gif"), "/2/0/0", 0, 256
+        )
+        self.assertIn("44 01", hexed["dump"])
 
     def test_comment_preview_and_value(self):
         text = "note-" * 60

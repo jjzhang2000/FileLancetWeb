@@ -29,12 +29,8 @@ VALUE_MAX_CHARS = 200_000
 PREVIEW_MAX_BYTES = PREVIEW_CHARS * 4
 VALUE_MAX_BYTES = VALUE_MAX_CHARS * 4
 
-# 字节节点的 hexdump 预览字节数：统一在 1K 处截断，超出部分既不返回也不渲染
-HEX_PREVIEW_BYTES = 1024
-# 预览超出上限时节点描述里的提示（真实总长度另由描述前缀给出）
-HEX_PREVIEW_NOTE = "仅显示前 1K"
-# 字节节点按需取值同样夹在 1K 内：结构树的字节展示口径与预览一致
-HEX_VALUE_MAX_BYTES = HEX_PREVIEW_BYTES
+# 节点值（完整文本/字节）按需返回时的字符与字节上限
+HEX_VALUE_MAX_BYTES = 1024
 
 # 首屏探测预算：单个子项跳过超过该时长就放弃取长度，把大值交给「加载更多」
 PROBE_SECONDS = 0.08
@@ -112,16 +108,13 @@ def value_text(text: str) -> tuple[str, bool]:
     return text[:VALUE_MAX_CHARS], True
 
 
-def hex_descriptor(length: int, description: str | None = None) -> tuple[str, bool]:
-    """字节节点的描述与截断标记。
+def data_text(length: int, description: str | None = None) -> str:
+    """数据节点的描述：只给真实字节数，不再附带 1K hexdump 提示。
 
-    hexdump 统一在 1K 处截断：超出部分既不返回也不渲染，描述里保留真实总长度
-    并补「仅显示前 1K」，避免误以为数据只有这么长。
+    字节内容由前端点击节点后在节点框里按需分页读取（Hex / 预览 / 解压结构），
+    结构树本身只保留偏移与大小，避免同一份数据在树里再渲染一份。
     """
-    text = description or f"{length} B"
-    if length > HEX_PREVIEW_BYTES:
-        return f"{text}（{HEX_PREVIEW_NOTE}）", True
-    return text, False
+    return description or f"{length:,} B"
 
 
 def make_node(
@@ -166,8 +159,12 @@ def node_from(desc: dict, path: str) -> StructureNode:
     """把适配器描述符转成统一节点。
 
     描述符键：type / label / start / end / description，可选 container /
-    has_children / truncated / preview。二进制格式（JPEG/TIFF）用它构造节点，
+    has_children / truncated / data。二进制格式（JPEG/TIFF）用它构造节点，
     与 JSON/XML/CSS 共用同一套 extra 字段与前台上限。
+
+    ``data`` 表示该节点是「数据类节点」：结构树只展示偏移与大小，字节内容由
+    前端在节点框里按需请求（Hex / 预览 / 解压结构）；具体元信息（条目名、
+    解压参数）随 extra 一起下发，前端只当作可点击标记。
     """
     node = make_node(
         node_type=desc["type"],
@@ -180,8 +177,8 @@ def node_from(desc: dict, path: str) -> StructureNode:
         has_children=bool(desc.get("has_children", False)),
         truncated=bool(desc.get("truncated", False)),
     )
-    if desc.get("preview"):
-        node.preview = desc["preview"]
+    if desc.get("data") is not None:
+        node.extra["tree_data"] = desc["data"]
     return node
 
 

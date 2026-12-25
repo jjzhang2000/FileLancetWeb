@@ -123,28 +123,21 @@ class HexDumpLayoutTest(unittest.TestCase):
             self.assertTrue(second["dump"].startswith("00000100  00 01 02 03"))
 
 
-class HexDescriptorTest(unittest.TestCase):
-    """字节节点描述：1K 内给真实长度，超出补「仅显示前 1K」并标截断。"""
+class DataTextTest(unittest.TestCase):
+    """数据节点描述：只给真实字节数，不再附带 1K hexdump 提示。"""
 
-    def test_within_limit(self):
-        self.assertEqual(lazy_common.hex_descriptor(1024), ("1024 B", False))
-        self.assertEqual(lazy_common.hex_descriptor(3, "3 B"), ("3 B", False))
-
-    def test_over_limit(self):
-        text, truncated = lazy_common.hex_descriptor(1025)
-        self.assertTrue(truncated)
-        self.assertIn("1025 B", text)
-        self.assertIn("仅显示前 1K", text)
+    def test_length_only(self):
+        self.assertEqual(lazy_common.data_text(1024), "1,024 B")
+        self.assertEqual(lazy_common.data_text(3, "3 B"), "3 B")
 
     def test_custom_description_keeps_total_length(self):
-        text, truncated = lazy_common.hex_descriptor(5_000_000, "压缩图像数据（5000000 B）")
-        self.assertTrue(truncated)
-        self.assertIn("5000000 B", text)
-        self.assertIn("仅显示前 1K", text)
+        text = lazy_common.data_text(5_000_000, "压缩图像数据（5000000 B）")
+        self.assertEqual(text, "压缩图像数据（5000000 B）")
+        self.assertNotIn("仅显示前 1K", text)
 
 
 class PngDataNodeBoundaryTest(unittest.TestCase):
-    """PNG Data 节点：1K 边界处的预览行数与提示。"""
+    """PNG Data 节点：结构树只留偏移与大小，内容由节点视图按需读取。"""
 
     def build(self, payload: int) -> bytes:
         ihdr = png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
@@ -163,19 +156,11 @@ class PngDataNodeBoundaryTest(unittest.TestCase):
                 node = data_nodes[0]
                 self.assertEqual(node.label, "Data")
                 self.assertEqual(node.length, payload)
-                lead = node.offset % 16
-                self.assertEqual(
-                    len(node.preview.split("\n")),
-                    (min(payload, 1024) + lead + 15) // 16,
-                )
-                if payload > 1024:
-                    self.assertTrue(node.extra["tree_truncated"])
-                    self.assertIn("仅显示前 1K", node.description)
-                    self.assertTrue(node.preview.endswith(" …"))
-                else:
-                    self.assertFalse(node.extra["tree_truncated"])
-                    self.assertIn("1024 B", node.description)
-                    self.assertFalse(node.preview.endswith(" …"))
+                self.assertEqual(node.description, f"{payload:,} B")
+                self.assertNotIn("仅显示前 1K", node.description)
+                self.assertFalse(node.extra["tree_truncated"])
+                # 数据节点带标记：前端据此把点击导向节点框
+                self.assertIsInstance(node.extra["tree_data"], dict)
 
 
 if __name__ == "__main__":

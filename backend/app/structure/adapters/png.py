@@ -108,20 +108,15 @@ def _chunk_name(ctype: bytes) -> str:
 
 
 def _data_descriptor(data, label: str, start: int, end: int, node_type: str = "data"):
-    """字节节点描述符：统一 hexdump 预览 + 按需取值区间（预览上限 1K）。"""
+    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
     length = max(0, end - start)
-    text, truncated = lazy_common.hex_descriptor(length)
     return {
         "type": node_type,
         "label": label,
         "start": start,
         "end": end,
-        "description": text,
-        "preview": bytes_view.format_range(
-            data, start, length, lazy_common.HEX_PREVIEW_BYTES
-        ),
-        "truncated": truncated,
-        "value": ("hex", start, end),
+        "description": lazy_common.data_text(length),
+        "data": {"name": label},
     }
 
 

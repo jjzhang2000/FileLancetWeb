@@ -27,7 +27,8 @@ def analyze(
     path: Path, filename: str, mime_type: str, mime_detected: str | None
 ) -> Analysis:
     """判定文件的结构种类与展示能力；文本类同时给出检测编码。"""
-    spec = registry.match(filename, mime_type, mime_detected)
+    spec = registry.match_path(path, filename, mime_type, mime_detected)
+    structure_available = spec.paged_builder is not None and _content_matches(spec, path)
 
     encoding = None
     if spec.kind is NodeKind.LIST:
@@ -37,6 +38,9 @@ def analyze(
         preview = "image"
     elif spec.markdown_preview:
         preview = "markdown"
+    elif spec.epub_book_preview and structure_available:
+        # EPUB 的整体预览：按阅读顺序逐章渲染，与结构能力共用同一份签名校验
+        preview = "epub"
     else:
         preview = None
 
@@ -46,8 +50,7 @@ def analyze(
         format_label=spec.label,
         preview=preview,
         encoding=encoding,
-        structure_available=spec.paged_builder is not None
-        and _content_matches(spec, path),
+        structure_available=structure_available,
     )
 
 

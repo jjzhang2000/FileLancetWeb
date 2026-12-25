@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conftest  # noqa: E402,F401  让 unittest 入口也把临时目录指到 .tmp/tmp
 
 from app.services import analysis_service, file_service  # noqa: E402
-from app.structure import LazyStructureError, registry  # noqa: E402
+from app.structure import LazyStructureError, node_view, registry  # noqa: E402
 from app.structure.adapters import tiff  # noqa: E402
 
 
@@ -319,12 +319,14 @@ class TiffDataAreaTest(_TempCase):
         self.assertEqual(self.labels(strip), ["Tag", "Value", "Strip 0", "Strip 1"])
         self.assertEqual(strip[2].extra["tree_type"], "strip")
         self.assertEqual(strip[2].length, 16)
-        self.assertIn("A0 A0", strip[2].preview)
         self.assertEqual(strip[2].offset % 2, 0)
+        self.assertIsInstance(strip[2].extra["tree_data"], dict)
 
-        full = self.build(content, pointer="/1/2/2", want_value=True)
-        self.assertIn("A0 A0", full.value)
-        self.assertFalse(full.value_truncated)
+        hexed = node_view.node_hex(
+            tiff.build_result, self.write(content), "/1/2/2", 0, 256
+        )
+        self.assertIn("A0 A0", hexed["dump"])
+        self.assertFalse(hexed["dump"].startswith("0000A0"))
 
     def test_tile_offsets(self):
         content = data_area_tiff(0x0144, 0x0145, 1, 8)
@@ -339,7 +341,10 @@ class TiffDataAreaTest(_TempCase):
         self.assertEqual(self.labels(tile), ["Tag", "Value", "Tile 0"])
         self.assertEqual(tile[2].extra["tree_type"], "tile")
         self.assertEqual(tile[2].length, 8)
-        self.assertIn("A0 A0", tile[2].preview)
+        hexed = node_view.node_hex(
+            tiff.build_result, self.write(content), "/1/2/2", 0, 256
+        )
+        self.assertIn("A0 A0", hexed["dump"])
 
     def test_long_offset_array_pages(self):
         content = data_area_tiff(0x0111, 0x0117, 120, 4)
@@ -571,10 +576,10 @@ class TiffLargeFileTest(_TempCase):
         self.assertEqual(self.labels(strip), ["Tag", "Value", "Strip 0"])
         node = strip[2]
         self.assertEqual(node.length, 20 * 1024 * 1024)
-        self.assertIn("仅显示前 1K", node.description)
-        self.assertTrue(node.extra["tree_truncated"])
-        self.assertTrue(node.preview.endswith(" …"))
-        self.assertLess(len(node.preview), 8 * 1024)
+        self.assertEqual(node.description, "20971520 B")
+        self.assertNotIn("仅显示前 1K", node.description)
+        self.assertIsInstance(node.extra["tree_data"], dict)
+        self.assertFalse(node.extra["tree_truncated"])
 
 
 if __name__ == "__main__":

@@ -2,13 +2,18 @@
 
 import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from app.config import ENABLE_URL_IMPORT, MAX_UPLOAD_BYTES
 from app.models.schemas import (
+    EpubChapter,
+    EpubOutline,
     FileInfo,
     FileUploadResponse,
     HexData,
+    NodeHexData,
+    NodeInfo,
+    NodeTextPreview,
     SearchRequest,
     SearchResult,
     SiteStats,
@@ -26,7 +31,7 @@ from app.services import (
     stats_service,
     text_service,
 )
-from app.structure import LazyStructureError, registry
+from app.structure import LazyStructureError, epub_book, node_view, registry
 
 router = APIRouter(tags=["file"])
 
@@ -150,6 +155,199 @@ def get_structure(
     except Exception:
         # 兜底：不把 Python 异常原文暴露给前端
         raise HTTPException(status_code=400, detail="无法解析该文件的结构")
+
+
+def _data_builder(file_id: str):
+    """定位文件的结构构建函数：数据节点视图复用同一套惰性适配器。"""
+    info = file_service.get_file_info(file_id)
+    file_path = file_service.get_file_path(file_id)
+    spec = registry.match(
+        info["filename"], info["mime_type"], info["mime_type_detected"]
+    )
+    if spec.paged_builder is None:
+        raise node_view.NodeViewError(f"{spec.label}不支持结构解析")
+    return spec.paged_builder, file_path
+
+
+@router.get("/file/{file_id}/node")
+def get_data_node(file_id: str, path: str = ""):
+    """数据节点信息：字节区间与节点框可用的预览 / 解压结构能力。"""
+    try:
+        builder, file_path = _data_builder(file_id)
+        return NodeInfo(**node_view.node_info(builder, file_path, path))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该节点的数据")
+
+
+@router.get("/file/{file_id}/node/hex")
+def get_data_node_hex(
+    file_id: str,
+    path: str = "",
+    offset: int = 0,
+    length: int = 256,
+):
+    """节点内 Hex 分页：offset 相对节点起点，地址列仍取文件绝对偏移。"""
+    try:
+        builder, file_path = _data_builder(file_id)
+        return NodeHexData(
+            **node_view.node_hex(
+                builder, file_path, path, offset, min(max(length, 1), 4096)
+            )
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该节点的字节")
+
+
+@router.get("/file/{file_id}/node/preview")
+def get_data_node_preview(file_id: str, path: str = ""):
+    """节点预览：图片按 image/* 返回原始字节，文本/HTML 返回解码后的文本。"""
+    try:
+        builder, file_path = _data_builder(file_id)
+        preview = node_view.node_preview(builder, file_path, path)
+        if preview["kind"] == "image":
+            return Response(
+                content=preview["data"],
+                media_type=preview["mime"],
+                headers={"Cache-Control": "no-store"},
+            )
+        return NodeTextPreview(
+            kind=preview["kind"],
+            mime=preview["mime"],
+            text=preview["text"],
+            truncated=preview["truncated"],
+            note=preview["note"],
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法预览该节点的数据")
+
+
+@router.get("/file/{file_id}/node/resource")
+def get_data_node_resource(file_id: str, path: str = ""):
+    """节点框 HTML 预览里的包内图片：按包内路径按需解压，只服务图片类型。"""
+    try:
+        info = file_service.get_file_info(file_id)
+        spec = registry.match(
+            info["filename"], info["mime_type"], info["mime_type_detected"]
+        )
+        if spec.id not in ("zip", "epub"):
+            raise node_view.NodeViewError("该文件不是压缩包，无法读取包内资源")
+        raw, mime = node_view.node_resource(
+            file_service.get_file_path(file_id), path
+        )
+        return Response(
+            content=raw,
+            media_type=mime,
+            headers={"Cache-Control": "private, max-age=600"},
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该图片资源")
+
+
+@router.get("/file/{file_id}/node/structure")
+def get_data_node_structure(
+    file_id: str,
+    path: str = "",
+    inner: str = "",
+    offset: int = 0,
+    limit: int = analysis_service.DEFAULT_PAGE_SIZE,
+    value: bool = False,
+):
+    """压缩条目按需解压后用现有结构适配器生成结构树：path 定位节点，
+    inner 定位解压内容里的子项路径，offset/limit 分页，value=1 取完整值。"""
+    try:
+        builder, file_path = _data_builder(file_id)
+        return node_view.node_structure(
+            builder,
+            file_path,
+            path,
+            inner=inner,
+            offset=offset,
+            limit=limit,
+            want_value=value,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法生成该节点的解压结构")
+
+
+def _epub_path(file_id: str):
+    """EPUB 预览的入口校验：非 EPUB 直接给可读原因，不进入 ZIP 语义解析。"""
+    info = file_service.get_file_info(file_id)
+    path = file_service.get_file_path(file_id)
+    spec = registry.match_path(
+        path, info["filename"], info["mime_type"], info["mime_type_detected"]
+    )
+    if spec.id != "epub":
+        raise epub_book.EpubBookError(f"{spec.label}不是 EPUB，无法按书籍预览")
+    return path
+
+
+@router.get("/file/{file_id}/epub")
+def get_epub_outline(file_id: str):
+    """EPUB 书籍目录：按 OPF spine 串起的章节表，供预览按章取内容。"""
+    try:
+        path = _epub_path(file_id)
+        return EpubOutline(**epub_book.outline(path))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该电子书的目录")
+
+
+@router.get("/file/{file_id}/epub/chapter")
+def get_epub_chapter(file_id: str, index: int = 0):
+    """EPUB 章节内容：已净化的 HTML（禁脚本），图片由 /epub/resource 提供。"""
+    try:
+        path = _epub_path(file_id)
+        return EpubChapter(**epub_book.chapter(path, index))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该章节的内容")
+
+
+@router.get("/file/{file_id}/epub/resource")
+def get_epub_resource(file_id: str, path: str = ""):
+    """EPUB 章节内嵌图片：按包内路径按需解压，只服务图片类型。"""
+    try:
+        file_path = _epub_path(file_id)
+        raw, mime = epub_book.resource(file_path, path)
+        return Response(
+            content=raw,
+            media_type=mime,
+            headers={"Cache-Control": "private, max-age=600"},
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该图片资源")
 
 
 @router.get("/file/{file_id}/text")

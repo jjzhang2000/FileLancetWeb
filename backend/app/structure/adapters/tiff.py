@@ -185,24 +185,18 @@ def _data_descriptor(
     label: str,
     start: int,
     end: int,
-    value: tuple,
     description: str | None = None,
     node_type: str = "data",
 ) -> dict:
-    """字节节点描述符：统一 hexdump 预览 + 按需取值区间（预览上限 1K）。"""
+    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
     length = max(0, end - start)
-    text, truncated = lazy_common.hex_descriptor(length, description)
     return {
         "type": node_type,
         "label": label,
         "start": start,
         "end": end,
-        "description": text,
-        "preview": bytes_view.format_range(
-            data, start, length, lazy_common.HEX_PREVIEW_BYTES
-        ),
-        "truncated": truncated,
-        "value": value,
+        "description": lazy_common.data_text(length, description),
+        "data": {"name": label},
     }
 
 
@@ -628,7 +622,7 @@ def _data_area_descriptors(
         overrun = start + declared > limit
         note = f"{max(0, end - start)} B" + ("（越界）" if overrun else "")
         node = _data_descriptor(
-            ctx["data"], label, start, end, ("hex", start, end),
+            ctx["data"], label, start, end,
             description=note, node_type=node_type,
         )
         if overrun:
@@ -660,14 +654,12 @@ def entry_children(
         )
     tag_end = min(entry_pos + 8, limit)
     yield _data_descriptor(
-        data, "Tag", entry_pos, tag_end, ("hex", entry_pos, tag_end),
-        description=tag_desc,
+        data, "Tag", entry_pos, tag_end, description=tag_desc,
     )
     if value_len <= 0:
         return
     yield _data_descriptor(
         data, "Value", value_pos, value_pos + value_len,
-        ("hex", value_pos, value_pos + value_len),
     )
     if layout is None or layout["tag"] not in _DATA_AREA_TAGS:
         return

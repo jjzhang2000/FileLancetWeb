@@ -39,8 +39,6 @@ class StructureNode(BaseModel):
     length: int = 0
     # 说明文字（结构化解释）
     description: str = ""
-    # 字节节点的 hexdump 预览，由 bytes_view 统一格式化
-    preview: str | None = None
     children: list[StructureNode] = Field(default_factory=list)
     # 格式专属字段（如 EXIF 的 tag_id），不污染通用模型
     extra: dict[str, Any] = Field(default_factory=dict)
@@ -77,8 +75,8 @@ class Analysis(BaseModel):
     structure_kind: NodeKind
     format: str
     format_label: str
-    # 附加预览能力：图片预览 / Markdown 渲染
-    preview: Literal["image", "markdown"] | None = None
+    # 附加预览能力：图片预览 / Markdown 渲染 / EPUB 书籍预览
+    preview: Literal["image", "markdown", "epub"] | None = None
     # 文本类文件的检测编码，非文本为 None
     encoding: str | None = None
     # 是否可给出结构树

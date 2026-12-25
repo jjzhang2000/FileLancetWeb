@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conftest  # noqa: E402,F401  让 unittest 入口也把临时目录指到 .tmp/tmp
 
 from app.services import analysis_service, file_service  # noqa: E402
-from app.structure import LazyStructureError, registry  # noqa: E402
+from app.structure import LazyStructureError, node_view, registry  # noqa: E402
 from app.structure.adapters import jpeg, tiff  # noqa: E402
 
 # 1x1 PNG 文件头（用于验证「PNG 改名成 .jpg」不再按 JPEG 解析）
@@ -325,31 +325,28 @@ class JpegValueTest(_TempCase):
         self.assertEqual(full.value, comment)
         self.assertFalse(full.value_truncated)
 
-    def test_data_value_is_hexdump(self):
-        result = self.build(sample_jpeg(), pointer="/5/1", want_value=True)
-        self.assertIn("11 22 33", result.value)
-        self.assertFalse(result.value_truncated)
+    def test_data_node_hex_is_read_on_demand(self):
+        content = sample_jpeg()
+        path = self.write(content)
+        node = jpeg.build_result(path, "/5/1", 0, 1, False).root
+        self.assertEqual(node.label, "Data")
+        self.assertIsInstance(node.extra["tree_data"], dict)
+        hexed = node_view.node_hex(jpeg.build_result, path, "/5/1", 0, 256)
+        self.assertIn("11 22 33", hexed["dump"])
+        # 数据节点不再提供结构树内联值，只能从节点视图按需读取
+        with self.assertRaises(LazyStructureError):
+            jpeg.build_result(path, "/5/1", 0, 100, True)
 
-    def test_large_data_preview_capped_at_1k(self):
-        for size in (1024, 1025, 4096):
+    def test_large_data_node_has_no_inline_dump(self):
+        for size in (1024, 4096):
             scan = b"\x11" * size
             content = b"\xff\xd8" + sos_segment(scan) + b"\xff\xd9"
             node = self.build(content, pointer="/1").root.children[1]
             self.assertEqual(node.label, "Data")
             self.assertEqual(node.length, size)
-            lead = node.offset % 16
-            self.assertEqual(
-                len(node.preview.split("\n")),
-                (min(size, 1024) + lead + 15) // 16,
-            )
-            if size > 1024:
-                self.assertIn("仅显示前 1K", node.description)
-                self.assertIn(f"{size} B", node.description)
-                self.assertTrue(node.extra["tree_truncated"])
-                self.assertTrue(node.preview.endswith(" …"))
-            else:
-                self.assertFalse(node.extra["tree_truncated"])
-                self.assertFalse(node.preview.endswith(" …"))
+            self.assertEqual(node.description, f"压缩图像数据（{size} B）")
+            self.assertIn("tree_data", node.extra)
+            self.assertFalse(node.extra["tree_truncated"])
 
 
 class JpegRegistryTest(_TempCase):

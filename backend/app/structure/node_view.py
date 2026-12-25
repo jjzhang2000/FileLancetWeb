@@ -1,0 +1,465 @@
+"""数据节点视图：按节点字节区间分页读 Hex、生成预览、解压后复用结构适配器。
+
+结构树里的数据类节点（ZIP/EPUB 条目数据、PNG 块数据、JPEG 扫描数据、TIFF 的
+Tag/Value/条带/瓦片、GIF 子块 …）不再在树里内联 hexdump，只保留偏移与大小；
+用户点击后由前端在结构框下方打开「节点框」，按需请求：
+
+- Hex：按节点区间分页读取，页大小与 Hex 视图一致（16 行 × 16 字节），复用
+  ``bytes_view.format_hexdump`` 的地址对齐规则；读取一律夹在节点区间内；
+- 预览：图片按 image/* 返回可直接显示的内容；文本/HTML 解码后返回文本，
+  HTML 由前端放进无脚本的沙箱 iframe 渲染；超长内容截断并提示；
+- 解压结构：压缩条目按需解压（绝不整包解压），再用现有结构适配器
+  （XML / HTML / JSON / CSS / JPEG / PNG / GIF …）生成结构树，path / offset /
+  limit / value 契约与文件结构完全一致。
+
+预算与容错：解压输入沿用 ``zip_tree`` 的 8 MB 上限，预览图片 ≤ 8 MB、
+预览文本 ≤ 256 KB、解压结构 ≤ 4 MB；加密条目、超限、格式不支持都降级为可读
+错误（``NodeViewError``），不抛原生异常，也不越界读取节点区间之外的字节。
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import zlib
+from pathlib import Path
+
+from app.config import HEX_PAGE_SIZE, TEMP_DIR
+from app.services import bytes_view
+from app.structure import registry
+from app.structure.adapters import epub, zip_tree
+from app.structure.adapters.lazy_common import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    LazyStructureError,
+    ProbeDeadline,
+)
+from app.structure.model import StructureResult
+
+# 嗅探只读压缩数据的前 64 KB：解压出前 8 KB 足够判断图片签名与文本可读性
+SNIFF_INPUT_BYTES = 64 * 1024
+SNIFF_OUTPUT_BYTES = 8 * 1024
+
+# 预览与解压结构的体积上限
+MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_PREVIEW_TEXT_BYTES = 256 * 1024
+MAX_STRUCTURE_BYTES = 4 * 1024 * 1024
+
+# 图片内容签名（按顺序匹配，先命中先用）
+_IMAGE_SIGNATURES = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"BM", "image/bmp"),
+)
+
+_IMAGE_SUFFIX_MIMES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".jpe": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".webp": "image/webp",
+}
+
+# 文本类条目的 MIME：HTML 走安全渲染，其余按等宽文本展示
+_TEXT_SUFFIX_MIMES = {
+    ".txt": "text/plain",
+    ".css": "text/css",
+    ".csv": "text/csv",
+    ".js": "text/javascript",
+    ".json": "application/json",
+    ".md": "text/markdown",
+    ".xml": "application/xml",
+    ".opf": "application/oebps-package+xml",
+    ".ncx": "application/x-dtbncx+xml",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".xhtml": "application/xhtml+xml",
+    ".svg": "image/svg+xml",
+}
+
+_HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".svg"})
+
+# XML 兜底：扩展名不在注册表里（如 .ncx）时按内容首字符判断
+_XML_HEAD_BYTES = 512
+
+
+class NodeViewError(LazyStructureError):
+    """节点数据无法按需读取（不是数据节点、加密、超限或格式不支持）。"""
+
+
+def _suffix(name: str) -> str:
+    return Path(name).suffix.lower()
+
+
+def _image_mime(head: bytes, name: str) -> str:
+    """图片 MIME：优先按内容签名，其次按条目扩展名。"""
+    for signature, mime in _IMAGE_SIGNATURES:
+        if head.startswith(signature):
+            return mime
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return _IMAGE_SUFFIX_MIMES.get(_suffix(name), "")
+
+
+def _looks_like_text(head: bytes) -> bool:
+    """粗判文本：足够长、无 NUL、UTF-8 合法且以可打印 ASCII 为主。
+
+    只按「能解码」判断会把 JPEG 扫描数据这类随机字节误判成文本（短样本容易
+    恰好组成合法 UTF-8），因此再要求可打印字符占比，随机二进制过不了这一关。
+    """
+    if not head or b"\x00" in head:
+        return False
+    sample = head[:512]
+    if len(sample) < 16:
+        return False
+    text = sample.decode("utf-8", "ignore")
+    if len(text) < len(sample) * 0.9:
+        return False
+    printable = sum(1 for ch in text if 32 <= ord(ch) <= 126 or ch in "\t\r\n")
+    return printable / len(text) >= 0.85
+
+
+def _structure_spec(name: str, head: bytes):
+    """解压内容的格式适配器：先按条目名匹配，再按 XML 内容兜底。"""
+    spec = registry.match(name or "entry.bin", "", None)
+    if spec.paged_builder is None:
+        spec = None
+    elif spec.signatures and not any(
+        head.startswith(signature) for signature in spec.signatures
+    ):
+        spec = None
+    if spec is not None:
+        return spec
+    stripped = head[:_XML_HEAD_BYTES].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<?xml") or stripped.startswith(b"<"):
+        return registry.XML_FORMAT
+    return None
+
+
+def _resolve(builder, path: Path, pointer: str):
+    """按节点路径定位数据节点，返回 (节点, 数据元信息)。"""
+    result = builder(path, pointer, 0, 1, False)
+    meta = result.root.extra.get("tree_data")
+    if not isinstance(meta, dict):
+        raise NodeViewError("该节点没有可查看的数据内容")
+    return result.root, meta
+
+
+def _head_bytes(data, node, meta) -> tuple[bytes, str]:
+    """节点数据头部：压缩条目按需解压前若干字节，普通字节节点直接切片。"""
+    inflate = meta.get("inflate")
+    if not isinstance(inflate, dict):
+        start = node.offset
+        end = min(start + node.length, len(data))
+        return bytes(data[start:end]), ""
+
+    if meta.get("encrypted"):
+        return b"", "条目已加密，无法解压"
+
+    start, end = int(inflate["start"]), int(inflate["end"])
+    raw = bytes(data[start:min(end, start + SNIFF_INPUT_BYTES)])
+    method = int(inflate["method"])
+    if method == 0:
+        return raw, ""
+    if method != 8:
+        return b"", f"{zip_tree._method_name(method)} 不支持解压"
+    try:
+        return zlib.decompressobj(-15).decompress(raw, SNIFF_OUTPUT_BYTES), ""
+    except zlib.error:
+        return b"", "压缩数据损坏，无法解压"
+
+
+def _entry_bytes(data, inflate: dict, limit: int) -> tuple[bytes, str]:
+    """按需解压单个条目，输出夹在 limit 内；不解压整包、不越界。"""
+    start, end = int(inflate["start"]), int(inflate["end"])
+    compressed = max(0, end - start)
+    if compressed > zip_tree.MAX_INFLATE_INPUT:
+        return b"", (
+            f"压缩数据 {compressed:,} B 超过解压上限"
+            f"（{zip_tree.MAX_INFLATE_INPUT // (1024 * 1024)} MB）"
+        )
+    return zip_tree._inflate(data, start, end, int(inflate["method"]), limit)
+
+
+def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
+    """节点预览能力：图片 / 文本 / HTML；无法判断时不给预览 Tab。"""
+    if meta.get("encrypted"):
+        return None
+    mime = _image_mime(head, name)
+    if mime:
+        return {"kind": "image", "mime": mime, "note": ""}
+
+    suffix = _suffix(name)
+    if suffix in _HTML_SUFFIXES:
+        return {"kind": "html", "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
+    if suffix in _TEXT_SUFFIX_MIMES:
+        return {"kind": "text", "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
+    if _looks_like_text(head):
+        return {"kind": "text", "mime": "text/plain", "note": ""}
+    return None
+
+
+def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
+    """解压结构能力：只有压缩条目数据才可能解压出结构树。"""
+    if not isinstance(meta.get("inflate"), dict) or meta.get("encrypted"):
+        return None
+    spec = _structure_spec(name, head)
+    if spec is None:
+        return None
+    return {"format": spec.id, "label": spec.label, "page_size": DEFAULT_PAGE_SIZE}
+
+
+def node_info(builder, path: Path, pointer: str) -> dict:
+    """节点信息：字节区间、Hex 页大小与可用的预览/解压结构能力。"""
+    node, meta = _resolve(builder, path, pointer)
+    name = str(meta.get("name") or node.label)
+    with bytes_view.mapped(path) as data:
+        head, error = _head_bytes(data, node, meta)
+
+    note = error
+    preview = None if error else _preview_capability(name, meta, head)
+    structure = None if error else _structure_capability(name, meta, head)
+    if meta.get("encrypted") and not note:
+        note = "条目已加密，无法解压预览（仅显示压缩后的字节）"
+    return {
+        "path": pointer,
+        "name": name,
+        "offset": node.offset,
+        "length": node.length,
+        "page_size": HEX_PAGE_SIZE,
+        "preview": preview,
+        "structure": structure,
+        "note": note,
+    }
+
+
+def node_hex(
+    builder, path: Path, pointer: str, offset: int = 0, length: int = HEX_PAGE_SIZE
+) -> dict:
+    """按节点区间分页读取 Hex：偏移相对节点起点，地址列仍取文件绝对偏移。"""
+    node, _meta = _resolve(builder, path, pointer)
+    total = max(0, node.length)
+    relative = min(max(0, offset), total)
+    span = min(max(1, length), total - relative) if relative < total else 0
+    with bytes_view.mapped(path) as data:
+        start = node.offset + relative
+        raw = bytes(data[start:min(start + span, len(data))])
+    return {
+        "offset": relative,
+        "absolute_offset": node.offset + relative,
+        "total_size": total,
+        "page_size": HEX_PAGE_SIZE,
+        "bytes": list(raw),
+        "ascii": "".join(chr(b) if 32 <= b <= 126 else "." for b in raw),
+        "dump": bytes_view.format_hexdump(raw, node.offset + relative),
+    }
+
+
+def _html_preview(index: dict, name: str, text: str) -> tuple[str, bool]:
+    """HTML 节点预览：与书籍预览同一套净化，图片换成包内资源直链或占位。
+
+    ``node_view`` 与 ``epub_book`` 互相引用（书籍预览用节点预览的图片上限），
+    因此在函数内延迟导入，避免模块级循环。
+    """
+    from app.structure import epub_book
+
+    return epub_book.render_node_html(index, name, text)
+
+
+def _archive_index(data) -> dict:
+    """当前压缩包的条目索引：图片相对路径按同一份中央目录解析。"""
+    ctx = {"data": data, "size": len(data), "deadline": ProbeDeadline()}
+    return epub._entry_index(ctx)
+
+
+def node_preview(builder, path: Path, pointer: str) -> dict:
+    """节点预览：图片返回原始字节与 MIME，文本/HTML 返回解码后的文本。
+
+    HTML（.html/.xhtml/.svg）先按书籍预览同一套白名单净化，再把 ``<img>``
+    的相对地址以当前条目所在目录为基准解析成包内路径：包内图片交给前端按
+    ``/node/resource`` 取，缺失/超限/外链换成可读占位，不发任何外部请求。
+    """
+    node, meta = _resolve(builder, path, pointer)
+    name = str(meta.get("name") or node.label)
+    inflate = meta.get("inflate")
+
+    with bytes_view.mapped(path) as data:
+        head, error = _head_bytes(data, node, meta)
+        if error:
+            raise NodeViewError(error)
+        capability = _preview_capability(name, meta, head)
+        if capability is None:
+            raise NodeViewError("该节点数据没有可用的预览")
+
+        if capability["kind"] == "image":
+            if isinstance(inflate, dict):
+                declared = inflate.get("declared")
+                if isinstance(declared, int) and declared > MAX_PREVIEW_IMAGE_BYTES:
+                    raise NodeViewError(
+                        f"图片 {declared:,} B 超过预览上限"
+                        f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
+                    )
+                raw, error = _entry_bytes(data, inflate, MAX_PREVIEW_IMAGE_BYTES)
+            else:
+                if node.length > MAX_PREVIEW_IMAGE_BYTES:
+                    raise NodeViewError(
+                        f"图片 {node.length:,} B 超过预览上限"
+                        f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
+                    )
+                raw = bytes(
+                    data[node.offset:min(node.offset + node.length, len(data))]
+                )
+            if error:
+                raise NodeViewError(error)
+            if not raw:
+                raise NodeViewError("节点数据为空，无法预览")
+            return {
+                "kind": "image",
+                "mime": capability["mime"],
+                "data": raw,
+                "note": "",
+            }
+
+        if isinstance(inflate, dict):
+            raw, error = _entry_bytes(data, inflate, MAX_PREVIEW_TEXT_BYTES)
+            declared = inflate.get("declared")
+        else:
+            raw = bytes(
+                data[
+                    node.offset:min(
+                        node.offset + MAX_PREVIEW_TEXT_BYTES, len(data)
+                    )
+                ]
+            )
+            declared = node.length
+
+        if error:
+            raise NodeViewError(error)
+        text = raw.decode("utf-8", "replace").lstrip("\ufeff")
+        truncated = (
+            isinstance(declared, int) and declared > len(raw)
+        ) or len(raw) >= MAX_PREVIEW_TEXT_BYTES
+        if capability["kind"] == "html":
+            # 包内 HTML 才有可解析的相对资源；普通数据节点按无索引处理（给占位）
+            index = _archive_index(data) if isinstance(inflate, dict) else {}
+            text, html_truncated = _html_preview(index, name, text)
+            truncated = truncated or html_truncated
+
+    return {
+        "kind": capability["kind"],
+        "mime": capability["mime"],
+        "text": text,
+        "truncated": truncated,
+        "note": (
+            f"仅显示前 {MAX_PREVIEW_TEXT_BYTES // 1024} KB" if truncated else ""
+        ),
+    }
+
+
+def node_resource(path: Path, resource_path: str) -> tuple[bytes, str]:
+    """按包内路径取节点框预览用到的图片资源：只服务图片，缺失/超限给可读原因。
+
+    路径沿用 ``epub._resolve_href`` 的同一套口径（百分号解码、去掉查询串与
+    锚点、``..`` 折叠），只按中央目录精确查找条目，读不到包外文件；外链与
+    ``data:`` 直接拒绝，任何请求都不会出站。
+    """
+    from app.structure import epub_book
+
+    raw = (resource_path or "").strip()
+    if not raw:
+        raise NodeViewError("资源路径为空")
+    if "://" in raw or raw.lower().startswith("data:"):
+        raise NodeViewError("只允许读取压缩包内的图片资源")
+    return epub_book.resource(path, epub._resolve_href("", raw))
+
+
+def _write_temp(raw: bytes, name: str) -> Path:
+    """把解压结果落到项目临时目录，供现有结构适配器按路径解析。"""
+    suffix = _suffix(name)
+    if not suffix or len(suffix) > 8:
+        suffix = ".bin"
+    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="node-", suffix=suffix, dir=str(TEMP_DIR))
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(raw)
+    return Path(tmp)
+
+
+def node_structure(
+    builder,
+    path: Path,
+    pointer: str,
+    inner: str = "",
+    offset: int = 0,
+    limit: int = DEFAULT_PAGE_SIZE,
+    want_value: bool = False,
+) -> StructureResult:
+    """压缩条目按需解压后，用现有结构适配器生成结构树（支持分页与 path）。"""
+    node, meta = _resolve(builder, path, pointer)
+    inflate = meta.get("inflate")
+    if not isinstance(inflate, dict):
+        raise NodeViewError("该节点不是压缩条目数据，无法生成解压结构")
+    if meta.get("encrypted"):
+        raise NodeViewError("条目已加密，无法解压")
+
+    name = str(meta.get("name") or node.label)
+    with bytes_view.mapped(path) as data:
+        head, error = _head_bytes(data, node, meta)
+        if error:
+            raise NodeViewError(error)
+        spec = _structure_spec(name, head)
+        if spec is None:
+            raise NodeViewError(f"解压内容的格式不支持结构解析（{name or '未知名称'}）")
+
+        declared = inflate.get("declared")
+        if isinstance(declared, int) and declared > MAX_STRUCTURE_BYTES:
+            raise NodeViewError(
+                f"解压后 {declared:,} B 超过结构分析上限"
+                f"（{MAX_STRUCTURE_BYTES // (1024 * 1024)} MB）"
+            )
+        raw, error = _entry_bytes(data, inflate, MAX_STRUCTURE_BYTES)
+        if error:
+            raise NodeViewError(error)
+        if not raw:
+            raise NodeViewError("解压结果为空，无法生成结构")
+        if isinstance(declared, int) and declared > len(raw):
+            raise NodeViewError(
+                f"解压后 {declared:,} B 超过结构分析上限"
+                f"（{MAX_STRUCTURE_BYTES // (1024 * 1024)} MB）"
+            )
+
+    if spec.signatures and not any(
+        raw.startswith(signature) for signature in spec.signatures
+    ):
+        raise NodeViewError("解压内容与格式签名不符")
+
+    tmp = _write_temp(raw, name)
+    try:
+        result = spec.paged_builder(
+            tmp,
+            inner,
+            max(0, offset),
+            min(max(1, limit), MAX_PAGE_SIZE),
+            want_value,
+        )
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    # 解压内容里的偏移是相对值，换算成以节点数据起点为基准的参照地址后再下发
+    _rebase_offsets(result.root, node.offset)
+    return result
+
+
+def _rebase_offsets(node, base: int) -> None:
+    """把解压结构里的相对偏移换算成「节点基准 + 相对偏移」的参照地址。
+
+    deflate 条目解压后的字节在文件里并不连续，这个地址只用于和 Hex 的基准
+    对齐展示，不代表可跳转的真实位置；stored 条目则就是字节的真实位置。
+    """
+    node.offset += base
+    for child in node.children:
+        _rebase_offsets(child, base)

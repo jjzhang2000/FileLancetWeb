@@ -54,6 +54,78 @@ class HexData(BaseModel):
     dump: str
 
 
+class NodePreviewCapability(BaseModel):
+    """数据节点的预览能力：图片 / 文本 / HTML。"""
+    kind: str
+    mime: str = ""
+    note: str = ""
+
+
+class NodeStructureCapability(BaseModel):
+    """压缩条目解压后可用于结构分析的格式。"""
+    format: str
+    label: str
+    page_size: int = 100
+
+
+class NodeInfo(BaseModel):
+    """数据节点信息：字节区间与节点框可用的标签页能力。"""
+    path: str = ""
+    name: str = ""
+    offset: int = 0
+    length: int = 0
+    page_size: int = 256
+    preview: NodePreviewCapability | None = None
+    structure: NodeStructureCapability | None = None
+    note: str = ""
+
+
+class NodeHexData(BaseModel):
+    """节点内的 Hex 分页：offset 相对节点起点，地址列取文件绝对偏移。"""
+    offset: int
+    absolute_offset: int
+    total_size: int
+    page_size: int
+    bytes: list[int]
+    ascii: str
+    dump: str
+
+
+class NodeTextPreview(BaseModel):
+    """数据节点的文本/HTML 预览。"""
+    kind: str
+    mime: str = ""
+    text: str = ""
+    truncated: bool = False
+    note: str = ""
+
+
+class EpubChapterRef(BaseModel):
+    """书籍目录里的一章：阅读顺序里的序号、标题与原始 href。"""
+    index: int
+    title: str = ""
+    href: str = ""
+
+
+class EpubOutline(BaseModel):
+    """EPUB 书籍目录：按 OPF spine 串起的章节表与体积提示。"""
+    title: str = ""
+    chapters: list[EpubChapterRef] = []
+    chapter_count: int = 0
+    declared_bytes: int = 0
+    note: str = ""
+
+
+class EpubChapter(BaseModel):
+    """EPUB 章节内容：已净化的 HTML（图片走 data-epub-path）与可读提示。"""
+    index: int = 0
+    title: str = ""
+    html: str = ""
+    chapter_count: int = 0
+    truncated: bool = False
+    note: str = ""
+
+
 class TextStats(BaseModel):
     lines: int
     chars: int
