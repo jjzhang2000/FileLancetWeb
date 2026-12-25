@@ -1,11 +1,24 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { getFileStructure } from "@/services/api";
+import type { StructureQuery } from "@/services/api";
 import type { FileStructure, StructureNode } from "@/types";
 
 interface LazyStructureTreeProps {
-  fileId: string;
   structure: FileStructure;
+  /** 按节点路径 / 分页 / 取值加载：结构框用文件结构接口，节点框用解压结构接口 */
+  load: (query: StructureQuery) => Promise<FileStructure>;
+  /** 数据类节点点击：在结构框下方打开节点框（不传则该树里的数据节点不可点） */
+  onDataNodeClick?: (node: DataNodeTarget) => void;
+  /** 当前打开的节点路径：行高亮，同时用于「再次点击收起」的判定 */
+  activeDataPath?: string;
+}
+
+/** 数据节点点击时传给节点框的定位信息 */
+export interface DataNodeTarget {
+  path: string;
+  label: string;
+  offset: number;
+  length: number;
 }
 
 /** 节点上由惰性适配器附带的结构信息（JSON 为 json_*，其余格式为 tree_*） */
@@ -20,6 +33,8 @@ interface LazyNodeExtra {
   tree_container?: boolean;
   tree_has_children?: boolean;
   tree_truncated?: boolean;
+  /** 数据类节点标记：字节内容由节点框按需读取 */
+  tree_data?: Record<string, unknown>;
 }
 
 interface NodeMeta {
@@ -28,6 +43,7 @@ interface NodeMeta {
   container: boolean;
   hasChildren: boolean;
   truncated: boolean;
+  isData: boolean;
 }
 
 interface ChildPage {
@@ -75,6 +91,23 @@ const TYPE_LABELS: Record<string, string> = {
   extension: "扩展",
   application: "应用扩展",
   trailer: "结束符",
+  zip: "ZIP",
+  "central-directory": "中央目录",
+  record: "记录",
+  folder: "目录",
+  "local-header": "本地文件头",
+  epub: "EPUB",
+  container: "容器",
+  rootfile: "OPF 引用",
+  metadata: "元数据",
+  manifest: "清单",
+  spine: "阅读顺序",
+  guide: "指南",
+  toc: "目录",
+  chapter: "章节",
+  item: "资源",
+  itemref: "顺序项",
+  reference: "指南项",
 };
 
 function indentFor(depth: number): number {
@@ -82,7 +115,8 @@ function indentFor(depth: number): number {
 }
 
 function formatOffset(n: number): string {
-  return `0x${n.toString(16).toUpperCase().padStart(8, "0")}`;
+  // 与 Hex 地址列统一：8 位小写十六进制
+  return `0x${n.toString(16).padStart(8, "0")}`;
 }
 
 function nodeMeta(node: StructureNode): NodeMeta {
@@ -96,15 +130,22 @@ function nodeMeta(node: StructureNode): NodeMeta {
       extra.tree_has_children ?? extra.json_has_children
     ),
     truncated: Boolean(extra.tree_truncated ?? extra.json_truncated),
+    isData: extra.tree_data !== undefined,
   };
 }
 
 /**
- * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF 共用。
+ * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB 共用。
  * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
- * 字节节点（JPEG/TIFF/PNG/GIF 的 Data、Tag、Value）展示 hexdump 预览。
+ * 数据类节点只显示偏移与大小，点击后在结构框下方的节点框里按需查看
+ * Hex / 预览 / 解压结构。
  */
-export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps) {
+export function LazyStructureTree({
+  structure,
+  load,
+  onDataNodeClick,
+  activeDataPath,
+}: LazyStructureTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // 各节点已加载的子项（根节点额外页也记在 "" 下）
   const [appended, setAppended] = useState<Record<string, StructureNode[]>>({});
@@ -123,7 +164,7 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
     async (path: string, offset: number) => {
       setLoading((prev) => ({ ...prev, [path]: true }));
       try {
-        const result = await getFileStructure(fileId, { path, offset });
+        const result = await load({ path, offset });
         const nodes = result.root.children;
         setAppended((prev) => ({
           ...prev,
@@ -149,14 +190,14 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
         });
       }
     },
-    [fileId]
+    [load]
   );
 
   const loadValue = useCallback(
     async (path: string) => {
       setLoading((prev) => ({ ...prev, [path]: true }));
       try {
-        const result = await getFileStructure(fileId, { path, value: true });
+        const result = await load({ path, value: true });
         setValues((prev) => ({
           ...prev,
           [path]: {
@@ -177,7 +218,7 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
         });
       }
     },
-    [fileId]
+    [load]
   );
 
   const toggle = (node: StructureNode) => {
@@ -195,7 +236,7 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
     if (meta.hasChildren && !appended[meta.path]) {
       void loadChildren(meta.path, 0);
     }
-    if (!meta.container && meta.truncated && !values[meta.path]) {
+    if (!meta.container && !values[meta.path] && meta.truncated) {
       void loadValue(meta.path);
     }
   };
@@ -208,29 +249,58 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
     <>
       {nodes.map((node) => {
         const meta = nodeMeta(node);
-        const expandable = meta.hasChildren || meta.truncated;
+        // 数据类节点不再内联展开：点击后交给结构框下方的节点框
+        const dataClickable = meta.isData && Boolean(onDataNodeClick);
+        // 数据节点也可能带子项（如 container.xml / 目录 文档自身的 XML 子树）：
+        // 点行开节点框，点箭头就地展开，两者互不抢动作
+        const expandable = meta.hasChildren || (!meta.isData && meta.truncated);
         const isExpanded = expanded.has(meta.path);
         const value = values[meta.path];
         const childNodes = appended[meta.path] ?? [];
+        const active = dataClickable && activeDataPath === meta.path;
 
         return (
           <div key={meta.path} className="min-w-0">
             <div
               className={`flex min-w-0 items-start gap-2 py-0.5 ${
-                expandable ? "cursor-pointer hover:bg-muted/50" : ""
+                dataClickable || expandable
+                  ? `cursor-pointer hover:bg-muted/50 ${
+                      active ? "bg-accent/60" : ""
+                    }`
+                  : ""
               }`}
-              onClick={() => expandable && toggle(node)}
+              onClick={() => {
+                if (dataClickable) {
+                  onDataNodeClick?.({
+                    path: meta.path,
+                    label: node.label,
+                    offset: node.offset,
+                    length: node.length,
+                  });
+                  return;
+                }
+                if (expandable) toggle(node);
+              }}
             >
               <div
                 className="flex min-w-0 flex-1 items-start gap-1"
                 style={{ paddingLeft: indentFor(depth) }}
               >
                 {expandable ? (
-                  isExpanded ? (
-                    <ChevronDown className="mt-[3px] size-3 shrink-0" />
-                  ) : (
-                    <ChevronRight className="mt-[3px] size-3 shrink-0" />
-                  )
+                  <span
+                    className="-m-0.5 shrink-0 cursor-pointer p-0.5"
+                    title={isExpanded ? "收起子项" : "展开子项"}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggle(node);
+                    }}
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="mt-[3px] size-3" />
+                    ) : (
+                      <ChevronRight className="mt-[3px] size-3" />
+                    )}
+                  </span>
                 ) : (
                   <span className="size-3 shrink-0" />
                 )}
@@ -254,26 +324,14 @@ export function LazyStructureTree({ fileId, structure }: LazyStructureTreeProps)
                 {node.description}
               </span>
             </div>
-            {node.preview && (
-              <pre
-                className="whitespace-pre rounded bg-muted/40 px-2 py-1 text-muted-foreground"
-                style={{ marginLeft: indentFor(depth) + 16 }}
-              >
-                {node.preview}
-              </pre>
-            )}
+            {/* 文本类节点的完整值按需加载；数据节点一律走节点框，树里不再渲染字节 */}
             {isExpanded && value && (
               <pre
-                className={`${
-                  node.preview ? "whitespace-pre" : "whitespace-pre-wrap break-all"
-                } rounded bg-muted/40 px-2 py-1 text-muted-foreground`}
+                className="whitespace-pre-wrap break-all rounded bg-muted/40 px-2 py-1 text-muted-foreground"
                 style={{ marginLeft: indentFor(depth) + 16 }}
               >
                 {value.text}
-                {value.truncated &&
-                  (node.preview
-                    ? "\n…（仅显示前 1K）"
-                    : "\n…（已截断，仅显示前 200000 个字符）")}
+                {value.truncated && "\n…（已截断，仅显示前 200000 个字符）"}
               </pre>
             )}
             {isExpanded && meta.hasChildren && (

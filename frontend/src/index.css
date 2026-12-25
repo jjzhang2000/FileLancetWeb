@@ -138,3 +138,323 @@
     background-clip: padding-box;
   }
 }
+
+/* EPUB 书籍预览的排版口径，全部限定在 .epub-flow 作用域内。
+   书内的 <style> 与 style 属性按安全策略整体丢弃（不能执行书目自带样式），因此层级
+   完全由这里的站内样式提供：字体沿用站点正文字体，只给 code/pre 用等宽，避免书目自带
+   字体造成跳变。标题字号逐级递减、正文有段距与行高，强调/列表/引用/代码/表格/图注
+   都有明确样式。 */
+.epub-flow {
+  line-height: 1.75;
+  text-align: left;
+}
+
+/* 章节首个块不留顶部外边距：分页后页首不应出现一段空白 */
+.epub-flow > .epub-page-content > :first-child {
+  margin-top: 0;
+}
+
+.epub-flow h1,
+.epub-flow h2,
+.epub-flow h3,
+.epub-flow h4,
+.epub-flow h5,
+.epub-flow h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+  margin: 1.1em 0 0.5em;
+}
+
+.epub-flow h1 {
+  font-size: 1.5rem;
+  margin-bottom: 0.6em;
+}
+
+.epub-flow h2 {
+  font-size: 1.3rem;
+}
+
+.epub-flow h3 {
+  font-size: 1.15rem;
+}
+
+.epub-flow h4 {
+  font-size: 1.05rem;
+}
+
+.epub-flow h5 {
+  font-size: 1rem;
+}
+
+.epub-flow h6 {
+  font-size: 0.95rem;
+  color: var(--muted-foreground);
+}
+
+.epub-flow p {
+  margin: 0 0 0.75em;
+}
+
+.epub-flow p:last-child {
+  margin-bottom: 0;
+}
+
+/* 行内语义：粗体/斜体/下划线/删除线/上下标/行内代码 */
+.epub-flow strong,
+.epub-flow b {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.epub-flow em,
+.epub-flow i,
+.epub-flow cite,
+.epub-flow var {
+  font-style: italic;
+}
+
+.epub-flow u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.epub-flow s {
+  text-decoration: line-through;
+}
+
+.epub-flow small {
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+}
+
+.epub-flow sub,
+.epub-flow sup {
+  font-size: 0.75em;
+  line-height: 1;
+}
+
+.epub-flow q {
+  quotes: "「" "」" "『" "』";
+}
+
+.epub-flow abbr {
+  border-bottom: 1px dotted var(--border);
+  text-decoration: none;
+}
+
+/* 列表：缩进 + 符号，嵌套无序列表换符号 */
+.epub-flow ul,
+.epub-flow ol {
+  margin: 0 0 0.75em;
+  padding-left: 1.5em;
+}
+
+.epub-flow ul {
+  list-style: disc;
+}
+
+.epub-flow ol {
+  list-style: decimal;
+}
+
+.epub-flow ul ul {
+  list-style: circle;
+}
+
+.epub-flow ul ul ul {
+  list-style: square;
+}
+
+.epub-flow li {
+  margin: 0.3em 0;
+}
+
+.epub-flow li > p {
+  margin: 0 0 0.3em;
+}
+
+.epub-flow li::marker {
+  color: var(--muted-foreground);
+}
+
+.epub-flow dl {
+  margin: 0 0 0.9em;
+}
+
+.epub-flow dt {
+  font-weight: 600;
+  margin-top: 0.4em;
+}
+
+.epub-flow dd {
+  margin: 0 0 0.2em 1.2em;
+}
+
+/* 引用：左侧竖线 + 弱化文字色 */
+.epub-flow blockquote {
+  margin: 0 0 0.9em;
+  padding: 0.15em 0 0.15em 0.9em;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.epub-flow blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* 代码：等宽 + 底色，块级代码换行不产生内部横向滚动 */
+.epub-flow pre {
+  margin: 0 0 0.9em;
+  padding: 0.65em 0.8em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.9em;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.epub-flow code,
+.epub-flow kbd,
+.epub-flow samp {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.9em;
+  background: rgba(127, 127, 127, 0.14);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+
+.epub-flow pre code,
+.epub-flow pre kbd,
+.epub-flow pre samp {
+  background: none;
+  padding: 0;
+  font-size: 1em;
+}
+
+/* 表格：边框 + 单元格内边距，表头加重 */
+.epub-flow table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 0.9em;
+  font-size: 0.95em;
+}
+
+.epub-flow caption {
+  caption-side: top;
+  text-align: left;
+  font-size: 0.9em;
+  color: var(--muted-foreground);
+  margin-bottom: 0.4em;
+}
+
+.epub-flow th,
+.epub-flow td {
+  border: 1px solid var(--border);
+  padding: 0.4em 0.6em;
+  text-align: left;
+  vertical-align: top;
+}
+
+.epub-flow th {
+  background: rgba(127, 127, 127, 0.12);
+  font-weight: 600;
+}
+
+.epub-flow hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.2em 0;
+}
+
+/* 图片与图文混排：最大宽度夹在版心内、水平居中，图注弱化居中 */
+.epub-flow img,
+.epub-flow svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.epub-flow img {
+  display: block;
+  margin: 0.7em auto;
+  border-radius: 6px;
+}
+
+.epub-flow figure {
+  margin: 0 0 0.9em;
+}
+
+.epub-flow figure img {
+  margin: 0 auto 0.45em;
+}
+
+.epub-flow figcaption {
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+  text-align: center;
+  line-height: 1.6;
+}
+
+/* 图注：书里常把图注写成独立段落（如 class="tz"），后端会译成这个站内类名 */
+.epub-flow .epub-caption {
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+  text-align: center;
+  line-height: 1.6;
+  margin: 0.3em 0 0.9em;
+}
+
+
+.epub-flow [data-epub-missing] {
+  color: var(--faint);
+}
+
+/* EPUB 分页：正文排进多列容器（列宽=内容框宽、容器高=内容框高），断列即分页。
+   段落、标题、列表项、图片都按「不可分割单元」处理，不跨页劈开；单块本身高过
+   一页时由浏览器按行/按块续排，图片等比缩到一页内。 */
+.epub-paged {
+  column-gap: 0;
+  column-fill: auto;
+  word-break: break-word;
+}
+
+.epub-paged p,
+.epub-paged li,
+.epub-paged dt,
+.epub-paged dd,
+.epub-paged h1,
+.epub-paged h2,
+.epub-paged h3,
+.epub-paged h4,
+.epub-paged h5,
+.epub-paged h6,
+.epub-paged pre,
+.epub-paged blockquote,
+.epub-paged figure,
+.epub-paged figcaption,
+.epub-paged table,
+.epub-paged tr,
+.epub-paged img,
+.epub-paged svg,
+.epub-paged hr {
+  break-inside: avoid;
+}
+
+.epub-paged h1,
+.epub-paged h2,
+.epub-paged h3,
+.epub-paged h4,
+.epub-paged h5,
+.epub-paged h6 {
+  break-after: avoid;
+}
+
+.epub-paged img,
+.epub-paged svg {
+  max-height: calc(var(--epub-page-height, 100vh) - 1.5rem);
+  width: auto;
+}

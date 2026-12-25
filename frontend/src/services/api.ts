@@ -1,8 +1,14 @@
 import type {
+  DataNodeInfo,
+  EpubChapter,
+  EpubOutline,
   FileAnalysis,
   FileInfo,
   FileStructure,
   FileUploadResponse,
+  NodeHexData,
+  NodePreview,
+  NodeTextPreview,
   TextContent,
   TextPage,
   HexData,
@@ -41,23 +47,7 @@ async function request<T>(
   options?: RequestInit
 ): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, options);
-  if (!res.ok) {
-    let message = `请求失败（HTTP ${res.status}）`;
-    let code: string | undefined;
-    try {
-      const body = await res.json();
-      const detail = body?.detail;
-      if (typeof detail === "string") {
-        message = detail;
-      } else if (detail && typeof detail === "object") {
-        if (typeof detail.message === "string") message = detail.message;
-        if (typeof detail.code === "string") code = detail.code;
-      }
-    } catch {
-      // 响应体不是 JSON 时沿用默认提示
-    }
-    throw new ApiError(message, res.status, code);
-  }
+  if (!res.ok) throw await failure(res);
   return res.json();
 }
 
@@ -172,9 +162,116 @@ export async function getFileStructure(
   return request<FileStructure>(`/file/${id}/structure${qs ? `?${qs}` : ""}`);
 }
 
+/** 数据节点信息：字节区间与 Hex / 预览 / 解压结构的可用能力 */
+export async function getDataNode(
+  id: string,
+  path: string
+): Promise<DataNodeInfo> {
+  const params = new URLSearchParams({ path });
+  return request<DataNodeInfo>(`/file/${id}/node?${params.toString()}`);
+}
+
+/** 节点内 Hex 分页（offset 相对节点起点，每页 16 行） */
+export async function getDataNodeHex(
+  id: string,
+  path: string,
+  offset = 0,
+  length = 256
+): Promise<NodeHexData> {
+  const params = new URLSearchParams({
+    path,
+    offset: String(offset),
+    length: String(length),
+  });
+  return request<NodeHexData>(`/file/${id}/node/hex?${params.toString()}`);
+}
+
+/** 节点预览：图片取 Blob URL，文本 / HTML 取解码后的文本 */
+export async function getDataNodePreview(
+  id: string,
+  path: string
+): Promise<NodePreview> {
+  const params = new URLSearchParams({ path });
+  const res = await fetch(
+    `${API_BASE_URL}/file/${id}/node/preview?${params.toString()}`
+  );
+  if (!res.ok) throw await failure(res);
+  const contentType = res.headers.get("content-type") ?? "";
+  if (contentType.startsWith("image/")) {
+    const blob = await res.blob();
+    return {
+      kind: "image",
+      mime: contentType.split(";")[0],
+      url: URL.createObjectURL(blob),
+      note: "",
+    };
+  }
+  const body = (await res.json()) as NodeTextPreview;
+  return body;
+}
+
+/** 节点框 HTML 预览里包内图片的直链（按包内路径取，浏览器按缓存头复用） */
+export function nodeResourceURL(id: string, path: string): string {
+  const params = new URLSearchParams({ path });
+  return `${API_BASE_URL}/file/${id}/node/resource?${params.toString()}`;
+}
+
+/** 压缩条目解压后的结构树：nodePath 定位数据节点，query.path 定位解压内容里的子项 */export async function getDataNodeStructure(
+  id: string,
+  nodePath: string,
+  query?: StructureQuery
+): Promise<FileStructure> {
+  const params = new URLSearchParams({ path: nodePath });
+  if (query?.path) params.set("inner", query.path);
+  if (query?.offset) params.set("offset", String(query.offset));
+  if (query?.limit) params.set("limit", String(query.limit));
+  if (query?.value) params.set("value", "1");
+  return request<FileStructure>(
+    `/file/${id}/node/structure?${params.toString()}`
+  );
+}
+
+/** 读取失败响应的业务提示（与 request 保持同一口径） */
+async function failure(res: Response): Promise<ApiError> {
+  let message = `请求失败（HTTP ${res.status}）`;
+  let code: string | undefined;
+  try {
+    const body = await res.json();
+    const detail = body?.detail;
+    if (typeof detail === "string") {
+      message = detail;
+    } else if (detail && typeof detail === "object") {
+      if (typeof detail.message === "string") message = detail.message;
+      if (typeof detail.code === "string") code = detail.code;
+    }
+  } catch {
+    // 响应体不是 JSON 时沿用默认提示
+  }
+  return new ApiError(message, res.status, code);
+}
+
 /** 获取 EXIF 数据 */
 export async function getFileExif(id: string): Promise<ExifData> {
   return request<ExifData>(`/file/${id}/exif`);
+}
+
+/** EPUB 书籍目录：按 OPF spine 顺序的章节表 */
+export async function getEpubOutline(id: string): Promise<EpubOutline> {
+  return request<EpubOutline>(`/file/${id}/epub`);
+}
+
+/** EPUB 单章内容：已净化的 HTML（禁脚本），图片由 epubResourceURL 提供 */
+export async function getEpubChapter(
+  id: string,
+  index: number
+): Promise<EpubChapter> {
+  return request<EpubChapter>(`/file/${id}/epub/chapter?index=${index}`);
+}
+
+/** EPUB 章节内嵌图片的直链（按包内路径取，浏览器负责缓存与解码） */
+export function epubResourceURL(id: string, path: string): string {
+  const params = new URLSearchParams({ path });
+  return `${API_BASE_URL}/file/${id}/epub/resource?${params.toString()}`;
 }
 
 /** 获取站点累计统计 */

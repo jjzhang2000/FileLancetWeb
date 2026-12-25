@@ -96,10 +96,8 @@ export interface StructureNode {
   offset: number;
   length: number;
   description: string;
-  /** 字节节点的 hexdump 预览 */
-  preview: string | null;
   children: StructureNode[];
-  /** 格式专属字段（如 EXIF tag_id） */
+  /** 格式专属字段（如 EXIF tag_id）；数据类节点带 tree_data 标记 */
   extra: Record<string, unknown>;
 }
 
@@ -108,6 +106,57 @@ export interface StructureReference {
   label: string;
   url: string;
 }
+
+/** 数据节点的预览能力（图片 / 文本 / HTML） */
+export interface NodePreviewCapability {
+  kind: "image" | "text" | "html";
+  mime: string;
+  note: string;
+}
+
+/** 压缩条目解压后可用的结构分析格式 */
+export interface NodeStructureCapability {
+  format: string;
+  label: string;
+  page_size: number;
+}
+
+/** 数据节点信息：字节区间与节点框可用的标签页能力 */
+export interface DataNodeInfo {
+  path: string;
+  name: string;
+  offset: number;
+  length: number;
+  page_size: number;
+  preview: NodePreviewCapability | null;
+  structure: NodeStructureCapability | null;
+  note: string;
+}
+
+/** 节点内的 Hex 分页：offset 相对节点起点，地址列取文件绝对偏移 */
+export interface NodeHexData {
+  offset: number;
+  absolute_offset: number;
+  total_size: number;
+  page_size: number;
+  bytes: number[];
+  ascii: string;
+  dump: string;
+}
+
+/** 数据节点的文本 / HTML 预览 */
+export interface NodeTextPreview {
+  kind: "text" | "html";
+  mime: string;
+  text: string;
+  truncated: boolean;
+  note: string;
+}
+
+/** 节点预览结果：图片给可直接渲染的 Blob URL，文本 / HTML 给文本 */
+export type NodePreview =
+  | { kind: "image"; mime: string; url: string; note: string }
+  | (NodeTextPreview & { kind: "text" | "html" });
 
 /** 文件结构解析结果 */
 export interface FileStructure {
@@ -132,12 +181,38 @@ export interface FileAnalysis {
   structure_kind: StructureKind;
   format: string;
   format_label: string;
-  /** 附加预览能力 */
-  preview: "image" | "markdown" | null;
+  /** 附加预览能力：图片 / Markdown / EPUB 书籍 */
+  preview: "image" | "markdown" | "epub" | null;
   /** 文本类文件的检测编码 */
   encoding: string | null;
   /** 是否可给出结构树 */
   structure_available: boolean;
+}
+
+/** EPUB 目录里的一章：阅读顺序里的序号、标题与原始 href */
+export interface EpubChapterRef {
+  index: number;
+  title: string;
+  href: string;
+}
+
+/** EPUB 书籍目录：按 OPF spine 串起的章节表与体积提示 */
+export interface EpubOutline {
+  title: string;
+  chapters: EpubChapterRef[];
+  chapter_count: number;
+  declared_bytes: number;
+  note: string;
+}
+
+/** EPUB 章节内容：已净化的 HTML（图片走 data-epub-path）与可读提示 */
+export interface EpubChapter {
+  index: number;
+  title: string;
+  html: string;
+  chapter_count: number;
+  truncated: boolean;
+  note: string;
 }
 
 /** 大段字节属性展开后的节点（XMP 树 / ICC 头部与 tag / MakerNote IFD） */

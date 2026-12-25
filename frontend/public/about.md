@@ -3,6 +3,12 @@
 ### 图片
 - JPG / JPEG / PNG / GIF / TIFF
 
+### 压缩文件
+- ZIP
+
+### 书籍
+- EPUB
+
 ### 结构化文本
 - MD / JSON / XML / HTML / CSS
 

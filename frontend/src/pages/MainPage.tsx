@@ -5,8 +5,11 @@ import { EncodingSelector } from "@/components/EncodingSelector";
 import { TextPreview } from "@/components/TextPreview";
 import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { EpubPreview } from "@/components/EpubPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
+import type { DataNodeTarget } from "@/components/LazyStructureTree";
+import { NodeViewPanel } from "@/components/NodeViewPanel";
 import { BugReport, Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
 import { Button } from "@/components/ui/button";
@@ -32,11 +35,12 @@ import type {
 } from "@/types";
 
 /** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
-type TabKey = "source" | "markdown" | "image" | "structure" | "bytes";
+type TabKey = "source" | "markdown" | "epub" | "image" | "structure" | "bytes";
 
 const TAB_LABELS: Record<TabKey, string> = {
   source: "源文",
   markdown: "预览",
+  epub: "预览",
   image: "预览",
   structure: "结构",
   bytes: "Hex",
@@ -60,7 +64,9 @@ const FALLBACK_ANALYSIS: FileAnalysis = {
 
 function buildTabs(analysis: FileAnalysis): TabKey[] {
   const tabs: TabKey[] = [];
-  // 有结构解析能力时，结构固定放最左并作为默认选中的标签页（JSON、JPEG 等）
+  // EPUB 书籍预览与 Markdown 预览同为「预览」：置首并作为默认选中的标签页
+  if (analysis.preview === "epub") tabs.push("epub");
+  // 有结构解析能力时给出结构标签页（JSON、JPEG、EPUB 等），没有整体预览时默认停在结构
   if (analysis.structure_available) tabs.push("structure");
   // Markdown 文件的整体预览排在结构之后
   if (analysis.preview === "markdown") tabs.push("markdown");
@@ -98,6 +104,13 @@ export function MainPage() {
   // 让 Hex 恰好容纳 16 行（不多留白、不挤压），其他标签页沿用同一高度
   const rulerRef = useRef<HTMLDivElement>(null);
   const [contentHeight, setContentHeight] = useState<number | null>(null);
+  // 结构树里点开的数据节点：节点框挂在结构框下方，高度与结构框一致
+  const [openNode, setOpenNode] = useState<DataNodeTarget | null>(null);
+
+  // 换文件时收起节点框，避免上一份文件的节点挂在新结构上
+  useEffect(() => {
+    setOpenNode(null);
+  }, [fileInfo?.id]);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -549,6 +562,8 @@ export function MainPage() {
                 <MarkdownPreview content={fullContent} />
               ))}
 
+            {activeTab === "epub" && <EpubPreview fileId={fileInfo.id} />}
+
             {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
 
             {activeTab === "bytes" && (
@@ -567,10 +582,31 @@ export function MainPage() {
                   : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col overflow-hidden"
               }
             >
-              <StructureView key={fileInfo.id} fileId={fileInfo.id} />
+              <StructureView
+                key={fileInfo.id}
+                fileId={fileInfo.id}
+                openNode={openNode}
+                onOpenNodeChange={setOpenNode}
+              />
             </div>
           )}
         </div>
+
+        {/* 节点框：挂在结构框下方、与结构框同高；结构框本身不缩小，页面按需向下生长。
+            非结构标签下用 hidden 收起（不占位），切回结构标签时节点框状态仍在。 */}
+        {analysis.structure_available && openNode && (
+          <div
+            className={activeTab === "structure" ? "min-w-0" : "hidden"}
+            style={{ height: contentHeight }}
+          >
+            <NodeViewPanel
+              key={`${fileInfo.id}:${openNode.path}`}
+              fileId={fileInfo.id}
+              node={openNode}
+              onClose={() => setOpenNode(null)}
+            />
+          </div>
+        )}
       </div>
     ) : null;
 
