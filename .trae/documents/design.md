@@ -14,8 +14,16 @@
 | GET | `/filelancet/api/file/{id}/hex` | `?offset=0&length=256` | `{ "offset", "bytes": [0x00, ...], "ascii": "..." }` | 分页获取 Hex 数据 |
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
-| GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力 |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF 统一按节点路径定位、子项分页与按需取完整值 |
+| GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力（`preview` 取 `image` / `markdown` / `epub` / `null`） |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
+| GET | `/filelancet/api/file/{id}/node` | `?path=/2/4/1` | `{ "path", "name", "offset", "length", "page_size", "preview", "structure", "note" }` | 数据节点信息：字节区间与节点框可用的 Hex / 预览 / 解压结构能力 |
+| GET | `/filelancet/api/file/{id}/node/hex` | `?path=&offset=0&length=256` | `{ "offset", "absolute_offset", "total_size", "page_size", "bytes", "ascii", "dump" }` | 按节点区间分页读 Hex：`offset` 相对节点起点，地址列取文件绝对偏移（每页 16 行） |
+| GET | `/filelancet/api/file/{id}/node/preview` | `?path=` | 图片：原始字节 + `image/*`；文本/HTML：`{ "kind", "mime", "text", "truncated", "note" }` | 节点预览：图片按 image/* 返回可显示内容；HTML 按书籍预览同一套白名单净化，包内图片改写为 `data-node-path`、缺失/超限/外链换成可读占位 |
+| GET | `/filelancet/api/file/{id}/node/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*`（`Cache-Control: private, max-age=600`） | 节点框 HTML 预览里的包内图片：按包内路径按需解压，只服务图片类型，缺失/非图片/超限给可读 400 |
+| GET | `/filelancet/api/file/{id}/node/structure` | `?path=&inner=&offset=0&limit=100&value=0` | 同 `/structure`（`path` 定位节点，`inner` 定位解压内容里的子项） | 压缩条目按需解压后复用现有结构适配器生成结构树，支持分页与取值 |
+| GET | `/filelancet/api/file/{id}/epub` | — | `{ "title", "chapters": [{ "index", "title", "href" }], "chapter_count", "declared_bytes", "note" }` | EPUB 书籍目录：按 OPF spine 串起的章节表（`linear="no"` 跳过），标题取自 toc.ncx / nav.xhtml |
+| GET | `/filelancet/api/file/{id}/epub/chapter` | `?index=0` | `{ "index", "title", "html", "chapter_count", "truncated", "note" }` | EPUB 单章内容：白名单净化后的 HTML（禁脚本），图片为 `data-epub-path` 占位 |
+| GET | `/filelancet/api/file/{id}/epub/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*` | 章节内嵌图片按包内路径按需解压，只服务图片类型 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd", "detail?" }] }` | 提取图片 EXIF 属性；XMP / ICC / MakerNote 这类大段字节附带 `detail` 展开树 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
@@ -70,7 +78,7 @@
 | `mapped(file_path)` | 以只读 mmap 访问文件字节，避免整文件读入内存 |
 | `read_range(file_path, offset, length)` | 读取字节区间 |
 | `read_hex(file_path, offset, length)` | 按偏移量和长度读取字节，返回原始字节、ASCII 对照与统一格式的 `dump` 文本 |
-| `format_hexdump(data, offset)` | 唯一的 hexdump 实现：地址列 + 每行 16 字节（前 8/后 8 用 `-` 分隔）+ `\|` 起的 ASCII 列，Hex 视图与结构树字节节点共用 |
+| `format_hexdump(data, offset)` | 唯一的 hexdump 实现：地址列 + 每行 16 字节（前 8/后 8 用 `-` 分隔）+ `\|` 起的 ASCII 列，Hex 视图与节点框 Hex 共用 |
 | `format_range(data, offset, length, limit)` | 区间 hexdump 预览（地址取绝对偏移），超长以省略号结尾 |
 | `compute_hashes(file_path)` | 计算 MD5 和 SHA256 哈希值 |
 
@@ -88,7 +96,7 @@
 
 | 模块 | 职责 |
 |---|---|
-| `model.py` | 统一节点模型 `StructureNode`（kind/name/label/offset/length/preview/children/extra）与 `Analysis`、`StructureResult`（含惰性结构的分页与取值字段） |
+| `model.py` | 统一节点模型 `StructureNode`（kind/name/label/offset/length/children/extra）与 `Analysis`、`StructureResult`（含惰性结构的分页与取值字段） |
 | `registry.py` | 格式注册表：以结构种类（tree/list/bytes）描述各格式的分析与展示能力；`paged_builder` 表示按节点路径分页构建的惰性适配器；`signatures` 提供结构格式的文件头签名（扩展名与内容不符时不给结构能力）；图片族内容检测优先于扩展名 |
 | `adapters/jpeg.py` | JPEG → tree（惰性）：段/扫描 → 头部与压缩数据，EXIF 段复用 TIFF 适配器 |
 | `adapters/tiff.py` | TIFF/IFD → tree（惰性）：IFD、条目、Tag/Value 字节节点；被 JPEG 的 APP1 复用，也独立服务 `.tif/.tiff` |
@@ -98,6 +106,10 @@
 | `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造与描述符转换 |
 | `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错。`scan_children` 对外暴露一层子项扫描，供属性面板解析 XMP 片段复用 |
 | `adapters/css_tree.py` | CSS → tree（惰性）：样式表 → 规则块/@规则 → 声明，支持嵌套规则 |
+| `adapters/zip_tree.py` | ZIP → tree（惰性）：EOCD + 中央目录为条目来源（含名称/CRC/偏移，无需扫描数据区），逐条条目 → 本地文件头/数据（文本内容走节点框）；未找到 EOCD 时只给可读截断节点 |
+| `adapters/epub.py` | EPUB → tree（惰性）：容器层复用 `zip_tree`，语义层解析 `META-INF/container.xml` → OPF 的元数据/清单/阅读顺序/指南 + toc.ncx 或 nav.xhtml 的章节层级 |
+| `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目按需解压后复用现有结构适配器；带体积/解压预算，加密、超限、格式不支持都降级为可读错误 |
+| `epub_book.py` | EPUB 书籍预览：按 OPF spine 顺序逐章取 xhtml，白名单净化成可安全注入的 HTML（禁脚本/样式/事件/链接），图片解析成 `data-epub-path` 包内路径交前端换资源地址；书内无 h1~h6 时把 class 块按「书内 CSS 字号分档 → 类名语义」换成 h2~h5、图注类换 `p.epub-caption`、整段加粗短段落升 h4（不执行也不写回书内样式）；单章解压 ≤1 MB、输出 HTML ≤1 MB、图片 ≤8 MB、spine 声明总量 >64 MB 只提示「按需读取当前章节」；非 EPUB、缺 container/OPF/spine、章节损坏都降级为可读说明 |
 
 XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码可切换），同时提供
 `paged_builder`，因此前端会出现「结构 + 源文 + Hex」三个标签页；结构结果本身
@@ -112,11 +124,24 @@ JPEG / TIFF / PNG / GIF 是二进制格式，注册表里是 `tree` + `paged_bui
 优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，JPEG 内容命名成 `.png` / `.gif`
 时按 JPEG 解析。
 
+ZIP 是 `tree` + `paged_builder`，只出现「结构 + Hex」；EPUB 同样是 `tree` +
+`paged_builder`，另带 `epub_book_preview`，出现「预览 + 结构 + Hex」，默认停在预览。
+二者的内容检测优先于扩展名：ZIP 内容命名成 `.txt` 时仍按压缩包解析（不再当文本解码），EPUB
+内容（`application/epub+zip`）优先于 `.zip` 扩展名归 EPUB；扩展名为 `.zip` /
+`.epub` 而文件头不是 ZIP 时结构能力与书籍预览同时关闭、回退 Hex。EPUB 必须排在
+ZIP 之前匹配，否则 EPUB 会先命中共用的 ZIP 签名。
+
+真实电子书的 `mimetype` 条目常常排在 `META-INF/container.xml` 之后、甚至压缩存储，
+文件头只能认出「这是个 ZIP」。因此业务侧一律走 `registry.match_path`：`match` 判定为
+ZIP 时再看包里有没有 OCF 标记（`epub.looks_like_epub`：存在 container.xml，或
+`mimetype` 条目内容为 `application/epub+zip`），命中即按 EPUB 解析，普通 ZIP 仍归
+ZIP。否则这些电子书会既没有书籍预览、也看不到 OPF 语义结构，只剩压缩包树。
+
 #### 2.1.6 `analysis_service.py` — 分析入口
 
 | 职责 | 说明 |
 |---|---|
-| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码；`structure_available` 由 `paged_builder` 存在且文件头签名匹配（`_content_matches`）决定 |
+| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码；`structure_available` 由 `paged_builder` 存在且文件头签名匹配（`_content_matches`）决定；`preview` 依次取图片预览 / Markdown 渲染 / EPUB 书籍预览（书籍预览同样要求签名匹配） |
 | `build_structure(spec, path, pointer, offset, limit, want_value)` | 统一走 `paged_builder`（按路径/分页/取值），`offset` 下限 0、`limit` 夹在 1..`MAX_PAGE_SIZE` |
 
 #### 2.1.7 `schemas.py` — 数据模型
@@ -134,8 +159,16 @@ ExifEntry      → tag_id, tag_name, value, ifd, detail
 ExifDetail     → kind, note, nodes
 ExifDetailNode → label, value, children（可递归）
 Analysis       → structure_kind, format, format_label, preview, encoding, structure_available
-StructureNode  → kind, name, label, offset, length, description, preview, children, extra
+StructureNode  → kind, name, label, offset, length, description, children, extra（数据节点带 tree_data）
 StructureResult→ format, kind, total_size, root, references, path, has_more, next_offset, value, value_truncated
+NodeInfo       → path, name, offset, length, page_size, preview, structure, note
+NodePreviewCapability  → kind(image/text/html), mime, note
+NodeStructureCapability→ format, label, page_size
+NodeHexData    → offset, absolute_offset, total_size, page_size, bytes, ascii, dump
+NodeTextPreview→ kind, mime, text, truncated, note
+EpubChapterRef → index, title, href
+EpubOutline    → title, chapters, chapter_count, declared_bytes, note
+EpubChapter    → index, title, html, chapter_count, truncated, note
 ```
 
 ### 2.2 前端模块
@@ -152,9 +185,11 @@ App
     ├── 内容区域（按 tab 切换）
     │   ├── 源文Tab          → TextPreview    # 列表结构：等宽字体逐行预览
     │   ├── 预览Tab          → MarkdownPreview # Markdown 渲染（preview=markdown）
+    │   ├── 预览Tab          → EpubPreview     # EPUB 书籍分页预览（preview=epub）
     │   ├── 预览Tab          → ImageViewer     # 图片预览（preview=image）
     │   ├── 结构Tab          → StructureView   # 统一节点模型的结构树
-    │   │       └── LazyStructureTree          # 全部有结构的格式：按节点懒加载的结构树
+    │   │       ├── LazyStructureTree          # 全部有结构的格式：按节点懒加载的结构树
+    │   │       └── NodeViewPanel              # 数据节点框（挂在结构框下方、同高）：预览 / 解压结构 / Hex
     │   └── 字节Tab          → HexViewer       # 字节序列：Hex 分页视图（固定最后，兜底）
     └── SiteIntro            # 网站简介（底部about框，MarkdownBody 渲染）
 ```
@@ -168,10 +203,12 @@ App
 | `EncodingSelector` | 下拉选择编码；切换时请求后端以新编码重新解码 |
 | `TextPreview` | 等宽字体源文分页预览，固定 400px 高度；只渲染当前页，翻页与搜索定位按需加载 |
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
+| `EpubPreview` | EPUB 书籍预览：按 OPF 阅读顺序逐章请求 `/epub/chapter`，正文排进「列宽=页宽、容器高=页高」的多列容器，靠断列分页——段落/标题/列表项/图片按不可分割单元整块留在同一页，单块超页时按行续排、大图等比缩到一页内；页宽/页高取内容框实测值（ResizeObserver + 图片解码 + 字体就绪后重新标定），一页一屏、无内部滚动条（内容框 `overflow: hidden` + 整块 `translateX(-页码×页宽)`）；正文排版由 `index.css` 的 `.epub-flow` 作用域样式接管（书内 `<style>`/`style`/`class` 已被后端剥离，字体沿用站点正文字体）；滚轮沿用 `useWheelPaging`（一次手势一页），本章末页继续翻即加载下一章第一页，翻上一页则停到上一章末页，首页/末页按章节表两端定位，翻页栏常驻显示「第 x / y 页 · 第 i / n 章 + 章节标题」；注入的 HTML 是后端白名单净化结果，图片经 `data-epub-path` 换成 `/epub/resource` 直链 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
-| `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
-| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；字节节点展示统一的 hexdump 预览（1K 上限，超出标注真实长度与「仅显示前 1K」），节点类型按中文展示 |
+| `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
+| `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -182,6 +219,7 @@ FileDropZone ──(file_id)──→ MainPage
   ├── list 结构 ──→ /text 首页 ──→ TextPreview；/stats 后台加载 ──→ FileMetaInfo
   ├── 选择编码 ──→ /text?encoding=xxx&start=1（只取首页）+ /stats 后台重算 ──→ TextPreview
   ├── preview=image ──→ /exif ──→ FileProperties（XMP/ICC/MakerNote 的 detail 随之返回）；/raw ──→ ImageViewer
+  ├── preview=epub ──→ /epub（章节表）──→ /epub/chapter?index=n（逐章）──→ EpubPreview；图片 ──→ /epub/resource
   ├── structure_available ──→ /structure ──→ StructureView
   └── bytes 结构 ──→ /hex ──→ HexViewer
 ```
@@ -192,15 +230,18 @@ FileDropZone ──(file_id)──→ MainPage
 后端 /analysis 返回 structure_kind 与能力，前端不再按扩展名判断：
 
 tabs = []
-structure_available       → 结构（放最左，并作为默认选中的标签页）
+preview == "epub"         → 预览（书籍分页预览，置首并作为默认选中的标签页）
+structure_available       → 结构
 preview == "markdown"     → 预览
 structure_kind == "list"  → 源文
 preview == "image"        → 预览
 Hex（bytes）              → 对所有文件常驻，固定最后作为兜底
 
 单 tab 时不渲染标签栏（如纯二进制文件直接显示 Hex）。
-JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构（结构固定最左）。
-JPEG / TIFF：结构 + 预览 + Hex，默认停在结构。
+JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构。
+JPEG / TIFF / PNG / GIF：结构 + 预览 + Hex，默认停在结构。
+ZIP：结构 + Hex，默认停在结构（压缩包不做文本解码）。
+EPUB：预览 + 结构 + Hex，默认停在预览（与 Markdown 的预览同样置首）。
 Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保持原样。
 
 内容检测为 `application/octet-stream` 时，注册表在匹配扩展名之前直接返回
@@ -211,6 +252,12 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
 `image`（bytes + 图片预览）处理，TIFF 内容命名 `.jpg` 时按 `tiff` 解析。
 结构格式还有文件头签名兜底：`.jpg` 里是无法识别的乱码时 `structure_available=false`，
 不渲染结构标签页，直接回退 Hex。
+
+结构树的数据类节点（Data / Value / 子块 / 条带 …）只给偏移与大小，字节内容一律
+不在树里渲染：行内只有长度摘要，点击后在结构框下方的节点框里按需查看
+Hex / 预览 / 解压结构（见 3.12）。同一份数据在页面任何时刻只出现一次。
+文本类节点（行内 200 字符预览、展开取全文）属于「摘要 → 全文」的有意设计，
+预览只是全文前缀，不构成重复渲染。
 ```
 
 ---
@@ -260,7 +307,7 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
        - 否则 → '.'
   5. 返回 { offset, bytes, ascii, dump }（dump 由 format_hexdump 统一生成）
 
-Hex 视图 / 结构树字节节点共用的行格式（唯一实现：bytes_view.format_hexdump）:
+Hex 视图 / 节点框 Hex 共用的行格式（唯一实现：bytes_view.format_hexdump）:
   00000000  89 50 4E 47 0D 0A 1A 0A - 00 00 00 0D 49 48 44 52  | .PNG........IHDR
   - 地址列 8 位十六进制（小写），取文件绝对偏移；
   - 每行 16 字节，大写十六进制；第 8、9 字节之间用「 - 」分隔，其余用一个空格；
@@ -363,11 +410,12 @@ JPEG（adapters/jpeg.py，与 JSON/XML/CSS 同一套 path/offset/limit/value 契
   4. 容错：段头不足、段长非法、段长超过文件末尾都照常产出节点并标 truncated，
      不抛 IndexError；内容缺少 SOI 时抛 LazyStructureError，路由转成可读 400；
   5. 取值：COM 注释为文本值（预览超 200 字符即标 truncated，value=1 取全文），
-     字节节点（Data/Tag/Value）为统一 hexdump 值（按 1K 上限截断）。
+     数据节点（Data）只给偏移与大小，字节改由节点框按需读取。
 
-所有格式的字节节点（Data / CRC / 子块 / Tag/Value / 字段）统一走
-bytes_view.format_hexdump：预览与取值都夹在 1K（1024 字节）内，超出部分不返回、
-不渲染；节点描述保留真实总长度并补「仅显示前 1K」，预览末行以「 …」收尾。
+所有格式的数据节点（Data / CRC / 子块 / Tag/Value / 字段 / 条带 / 瓦片）统一：
+结构树只下发偏移与大小（描述里给真实总长度，`extra.tree_data` 标注为数据节点），
+不再内联 1K hexdump；字节内容由 `/node/hex` 按节点区间分页读取，同一套
+bytes_view.format_hexdump 保证地址列与对齐口径与文件级 Hex 完全一致。
 
 TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
   1. 上下文带硬边界 [base, base+length)：IFD 偏移、值偏移都夹在段内，
@@ -380,8 +428,8 @@ TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
   4. IFD 摘要给出尺寸、压缩方式与条带/瓦片数；条目描述带标签名、类型 × 个数、
      值预览（最多 8 个元素 / 200 字符），value=1 按完整值格式取回；
   5. 条带 StripOffsets/StripByteCounts、瓦片 TileOffsets/TileByteCounts 按配套
-     字节数切成字节节点（Strip 0 / Tile 0 …），与其它字节节点共用 hexdump 的
-     1K 上限；偏移数组很长时随条目子项按 offset/limit 分页；
+     字节数切成数据节点（Strip 0 / Tile 0 …），节点框按区间分页读 Hex；
+     偏移数组很长时随条目子项按 offset/limit 分页；
   6. 容错：IFD 偏移越界、IFD 头截断、值指针越界、非法 Tag 类型、循环指针都只
      产出 truncated 节点或抛 LazyStructureError，不出现原生越界异常；
   7. 前端类型列按「头部 / IFD / 条目 / 数据 / 条带 / 瓦片」中文展示。
@@ -471,6 +519,249 @@ MakerNote（_maker_note_detail）:
 
 ---
 
+### 3.10 ZIP 惰性结构（中央目录为条目来源）
+
+```
+ZIP（adapters/zip_tree.py，与其它惰性适配器同一套 path/offset/limit/value 契约）:
+  1. 读末尾 EOCD（回退窗口 66 KB = 22 + 65535），得到条目数、中央目录偏移与大小；
+  2. 条目来源取中央目录而非本地文件头链：中央目录是权威索引，一次顺序扫描即可拿到
+     名称、CRC、压缩方式、压缩/原始大小与本地头偏移，不必解压或猜数据区长度
+     （流式写入的 data descriptor 会让本地头长度字段为 0，无法可靠分页）；
+  3. 层级：根 → Signature + 中央目录 + 中央目录结束记录；
+     中央目录 → 逐条条目（名称、压缩方法、压缩/原始大小、CRC、本地头偏移、DOS 时间、
+     目录标记、加密/Zip64 标记），一页默认 100 项，超出按 offset/limit 分页；
+     条目 → 本地文件头（hexdump）+ 数据区；文本内容（含解压后文本）不在树里内联展示，
+     统一由节点框按需读取（预览 / 解压结构 / Hex），避免同一份数据渲染两次；
+  4. Zip64：EOCD 的 16/32 位字段为全 1 时按定位记录 + Zip64 EOCD 读取真实值；
+     条目大小/偏移为 0xFFFFFFFF 时读 0x0001 扩展字段，缺失则标「大小/偏移未知」；
+  5. 解压上限：单条目压缩数据 > 8 MB 不解压，输出夹在 256 KB（文本值再夹 20 万字符），
+     嵌套压缩包式高压缩比元数据不会撑爆内存；
+  6. 容错：EOCD 缺失、中央目录偏移/长度越界、条目头截断、条目签名不符、本地头偏移
+     越界、本地头签名不符都产出 truncated 节点或可读说明，不抛原生异常；加密条目只
+     列结构不给文本；存储条目（方法 0，≤4 KB）在探测预算内校验 CRC，deflate 条目在
+     解压预览时校验，不符只写进描述不拒绝解析；
+  7. 空压缩包（只有 EOCD）是合法结构：签名 + 0 个条目的中央目录 + 结束记录。
+```
+
+### 3.11 EPUB 惰性结构（容器层复用 ZIP，叠加书籍语义）
+
+```
+EPUB（adapters/epub.py）:
+  1. 文件头签名与容器解析全部复用 zip_tree：EOCD、中央目录、条目分页、条目数据
+     节点、按需解压与体积上限口径、Zip64/加密/越界/CRC/损坏目录的容错完全一致；
+  2. 层级：根 → Signature + mimetype + 中央目录 + 书籍结构 + 中央目录结束记录；
+  3. mimetype 校验：读出内容比对 application/epub+zip，并检查「是否首个条目」「是否存储」，
+     结论写进节点描述（不符合规范只提示，不拒绝解析）；
+  4. 书籍结构（按需展开）：条目索引（≤2 万条、独立 1.2 秒预算）→
+     META-INF/container.xml（rootfile → OPF 路径）→ OPF 的 metadata（title/creator/
+     language/identifier/meta…）、manifest（id → href/media-type/properties）、
+     spine（itemref 阅读顺序 + toc 引用）、guide（reference）→ 导航文档章节树；
+  5. 导航优先 spine 的 toc（toc.ncx 的 navMap 嵌套 navPoint），其次 manifest 里
+     properties 含 nav 的 XHTML（<nav epub:type="toc"> 的 <ol>/<li> 嵌套），
+     href 按 OPF 目录解析并去掉锚点、解百分号编码；
+  6. 体积上限：单个 XML 解压 ≤512 KB（超出不给语义层）、元数据 ≤120 项、
+     manifest ≤300 项、spine ≤500 项、guide ≤60 项、目录 ≤300 项且嵌套 ≤4 层，
+     超出部分在描述里标注截断；
+  7. 容错：container.xml 缺失/非法、OPF 不在包内/非法、导航文档缺失都降级为可读说明
+     节点；语义层任何异常都被兜住，容器层结构仍然可用；文件不是 ZIP 时抛
+     LazyStructureError，路由转成 400；
+  8. 资源引用节点（rootfile / manifest item / spine itemref / guide reference / 目录章节）
+     在能解析到包内条目时直接接到该条目的数据区（带 extra.tree_data），点击即可在节点框
+     里预览内嵌 xhtml / 图片并查看解压结构；带子章节的容器节点只保留容器语义；href 按
+     各自文档所在目录解析，解析不到时保持原来的语义节点；
+  9. 前端类型列按「EPUB / 容器 / OPF 引用 / 元数据 / 清单 / 阅读顺序 / 指南 / 目录 /
+     章节 / 资源 / 顺序项 / 指南项 / ZIP / 中央目录 / 记录 / 目录 / 本地文件头」中文展示。
+```
+
+### 3.12 数据节点框（按节点取 Hex / 预览 / 解压结构）
+
+```
+背景：结构树里「本地文件头 + 数据」是一对。文件头照旧是结构化节点，数据节点不再
+在树里内联 hexdump（EPUB 内嵌 jpg/xhtml 最典型），改为只给偏移与大小，点击后
+在结构框下方打开独立的「节点框」，规则对所有支持结构解析的格式一致生效。
+
+后端（app/structure/node_view.py）：
+  1. 定位：复用同一 paged_builder，按 path 取到目标节点，读 extra.tree_data
+     （含条目名、加密标记与解压参数 method/start/end/crc/declared）；不是数据节点
+     直接给可读 400；
+  2. `/node`：返回字节区间与能力。压缩条目在嗅探预算内（压缩输入前 64 KB、
+     解压输出前 8 KB）判断预览类型与结构格式，不整包解压；加密条目只保留 Hex；
+  3. `/node/hex`：offset 相对节点起点，单页 256 字节（16 行）；读取夹在
+     [node.offset, node.offset+node.length) 内，地址列取文件绝对偏移并按 16 字节
+     对齐，与文件级 Hex 完全同源；
+  4. `/node/preview`：
+     图片（JPEG/PNG/GIF/BMP/WebP 签名或条目扩展名）按 image/* 原样返回，上限 8 MB；
+     文本/HTML 上限 256 KB，超出截断并在 note 里提示「仅显示前 256 KB」；
+     HTML（.html/.xhtml/.svg，含 nav.xhtml 与章节 xhtml）先按书籍预览同一套白名单净化
+     （脚本/样式/表单/事件属性丢弃，`<a>` 降级为 `<span>`），再把 `<img>` 的相对地址以
+     当前条目所在目录为基准、用与书籍预览相同的 `epub._resolve_href` 解析（百分号解码、
+     去查询串与锚点、`./` 与 `..` 折叠、`/` 视为包根，任何结果都不会落到包外）；
+     解析到包内图片时输出 `data-node-path`，由前端换成 `/node/resource` 直链；
+     缺失、非图片、超过 8 MB、http(s) 外链与 `data:` 一律换成
+     `<span data-node-missing>` 可读占位（如「资源不存在：images/x.jpg」），不发外部请求；
+     图片签名优先于扩展名，二进制条目（字体、内容不可解码）不给预览；
+     包内图片由 `/node/resource` 按需解压提供：只服务图片扩展名、单图上限 8 MB、
+     `Cache-Control: private, max-age=600`，路径同样解析到包内条目，外链直接拒绝；
+  5. `/node/structure`：仅压缩条目数据可用。解压输出上限 4 MB（声明大小超限直接
+     拒绝，不先解压），格式按条目名匹配注册表，未知扩展名按 XML 内容兜底；
+     解压结果落到 .tmp 临时文件后用现有适配器解析，用完即删；path/inner/offset/
+     limit/value 契约与 /structure 一致，异常一律降级为可读 400（加密、损坏、
+     超出预算、格式不支持、签名不符）；
+  6. 预算常量：预览图片 8 MB、预览文本 256 KB、解压结构 4 MB、解压输入沿用
+     zip_tree 的 8 MB；所有读取都夹在节点区间内，不越界、不整包解压；
+  7. 书籍结构里的文档节点在能解析到包内条目时一律接到该条目的数据区（带
+     extra.tree_data）：container.xml 自身、OPF（rootfile）、清单 item、阅读顺序
+     itemref、指南 reference、目录文档自身（toc.ncx / nav.xhtml）与目录章节，因此
+     这些「xml / html 节点」都能打开节点框；聚合分区（书籍结构 / 元数据 / 清单 /
+     阅读顺序 / 指南）保持容器语义。有子项的文档节点（container.xml 的 OPF 引用、
+     目录的章节树）同时保留子项，数据绑定不影响就地展开。文本嗅探要求
+     样本 ≥16 字节、UTF-8 合法且可打印 ASCII 占比 ≥85%，避免 JPEG 扫描数据被误判
+     成文本而多出预览 Tab；
+  8. 解压结构的偏移地址：返回前把解压内容里的相对偏移统一换算成「节点数据在文件中的
+     起始偏移 + 相对偏移」的参照地址（展示为 8 位小写十六进制，与 Hex 地址列同口径）。
+     deflate 条目解压后的字节在文件里并不连续，这个地址只用于和 Hex 的基准对齐展示，
+     界面不提供跳转；stored 条目的地址就是字节的真实位置。
+  9. 结构树不内联文本：ZIP/EPUB 条目只给「本地文件头 + 数据」两个子节点，原先只为
+     树内展示准备的「解压文本」节点（连同列条目时的解压调用、200 字符预览与
+     value=1 全文）整体删除，文本/HTML/XML 内容一律通过节点框的预览、解压结构与
+     Hex 查看；节点框接口仍按条目解压参数读取同样内容，行为不变。
+
+前端（MainPage + StructureView + NodeViewPanel）：
+  1. 数据节点行显示偏移与大小、可点击（行高亮）；点击在结构框下方插入节点框。
+     结构框保持原高度不变：节点框由 MainPage 挂在固定内容框之后（不在同一内容区里
+     分高度），页面按需向下生长，结构框与结构树滚动位置都不受影响；
+  2. 节点框高度与结构框一致，即内容区高度（行高 × 16 + 工具栏，与内容框 Hex Tab
+     同一推导方式）；宽度也一致，不出现横向挤压或横向滚动；
+  3. Tab 从左到右：预览 → 解压结构 → Hex，默认选中第一个可用 Tab（无预览能力时
+     自动退到解压结构 / Hex）；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与
+     翻页都不改变节点框高度、也不移动页面其他区域；非结构标签下节点框 hidden 不占位；
+  4. HTML 预览用空 sandbox 的 iframe（禁脚本、禁同源）：前端用 DOMParser 把
+     `data-node-path` 换成 `/node/resource` 的绝对直链，并注入基础排版样式（图片
+     `max-width:100%`、长串可断行）；缺失/超限/外链在后端已是占位文本，iframe 内不会
+     出现浏览器默认断链图标，也不会因图片或占位文本产生横向滚动；文本用等宽 pre；
+     截断提示放在内容区顶部；
+  5. Hex 每页 256 字节（16 行），节点起点未对齐时首行留空位（16 或 17 行），在节点框
+     高度内完整显示、不产生内部纵向滚动；
+  6. 再次点击同一节点或点关闭按钮即收起，任何时刻最多一个节点框；换文件自动收起；
+  7. 数据节点与子项分开操作：点行开节点框，点箭头就地展开子项（container.xml /
+     目录这类文档节点两者都有）；结构树里只显示语义行与偏移/大小，节点框的内容
+     按需从 /node 系列接口取，不在同一处重复渲染同一份数据；
+  8. 端到端断言（frontend/e2e/node-box.mjs）：EPUB 内嵌 jpg / xhtml / 目录章节、
+     container.xml / OPF（rootfile）/ 清单 nav.xhtml / 指南 reference / 目录文档的
+     Tab 与默认预览、结构框不缩水且节点框同高、切 Tab 与翻页不位移、无横向滚动、
+     开节点框不改变结构树行数（不重复渲染）、ZIP 文本条目与 EPUB 条目不再内联
+     「解压文本」且内容只在节点框预览里出现、PNG/JPEG 数据节点不亮出预览与解压结构、
+     展开收起不叠加、解压结构地址与 Hex 基准一致（首行 = 节点起点，子节点 =
+     基准 + 相对偏移）；章节 xhtml 内放入同级目录图片、`../` 上级图片、URL 编码与
+     中文+空格文件名图片、故意缺失图片与外链图片，逐个断言「显示 / 占位」、iframe 内
+     与页面均无横向滚动；nav.xhtml 的相对图片同样按条目目录解析显示、相对链接按
+     净化策略降级为纯文本（不产生跳转）。
+```
+
+### 3.13 EPUB 书籍预览（按阅读顺序分页阅读）
+
+```
+背景：EPUB 的结构 Tab 只回答「这本书由哪些部分组成」，阅读层面还需要按 OPF 的
+阅读顺序把各章 xhtml 串起来看。预览 Tab 复用结构层的解析与 ZIP 读取口径，只新增
+「章节内容 → 安全 HTML」与「整页分页」两件事。
+
+后端（app/structure/epub_book.py）：
+  1. 识别：`registry.match_path` 在只认出 ZIP 时补一道 OCF 嗅探（container.xml 或
+     mimetype 声明），真实电子书不会被误判成普通压缩包；确认是 EPUB 后再按
+     container.xml → OPF → spine 逐项解析（`linear="no"` 的辅助章节跳过），href 按
+     OPF 目录解析；单次最多 500 章，超出在 note 里标注；
+  2. 章节标题：优先导航文档（toc.ncx 的 navMap / nav.xhtml 的 <nav epub:type="toc">，
+     复用结构层的目录节点解析并展平成一层的「包内路径 → 标题」表），其次章节自身的
+     <title>，都没有时用「第 N 章」；
+  3. 单章读取：沿用 zip_tree.entry_text 的按需解压，单章解压上限 1 MB；声明大小已超限
+     时不解压，直接给「超过单章预览上限」的可读说明；
+  4. 净化（_Sanitizer）：ElementTree 解析后按白名单重建 HTML——只保留排版类标签
+     （段落/标题/列表/表格/图片/内联 SVG 等），整棵丢弃 script/style/link/iframe/
+     object/form/video 等；属性只保留语义与尺寸（alt/title/colspan/rowspan/width/
+     height…），丢弃 style、id 与全部 on* 事件属性；书内 class 一律不写回页面
+     （不执行书目样式），但会在净化时按下面的规则换成语义标签，层级交给前端
+     `.epub-flow` 站内样式（见下文第 8 条）；href 一律不保留，<a> 降级为 <span>；
+     属性值里出现 javascript:/vbscript:/url(/data:text/html 的整项丢弃。输入里同时注入
+     数字实体替换（&nbsp; 等由外部 DTD 声明的实体），避免 EPUB2 正文解析失败；
+  4a. class → 标题级别（PDF / 排版软件转出的书常没有 h1~h6，层级只写在 class 上）：
+     只对「内容全是行内元素」的 p / div 生效，命中即换成站内的 h2~h5（不会输出书内
+     class，也不产生任何样式）。判级优先用书自身的字号：解析包内样式表与章节 <style>
+     里的 `.类名 { font-size: N }`（归一化成相对正文的倍数，单表 ≤256 KB、最多 16 个），
+     仅对 title/subtitle/head/contents/chapter/part/bt/note/tz 这类标题语义类名按字号
+     分档——≥1.6em → h2、≥1.35em → h3、≥1.15em → h4、≥1.02em → h5；样式表明确写了
+     小字号（如 0.85em 的注释类）就不再按类名猜。没有字号信息时退回类名规则：
+     chapter/part/contents-title → h2、hN → hN、titleN/headN → 1+N（夹在 2~4）、
+     subtitle* → h4、contentsN → h3、bt/note/tip/caution → h4。类名命中图注集合
+     （tz/tz1/tz2/caption/figcaption/pic-caption/note1）的块不升标题，改为站内的
+     `p.epub-caption`；整段只有加粗文字且 ≤40 字的短段落（内嵌小标题）升 h4，
+     「粗体前缀 + 正文」保持段落；
+  5. 资源路径：<img src> / SVG <image xlink:href> 按「章节所在目录 + 相对路径」解析成
+     包内条目名（与结构层的 href 解析同一套 _resolve_href，含 .. 与百分号解码），写成
+     data-epub-path；解析不到（外链、缺失）改成 data-epub-missing 的可读占位；
+  6. 体积：单章输出 HTML 上限 1 MB（超出按标签边界截断并标 truncated）、图片资源沿用
+     节点预览的 8 MB、压缩输入沿用 zip_tree 的 8 MB；spine 声明解压总量 >64 MB 时只在
+     目录 note 里提示「按需读取当前章节」——预览本身从不整书解压，每次请求只解一章；
+  7. 资源接口：只服务图片后缀（jpg/png/gif/bmp/webp/svg），按包内路径定位条目、按需
+     解压并直接返回字节，Cache-Control: private,max-age=600；非图片、加密、超限、缺失
+     都给可读 400；
+  8. 容错：非 ZIP、缺 container.xml / OPF / spine、章节不在包内、加密章节、章节 xhtml
+     非法（按纯文本兜底并提示）、章节为空，都降级为可读说明，不抛原生异常；路由对非
+     EPUB 文件先按注册表拦截，给出「XX 不是 EPUB，无法按书籍预览」。
+
+前端（MainPage + EpubPreview）：
+  1. 标签栏：EPUB 出现「预览 + 结构 + Hex」，预览置首并默认选中（与 Markdown 的预览
+     一致）；其余格式的 tab 推导不变；
+  2. 版心：内容框尺寸沿用现有推导（高度 = Hex 行高 × 16 + 翻页栏，宽度 = 预览卡片内宽，
+     随视口变化），预览卡片与结构框、Hex 框同高；页宽/页高一律取内容框实测的
+     clientWidth / clientHeight，不写死任何尺寸；
+  3. 分页：正文排进一个「列宽 = 页宽、容器高 = 页高」的多列容器（column-fill: auto，
+     容器宽度留足 2048 个列位，浏览器只创建正文用到的列），断列即分页——列数就是页数；
+     段落、标题、列表项、图片、表格行全部 break-inside: avoid，作为不可分割单元整块
+     留在同一页，绝不跨页劈开；放不下的整块自然挪到下一页，图片与相邻文字的间距随之
+     留白，不出现半行、半张图；标题再加 break-after: avoid，避免标题落在页脚；
+  4. 降级：单块本身高过一页时由浏览器按行/按块续排——超长段落按行跨页（行盒完整、
+     不切字），超大图用 max-height: calc(页高 - 1.5rem) 等比缩到一页内（max-width:
+     100% 同时生效，保持原始宽高比），因此不会出现整块被裁掉或空白页；
+  5. 页数：正文占用列数 = ceil(正文实际右边界 / 页宽)，用每个元素的 clientRects 求最大
+     右边界（多列下元素可能被拆成多个列片段，范围盒会跨整本书，不能用）；ResizeObserver
+     跟着内容框尺寸重算（rAF 合并连续变化），图片 load/error 结算与 document.fonts.ready
+     之后再标定一次，避免按未加载完的排版算少页；内容框 overflow: hidden，一页一屏；
+  6. 翻页：滚轮复用 lib/wheel-paging.ts（一次连续手势只翻一页）；本章末页继续翻 → 加载
+     下一章并从它的第一页开始；本章第一页再往上翻 → 加载上一章并停到它的末页（末页
+     目标等页数实测后再落位）；首页/末页按章节表两端定位，翻页栏与 Hex Tab 同一套结构
+     （首页/上一页/下一页/末页 + 居中页码指示），首末页对应按钮禁用；翻页只是把多列
+     容器整体 translateX(-页码 × 页宽)；
+  7. 布局稳定：加载态与内容态共用同一张固定高度卡片，翻页只改变正文位移、换章只替换
+     列内容，不改变卡片高度、不移动页面其他区域（沿用 scrollbar-gutter 约定，无横向抖动）；
+  8. 排版：书内 `<style>` / `style` 属性一律不执行、不写回页面，层级与字号完全由站内
+     `.epub-flow` 作用域样式接管——h1 1.5rem / h2 1.3rem / h3 1.15rem / h4 1.05rem /
+     h5 1rem 逐级递减且字重 600，p 段距 0.75em、行高 1.75；strong/b 600、em/i 斜体、
+     u/s 下划线/删除线、sub/sup、q、abbr；ul/ol 缩进 1.5em 与 disc/decimal（嵌套换
+     circle/square）、li 间距；blockquote 左竖线 3px + 弱化文字色；pre/code 等宽字体 +
+     底色 + 圆角边框；table 边框 + 表头底色 + 单元格内边距 + caption；figure/figcaption
+     居中弱化图注，`.epub-caption` 0.85em 居中弱化；hr；图片最大宽度 100% 且水平居中。
+     字体族沿用站点正文字体，只有 code/pre 用系统等宽，避免书目自带字体造成跳变；
+  9. 沙箱：注入的是后端白名单净化后的 HTML，脚本、样式、事件属性、链接都已在服务端
+     剥离，前端不再执行书籍自带脚本，也不提供跳转；
+ 10. 端到端断言（frontend/e2e/epub-preview.mjs）：真实多章 EPUB（大图 + 多图 + 长段落 +
+     连续段落 + 多级标题 + 粗斜体强调 + 有序/无序列表 + 引用 + 代码块 + 表格 + 图注 +
+     ncx + nav.xhtml）上验证 Tab 顺序与默认选中、首屏分页、图片出图、无内部/横向滚动、
+     预览与结构卡片同高、下一页/上一页整页位移、滚轮一次一页且同手势不连翻、跨章续页与
+     回退到上一章末页、首页/末页与首末页禁用、切 Tab 页面不位移；排版断言读取计算样式：
+     h1 24 > h2 20.8 > h3 18.4 > h4 16.8 > 正文 14、标题字重 600、strong/b 600 > 400、
+     em/i italic、u/s 下划线/删除线、ul=disc、ol=decimal 且缩进 21px、引用左竖线 3px 且
+     文字色弱化、pre/code 等宽 + 底色、th/td 边框 1px、图注居中 11.9px、图片 max-width
+     100%，并断言 strong/em/b/i/u/s/code/table/figure/blockquote 都还在 DOM 里（语义未
+     被降级），同时验证无 h1~h6 的书：fixture 里 `<p class="title1">` 升成 h2、整段加粗的
+     短段落升成 h4、`<p class="tz">` 换成 p.epub-caption（字号小于正文且居中）；在
+     1440×1000 / 1024×820 / 760×720 三种视口下逐页体检：每个段落/标题/
+     列表项/图片的 clientRects 只有一段（超长段落除外）、行盒不跨列也不超页高、每列都有
+     内容（无空白页）、大图缩进一页且保持 3:4、页宽变小时页数增加，同时逐页截图存到
+     `.screenshots/epub-pages/<视口>/` 与排版样张 `epub-typography-1/2.png` 供人工复核。
+```
+
+---
+
 ## 四、项目结构
 
 ```
@@ -483,10 +774,12 @@ FileLancetWeb/
 │   │   │   ├── EncodingSelector.tsx # 编码选择器
 │   │   │   ├── TextPreview.tsx      # 文本源文预览区域
 │   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染（MarkdownBody 共用）
+│   │   │   ├── EpubPreview.tsx      # EPUB 书籍预览（按内容框高度整页分页，滚轮翻页，逐章加载）
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   ├── ImageViewer.tsx      # 图片预览
-│   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树）
-│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF：懒加载 / 分页 / 完整值 / 偏移列）
+│   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
+│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
+│   │   │   ├── NodeViewPanel.tsx    # 数据节点框（Hex / 预览 / 解压结构，布局高度稳定）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
@@ -529,7 +822,11 @@ FileLancetWeb/
 │   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
 │   │   │       ├── lazy_common.py  # 惰性适配器共享件（路径/预览/取值上限）
 │   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
-│   │   │       └── css_tree.py     # CSS 惰性结构
+│   │   │       ├── css_tree.py     # CSS 惰性结构
+│   │   │       ├── zip_tree.py     # ZIP 惰性结构（中央目录条目表 / 本地头 / 按需解压）
+│   │   │       └── epub.py         # EPUB 惰性结构（复用 ZIP 容器 + container.xml/OPF/导航）
+│   │   ├── node_view.py            # 数据节点视图：按节点读 Hex / 预览 / 解压后结构
+│   │   ├── epub_book.py            # EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
 │   ├── tests/                   # 后端单元测试（unittest）
