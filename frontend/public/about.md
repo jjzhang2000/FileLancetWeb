@@ -1,7 +1,8 @@
 ## 支持的文件格式
 
 ### 图片
-- JPG / JPEG / PNG / GIF / TIFF
+- JPG / JPEG / PNG / GIF / BMP
+- TIFF / PSD / PSB
 
 ### 压缩文件
 - ZIP

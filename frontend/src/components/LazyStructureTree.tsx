@@ -87,6 +87,22 @@ const TYPE_LABELS: Record<string, string> = {
   palette: "调色板",
   image: "图像",
   "image-data": "图像数据",
+  bmp: "BMP",
+  dib: "DIB 头",
+  "bit-masks": "位掩码",
+  "pixel-data": "像素数据",
+  trailing: "尾部数据",
+  psd: "PSD",
+  psb: "PSB",
+  "color-mode-data": "颜色模式数据",
+  "image-resources": "图像资源",
+  resource: "资源",
+  "layer-mask": "图层与蒙版",
+  "layer-info": "图层信息",
+  layer: "图层",
+  channel: "通道",
+  "global-mask": "全局蒙版",
+  "additional-info": "附加信息",
   subblock: "子块",
   extension: "扩展",
   application: "应用扩展",
@@ -144,7 +160,8 @@ function nodeMeta(node: StructureNode): NodeMeta {
 }
 
 /**
- * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB 共用。
+ * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / BMP / PSD /
+ * ZIP / EPUB 共用。
  * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
  * 数据类节点只显示偏移与大小，点击后在结构框下方的节点框里按需查看
  * Hex / 预览 / 解压结构。
