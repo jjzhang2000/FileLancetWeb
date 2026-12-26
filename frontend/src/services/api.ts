@@ -16,7 +16,6 @@ import type {
   TextStats,
   SearchRequest,
   SearchResult,
-  URLRequest,
   ExifData,
   SiteStats,
 } from "../types";
@@ -62,17 +61,6 @@ export async function uploadFile(file: File): Promise<FileUploadResponse> {
   });
 }
 
-/** 通过 URL 加载文件 */
-export async function loadFromURL(
-  payload: URLRequest
-): Promise<FileUploadResponse> {
-  return request<FileUploadResponse>("/file/url", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
 /** 获取文件元信息 */
 export async function getFileMeta(id: string): Promise<FileInfo> {
   return request<FileInfo>(`/file/${id}/meta`);
@@ -110,7 +98,6 @@ export async function getFileHex(
 ): Promise<HexData> {
   return request<HexData>(`/file/${id}/hex?offset=${offset}&length=${length}`);
 }
-
 
 /** 获取文本统计 */
 export async function getFileStats(id: string, encoding?: string): Promise<TextStats> {
@@ -217,7 +204,8 @@ export function nodeResourceURL(id: string, path: string): string {
   return `${API_BASE_URL}/file/${id}/node/resource?${params.toString()}`;
 }
 
-/** 压缩条目解压后的结构树：nodePath 定位数据节点，query.path 定位解压内容里的子项 */export async function getDataNodeStructure(
+/** 压缩条目解压后的结构树：nodePath 定位数据节点，query.path 定位解压内容里的子项 */
+export async function getDataNodeStructure(
   id: string,
   nodePath: string,
   query?: StructureQuery
@@ -294,7 +282,3 @@ export async function getSiteStats(): Promise<SiteStats> {
   return request<SiteStats>("/stats");
 }
 
-/** 健康检查 */
-export async function healthCheck(): Promise<{ status: string }> {
-  return request<{ status: string }>("/health");
-}

@@ -1,7 +1,8 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { StructureQuery } from "@/services/api";
-import type { FileStructure, StructureNode } from "@/types";
+import type { DataNodeTarget, FileStructure, StructureNode } from "@/types";
+import { formatOffset, formatSize } from "@/lib/format";
 
 interface LazyStructureTreeProps {
   structure: FileStructure;
@@ -11,14 +12,6 @@ interface LazyStructureTreeProps {
   onDataNodeClick?: (node: DataNodeTarget) => void;
   /** 当前打开的节点路径：行高亮，同时用于「再次点击收起」的判定 */
   activeDataPath?: string;
-}
-
-/** 数据节点点击时传给节点框的定位信息 */
-export interface DataNodeTarget {
-  path: string;
-  label: string;
-  offset: number;
-  length: number;
 }
 
 /** 节点上由惰性适配器附带的结构信息（JSON 为 json_*，其余格式为 tree_*） */
@@ -137,11 +130,6 @@ const TYPE_LABELS: Record<string, string> = {
 
 function indentFor(depth: number): number {
   return Math.min(depth, INDENT_MAX_DEPTH) * INDENT_STEP;
-}
-
-function formatOffset(n: number): string {
-  // 与 Hex 地址列统一：8 位小写十六进制
-  return `0x${n.toString(16).padStart(8, "0")}`;
 }
 
 function nodeMeta(node: StructureNode): NodeMeta {
@@ -425,10 +413,3 @@ export function LazyStructureTree({
   );
 }
 
-function formatSize(n: number): string {
-  // 超大子项未做完整扫描时长度未知（返回 0），用占位符表示
-  if (n <= 0) return "—";
-  if (n < 1024) return `${n}B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(1)}KB`;
-  return `${(n / 1048576).toFixed(1)}MB`;
-}

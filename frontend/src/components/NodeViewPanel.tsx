@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  X,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { X } from "lucide-react";
 import { LazyStructureTree } from "@/components/LazyStructureTree";
+import { HexDumpRows } from "@/components/HexDumpRows";
+import { Pager } from "@/components/Pager";
+import { formatOffset, formatSize } from "@/lib/format";
 import {
   getDataNode,
   getDataNodeHex,
@@ -18,6 +14,7 @@ import {
 } from "@/services/api";
 import type {
   DataNodeInfo,
+  DataNodeTarget,
   FileStructure,
   NodeHexData,
   NodePreview,
@@ -37,29 +34,10 @@ const BYTES_PER_ROW = 16;
 const HEX_ROWS_PER_PAGE = 16;
 const NODE_HEX_PAGE = BYTES_PER_ROW * HEX_ROWS_PER_PAGE;
 
-export interface NodeViewNode {
-  path: string;
-  label: string;
-  offset: number;
-  length: number;
-}
-
 interface NodeViewPanelProps {
   fileId: string;
-  node: NodeViewNode;
+  node: DataNodeTarget;
   onClose: () => void;
-}
-
-function formatOffset(n: number): string {
-  // 与结构框 / Hex 地址列统一：8 位小写十六进制
-  return `0x${n.toString(16).padStart(8, "0")}`;
-}
-
-function formatSize(n: number): string {
-  if (n <= 0) return "—";
-  if (n < 1024) return `${n}B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(1)}KB`;
-  return `${(n / 1048576).toFixed(1)}MB`;
 }
 
 function tabClass(active: boolean): string {
@@ -118,11 +96,11 @@ function NodeHexTab({
     void load(0);
   }, [load]);
 
-  const lines = data ? data.dump.split("\n") : [];
   // 节点起点未按 16 字节对齐时一页可能占 17 行，按实际行数渲染，最少 16 行占位
-  const rows: (string | null)[] = [];
-  const rowCount = Math.max(HEX_ROWS_PER_PAGE, lines.length);
-  for (let i = 0; i < rowCount; i += 1) rows.push(lines[i] ?? null);
+  const rowCount = Math.max(
+    HEX_ROWS_PER_PAGE,
+    data ? data.dump.split("\n").length : 0
+  );
 
   const total = data?.total_size ?? nodeLength;
   const canPrev = offset > 0;
@@ -135,67 +113,24 @@ function NodeHexTab({
         {failed ? (
           <p className="px-2 py-1 text-destructive">无法读取节点字节</p>
         ) : (
-          rows.map((line, index) => (
-            <div
-              key={index}
-              className="whitespace-pre py-0.5 pl-1.5 pr-4 hover:bg-muted/30"
-            >
-              {line ?? "\u00A0"}
-            </div>
-          ))
+          <HexDumpRows dump={data?.dump ?? null} rows={rowCount} />
         )}
       </div>
-      <div className="shrink-0 flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
-        <div className="flex gap-1">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canPrev || loading}
-            onClick={() => load(0)}
-            title="首页"
-          >
-            <ChevronsLeft className="size-4" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canPrev || loading}
-            onClick={() => load(Math.max(0, offset - NODE_HEX_PAGE))}
-            title="上一页"
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-        </div>
-        <span className="flex-1 text-center text-muted-foreground">
-          节点内 0x{offset.toString(16).padStart(8, "0")} — 0x
-          {Math.min(offset + NODE_HEX_PAGE, total)
-            .toString(16)
-            .padStart(8, "0")}{" "}
-          / 0x{total.toString(16).padStart(8, "0")}
-          {data ? `　文件偏移 0x${data.absolute_offset.toString(16).padStart(8, "0")}` : ""}
-          {loading && "（加载中...）"}
-        </span>
-        <div className="flex gap-1">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canNext || loading}
-            onClick={() => load(offset + NODE_HEX_PAGE)}
-            title="下一页"
-          >
-            <ChevronRight className="size-4" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canNext || loading}
-            onClick={() => load(lastOffset)}
-            title="末页"
-          >
-            <ChevronsRight className="size-4" />
-          </Button>
-        </div>
-      </div>
+      <Pager
+        canPrev={canPrev && !loading}
+        canNext={canNext && !loading}
+        onFirst={() => load(0)}
+        onPrev={() => load(Math.max(0, offset - NODE_HEX_PAGE))}
+        onNext={() => load(offset + NODE_HEX_PAGE)}
+        onLast={() => load(lastOffset)}
+        centerClassName="flex-1 text-center text-muted-foreground"
+      >
+        {`节点内 ${formatOffset(offset)} — ${formatOffset(
+          Math.min(offset + NODE_HEX_PAGE, total)
+        )} / ${formatOffset(total)}${
+          data ? `　文件偏移 ${formatOffset(data.absolute_offset)}` : ""
+        }${loading ? "（加载中...）" : ""}`}
+      </Pager>
     </div>
   );
 }

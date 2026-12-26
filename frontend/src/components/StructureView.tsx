@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { getFileStructure, type StructureQuery } from "@/services/api";
 import type { FileStructure } from "@/types";
-import {
-  LazyStructureTree,
-  type DataNodeTarget,
-} from "@/components/LazyStructureTree";
+import { LazyStructureTree } from "@/components/LazyStructureTree";
+import { PanelNotice } from "@/components/PanelNotice";
+import type { DataNodeTarget } from "@/types";
 
 interface StructureViewProps {
   fileId: string;
@@ -52,19 +51,11 @@ export function StructureView({
   );
 
   if (failed) {
-    return (
-      <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
-        无法解析文件结构
-      </div>
-    );
+    return <PanelNotice>无法解析文件结构</PanelNotice>;
   }
 
   if (!structure) {
-    return (
-      <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
-        正在解析结构...
-      </div>
-    );
+    return <PanelNotice>正在解析结构...</PanelNotice>;
   }
 
   return (

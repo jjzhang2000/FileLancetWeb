@@ -80,9 +80,12 @@ export interface SearchResult {
   truncated?: boolean;
 }
 
-/** URL 加载请求 */
-export interface URLRequest {
-  url: string;
+/** 数据节点点击时传给节点框的定位信息 */
+export interface DataNodeTarget {
+  path: string;
+  label: string;
+  offset: number;
+  length: number;
 }
 
 /** 结构种类：树状 / 列表 / 字节序列 */

@@ -9,7 +9,7 @@ import { EpubPreview } from "@/components/EpubPreview";
 import { PdfPreview } from "@/components/PdfPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
-import type { DataNodeTarget } from "@/components/LazyStructureTree";
+import { PanelNotice } from "@/components/PanelNotice";
 import { NodeViewPanel } from "@/components/NodeViewPanel";
 import { BugReport, Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
@@ -27,6 +27,7 @@ import {
   searchFile,
 } from "@/services/api";
 import type {
+  DataNodeTarget,
   ExifEntry,
   FileAnalysis,
   FileInfo,
@@ -550,17 +551,13 @@ export function MainPage() {
 
             {activeTab === "markdown" &&
               (fileInfo.size > MARKDOWN_FULL_MAX_BYTES ? (
-                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
+                <PanelNotice>
                   文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。
-                </div>
+                </PanelNotice>
               ) : fullContentError ? (
-                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-destructive">
-                  {fullContentError}
-                </div>
+                <PanelNotice error>{fullContentError}</PanelNotice>
               ) : fullContentLoading || fullContent === null ? (
-                <div className="flex h-full items-center justify-center rounded-2xl border border-border bg-card shadow-panel p-8 text-center text-sm text-muted-foreground">
-                  正在加载...
-                </div>
+                <PanelNotice>正在加载...</PanelNotice>
               ) : (
                 <MarkdownPreview content={fullContent} />
               ))}

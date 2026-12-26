@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useWheelPaging } from "@/lib/wheel-paging";
+import { Pager } from "@/components/Pager";
+import { PreviewState } from "@/components/PreviewState";
 import { epubResourceURL, getEpubChapter, getEpubOutline } from "@/services/api";
 import type { EpubChapter, EpubOutline } from "@/types";
 
@@ -263,13 +258,7 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
     >
       <div className="relative min-h-0 flex-1 overflow-hidden px-4">
         {emptyMessage && (
-          <div
-            className={`absolute inset-0 flex items-center justify-center p-6 text-center text-sm ${
-              error ? "text-destructive" : "text-muted-foreground"
-            }`}
-          >
-            {emptyMessage}
-          </div>
+          <PreviewState error={Boolean(error)}>{emptyMessage}</PreviewState>
         )}
         {/* 内容框：裁切溢出，一页一屏、不出现内部滚动条 */}
         <div
@@ -294,57 +283,22 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
           />
         </div>
       </div>
-      <div className="shrink-0 flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
-        <div className="flex gap-1">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canPrev}
-            onClick={goFirst}
-            title="首页"
-          >
-            <ChevronsLeft className="size-4" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canPrev}
-            onClick={goPrev}
-            title="上一页"
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-        </div>
-        <span
-          className="min-w-0 flex-1 truncate text-center text-muted-foreground"
-          title={[chapterTitle, hint].filter(Boolean).join(" · ")}
-        >
-          第 {page + 1} / {pageCount} 页 · 第 {chapterIndex + 1} /{" "}
-          {Math.max(totalChapters, 1)} 章
-          {chapterTitle ? `　${chapterTitle}` : ""}
-          {hint ? `　${hint}` : ""}
-        </span>
-        <div className="flex gap-1">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canNext}
-            onClick={goNext}
-            title="下一页"
-          >
-            <ChevronRight className="size-4" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={!canNext}
-            onClick={goLast}
-            title="末页"
-          >
-            <ChevronsRight className="size-4" />
-          </Button>
-        </div>
-      </div>
+      <Pager
+        canPrev={canPrev}
+        canNext={canNext}
+        onFirst={goFirst}
+        onPrev={goPrev}
+        onNext={goNext}
+        onLast={goLast}
+        title={[chapterTitle, hint].filter(Boolean).join(" · ")}
+      >
+        {`第 ${page + 1} / ${pageCount} 页 · 第 ${chapterIndex + 1} / ${Math.max(
+          totalChapters,
+          1
+        )} 章${chapterTitle ? `　${chapterTitle}` : ""}${
+          hint ? `　${hint}` : ""
+        }`}
+      </Pager>
     </div>
   );
 }
