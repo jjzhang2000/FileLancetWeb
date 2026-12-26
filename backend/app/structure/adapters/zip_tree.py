@@ -463,9 +463,15 @@ def _inflate(data, start: int, end: int, method: int, limit: int):
 
 
 def data_meta(info: dict, start: int, end: int) -> dict:
-    """条目数据节点的元信息（名称 / 加密 / 解压参数），节点框据此按需取数。"""
-    return {
-        "name": info.get("name", ""),
+    """条目数据节点的元信息（名称 / 加密 / 解压参数 / 显式预览类型）。
+
+    预览类型只看条目名（扩展名或 EPUB 的 mimetype），不嗅探解压后的内容；
+    没有明确类型的条目只提供 Hex 与解压结构。
+    """
+    name = info.get("name", "")
+    preview, mime = lazy_common.declared_preview(name)
+    meta = {
+        "name": name,
         "encrypted": bool(info["encrypted"]),
         "inflate": {
             "method": info["method"],
@@ -475,6 +481,10 @@ def data_meta(info: dict, start: int, end: int) -> dict:
             "declared": info["uncomp"],
         },
     }
+    if preview:
+        meta["preview"] = preview
+        meta["mime"] = mime
+    return meta
 
 
 def _data_descriptor(

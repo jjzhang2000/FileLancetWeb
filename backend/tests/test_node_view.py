@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conftest  # noqa: E402,F401  让 unittest 入口也把临时目录指到 .tmp/tmp
 
 from app.structure import LazyStructureError, node_view, registry  # noqa: E402
-from app.structure.adapters import epub, png, zip_tree  # noqa: E402
+from app.structure.adapters import epub, jpeg, png, zip_tree  # noqa: E402
 
 CONTAINER_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -621,6 +621,46 @@ class EpubSemanticDataNodesTest(_TempCase):
             epub.build_result, self.path, toc_pointer, f"/{ncx_index}", 0, 10, False
         )
         self.assertIn("navMap", self.labels(ncx.root.children))
+
+
+class JpegDqtNodeViewTest(_TempCase):
+    """回归：DQT 表 Data 是纯字节节点，没有声明类型，只提供 Hex。
+
+    现场文件：《经理人》杂志封面 cover.jpg（221214 B），两个 DQT 的「表 0」
+    与「表 1」Data 分别 64 B；修复前文本预览按 256 KB 上限从节点起点一直读到
+    文件末尾（返回 209596 字符）。现在两处都只给 Hex，预览长度问题与「量化表
+    被当成文本」一并消失。
+    """
+
+    # 与现场 DQT 表 1 相同的 64 字节（可打印字符占比足以骗过旧的文本嗅探）
+    TABLE = bytes(
+        [0x09, 0x09, 0x09, 0x0C, 0x0B, 0x0C, 0x18, 0x0D, 0x0D, 0x18, 0x32, 0x21]
+        + [0x1C, 0x21]
+        + [0x32] * 50
+    )
+    TABLE_B = bytes([0x10] * 64)
+
+    def setUp(self):
+        super().setUp()
+        payload = b"\x00" + self.TABLE + b"\x01" + self.TABLE_B
+        dqt = b"\xff\xdb" + struct.pack(">H", len(payload) + 2) + payload
+        com_payload = b"\x00" * 4096
+        com = b"\xff\xfe" + struct.pack(">H", len(com_payload) + 2) + com_payload
+        self.path = self.write(b"\xff\xd8" + dqt + com + b"\xff\xd9", "dqt.jpg")
+
+    def test_dqt_tables_have_no_preview_and_hex_stays_inside_node(self):
+        tables = {"/1/0/0": self.TABLE, "/1/1/0": self.TABLE_B}
+        for pointer, expected in tables.items():
+            info = node_view.node_info(jpeg.build_result, self.path, pointer)
+            self.assertEqual(info["length"], 64)
+            self.assertIsNone(info["preview"], f"{pointer} 不应有预览能力")
+            with self.assertRaises(node_view.NodeViewError):
+                node_view.node_preview(jpeg.build_result, self.path, pointer)
+            page = node_view.node_hex(
+                jpeg.build_result, self.path, pointer, 0, 256
+            )
+            self.assertEqual(page["total_size"], 64)
+            self.assertEqual(bytes(page["bytes"]), expected)
 
 
 class PngNodeViewTest(_TempCase):

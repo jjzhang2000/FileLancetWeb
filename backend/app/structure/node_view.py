@@ -6,8 +6,9 @@ Tag/Value/条带/瓦片、GIF 子块 …）不再在树里内联 hexdump，只�
 
 - Hex：按节点区间分页读取，页大小与 Hex 视图一致（16 行 × 16 字节），复用
   ``bytes_view.format_hexdump`` 的地址对齐规则；读取一律夹在节点区间内；
-- 预览：图片按 image/* 返回可直接显示的内容；文本/HTML 解码后返回文本，
-  HTML 由前端放进无脚本的沙箱 iframe 渲染；超长内容截断并提示；
+- 预览：只有节点/条目显式声明为文本 / HTML / 图片时才提供（ZIP/EPUB 条目名、
+  XMP 等已知资源、PDF 流用途）；图片按 image/* 返回可直接显示的内容，文本/HTML
+  解码后返回文本，HTML 由前端放进无脚本的沙箱 iframe 渲染；超长内容截断并提示；
 - 解压结构：压缩条目按需解压（绝不整包解压），再用现有结构适配器
   （XML / HTML / JSON / CSS / JPEG / PNG / GIF …）生成结构树，path / offset /
   limit / value 契约与文件结构完全一致。
@@ -27,7 +28,7 @@ from pathlib import Path
 from app.config import HEX_PAGE_SIZE, TEMP_DIR
 from app.services import bytes_view
 from app.structure import registry
-from app.structure.adapters import epub, zip_tree
+from app.structure.adapters import epub, lazy_common, zip_tree
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -36,7 +37,8 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureResult
 
-# 嗅探只读压缩数据的前 64 KB：解压出前 8 KB 足够判断图片签名与文本可读性
+# 嗅探只读压缩数据的前 64 KB：解压出前 8 KB 足够判断图片签名（文本预览只看
+# 条目名声明的类型，不再按内容嗅探）
 SNIFF_INPUT_BYTES = 64 * 1024
 SNIFF_OUTPUT_BYTES = 8 * 1024
 
@@ -54,34 +56,11 @@ _IMAGE_SIGNATURES = (
     (b"BM", "image/bmp"),
 )
 
-_IMAGE_SUFFIX_MIMES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".jpe": "image/jpeg",
-    ".png": "image/png",
-    ".gif": "image/gif",
-    ".bmp": "image/bmp",
-    ".webp": "image/webp",
+_DEFAULT_PREVIEW_MIMES = {
+    "image": "image/jpeg",
+    "html": "text/html",
+    "text": "text/plain",
 }
-
-# 文本类条目的 MIME：HTML 走安全渲染，其余按等宽文本展示
-_TEXT_SUFFIX_MIMES = {
-    ".txt": "text/plain",
-    ".css": "text/css",
-    ".csv": "text/csv",
-    ".js": "text/javascript",
-    ".json": "application/json",
-    ".md": "text/markdown",
-    ".xml": "application/xml",
-    ".opf": "application/oebps-package+xml",
-    ".ncx": "application/x-dtbncx+xml",
-    ".html": "text/html",
-    ".htm": "text/html",
-    ".xhtml": "application/xhtml+xml",
-    ".svg": "image/svg+xml",
-}
-
-_HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".svg"})
 
 # XML 兜底：扩展名不在注册表里（如 .ncx）时按内容首字符判断
 _XML_HEAD_BYTES = 512
@@ -95,32 +74,14 @@ def _suffix(name: str) -> str:
     return Path(name).suffix.lower()
 
 
-def _image_mime(head: bytes, name: str) -> str:
-    """图片 MIME：优先按内容签名，其次按条目扩展名。"""
+def _image_mime(head: bytes) -> str:
+    """图片 MIME：只按内容签名判断（用于没有名字可依的真实图片数据）。"""
     for signature, mime in _IMAGE_SIGNATURES:
         if head.startswith(signature):
             return mime
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
-    return _IMAGE_SUFFIX_MIMES.get(_suffix(name), "")
-
-
-def _looks_like_text(head: bytes) -> bool:
-    """粗判文本：足够长、无 NUL、UTF-8 合法且以可打印 ASCII 为主。
-
-    只按「能解码」判断会把 JPEG 扫描数据这类随机字节误判成文本（短样本容易
-    恰好组成合法 UTF-8），因此再要求可打印字符占比，随机二进制过不了这一关。
-    """
-    if not head or b"\x00" in head:
-        return False
-    sample = head[:512]
-    if len(sample) < 16:
-        return False
-    text = sample.decode("utf-8", "ignore")
-    if len(text) < len(sample) * 0.9:
-        return False
-    printable = sum(1 for ch in text if 32 <= ord(ch) <= 126 or ch in "\t\r\n")
-    return printable / len(text) >= 0.85
+    return ""
 
 
 def _structure_spec(name: str, head: bytes):
@@ -237,12 +198,19 @@ def _payload(data, node, meta, limit: int) -> tuple[bytes, str, int | None]:
         raw, error = _pdf_payload(data, stream, limit)
         declared = stream.get("declared")
         return raw, error, declared if isinstance(declared, int) else None
-    raw = bytes(data[node.offset:min(node.offset + limit, len(data))])
+    # 普通字节节点：读取必须夹在节点区间内，绝不能借 limit 越过节点读到后续段
+    span = min(max(0, node.length), limit)
+    raw = bytes(data[node.offset:min(node.offset + span, len(data))])
     return raw, "", node.length
 
 
 def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
-    """节点预览能力：图片 / 文本 / HTML；无法判断时不给预览 Tab。"""
+    """节点预览能力：只有节点/条目显式声明类型时才给预览。
+
+    判据来自 ``tree_data.preview``（ZIP/EPUB 条目名、XMP 等已知资源由适配器
+    写入）或 PDF 流的用途，不再按字节内容嗅探文本；量化表、扫描数据、条带、
+    块、图层通道等字节节点因此只有 Hex（以及确实适用的解压结构）。
+    """
     if meta.get("encrypted"):
         return None
 
@@ -252,42 +220,34 @@ def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
             return None
         decode = stream.get("decode") or "none"
         if decode == "image":
-            return {"kind": "image", "mime": stream.get("mime") or "image/jpeg", "note": ""}
+            return {
+                "kind": "image",
+                "mime": stream.get("mime") or "image/jpeg",
+                "note": "",
+            }
         if decode not in ("flate", "none"):
             return None
-        # Flate 打包的位图 / 内嵌图片：仍按内容签名直出
-        mime = _image_mime(head, _pdf_stream_name(stream, name))
-        if mime:
-            return {"kind": "image", "mime": mime, "note": ""}
-        suffix = _suffix(name)
-        if suffix in _TEXT_SUFFIX_MIMES:
-            kind = "html" if suffix in _HTML_SUFFIXES else "text"
-            return {"kind": kind, "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
-        if _looks_like_text(head):
-            return {"kind": "text", "mime": "text/plain", "note": ""}
+
+    kind = meta.get("preview")
+    if kind in _DEFAULT_PREVIEW_MIMES:
+        return {
+            "kind": kind,
+            "mime": str(meta.get("mime") or _DEFAULT_PREVIEW_MIMES[kind]),
+            "note": "",
+        }
+
+    if stream is not None:
+        # PDF 流按节点名声明用途：content.txt / metadata.xml / image.jpg …
+        kind, mime = lazy_common.declared_preview(name)
+        if kind in _DEFAULT_PREVIEW_MIMES:
+            return {"kind": kind, "mime": mime, "note": ""}
         return None
 
-    mime = _image_mime(head, name)
+    # 真实图片按内容签名兜底（如没有名字可依的 EXIF 缩略图）；文本不再嗅探
+    mime = _image_mime(head)
     if mime:
         return {"kind": "image", "mime": mime, "note": ""}
-
-    suffix = _suffix(name)
-    if suffix in _HTML_SUFFIXES:
-        return {"kind": "html", "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
-    if suffix in _TEXT_SUFFIX_MIMES:
-        return {"kind": "text", "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
-    if _looks_like_text(head):
-        return {"kind": "text", "mime": "text/plain", "note": ""}
     return None
-
-
-def _pdf_stream_name(stream: dict, fallback: str) -> str:
-    """PDF 流数据按解码类型兜底命名（图片签名嗅探需要后缀）。"""
-    if stream.get("mime") == "image/jpeg":
-        return "image.jpg"
-    if stream.get("mime") == "image/jp2":
-        return "image.jp2"
-    return fallback
 
 
 def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:

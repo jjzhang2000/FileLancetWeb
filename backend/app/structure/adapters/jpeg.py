@@ -313,6 +313,15 @@ def _segment_descriptor(
                     has_children = True
             elif ident == b"http:/":
                 desc = "XMP 扩展数据"
+                # XMP 是已知的 XML 文本资源：显式声明预览类型，不做内容嗅探
+                child = (
+                    "raw",
+                    payload_start,
+                    payload_end,
+                    "text",
+                    "application/xml",
+                )
+                has_children = True
         if child is None and payload_len > 0:
             child = ("raw", payload_start, payload_end)
             has_children = True
@@ -391,8 +400,10 @@ def _dqt_tables(data, start: int, length: int) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _raw_descriptors(start: int, end: int):
-    yield lazy_common.data_descriptor("Data", start, end)
+def _raw_descriptors(start: int, end: int, preview: str = "", mime: str = ""):
+    yield lazy_common.data_descriptor(
+        "Data", start, end, preview=preview, mime=mime
+    )
 
 
 def _sos_descriptors(
@@ -425,7 +436,7 @@ def _children(ctx: dict, desc: dict | None):
     kind = child[0]
     data = ctx["data"]
     if kind == "raw":
-        return _raw_descriptors(child[1], child[2])
+        return _raw_descriptors(*child[1:])
     if kind == "sos":
         return _sos_descriptors(data, child[1], child[2], child[3], child[4])
     if kind == "tables":

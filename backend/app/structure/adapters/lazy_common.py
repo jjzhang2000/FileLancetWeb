@@ -40,6 +40,59 @@ TOTAL_PROBE_SECONDS = 1.2
 
 WS = b" \t\r\n"
 
+# 显式预览类型：只按条目名 / 资源名判断，绝不拿字节内容猜「像不像文本」。
+# 量化表、扫描数据、条带、块、图层通道这类没有名字或名字无类型的节点因此
+# 不再出现预览 Tab，只保留 Hex（以及确实适用的解压结构）。
+IMAGE_SUFFIX_MIMES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".jpe": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".webp": "image/webp",
+}
+
+HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".svg"})
+
+TEXT_SUFFIX_MIMES = {
+    ".txt": "text/plain",
+    ".css": "text/css",
+    ".csv": "text/csv",
+    ".js": "text/javascript",
+    ".json": "application/json",
+    ".md": "text/markdown",
+    ".xml": "application/xml",
+    ".opf": "application/oebps-package+xml",
+    ".ncx": "application/x-dtbncx+xml",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".xhtml": "application/xhtml+xml",
+    ".svg": "image/svg+xml",
+}
+
+
+def declared_preview(name: str) -> tuple[str, str]:
+    """按名字声明的类型返回 (preview, mime)；没有明确类型时返回空串。
+
+    HTML 优先于图片（``.svg`` 归入 HTML 走安全渲染），其次图片、文本。
+    EPUB 的 ``mimetype`` 条目没有扩展名，但它是规范里的文本声明，单独认。
+    """
+    name = (name or "").strip()
+    if not name:
+        return "", ""
+    if name.lower() == "mimetype":
+        return "text", "text/plain"
+    suffix = Path(name).suffix.lower()
+    if suffix in HTML_SUFFIXES:
+        return "html", TEXT_SUFFIX_MIMES.get(suffix, "text/html")
+    if suffix in IMAGE_SUFFIX_MIMES:
+        return "image", IMAGE_SUFFIX_MIMES[suffix]
+    if suffix in TEXT_SUFFIX_MIMES:
+        return "text", TEXT_SUFFIX_MIMES[suffix]
+    return "", ""
+
+
 
 class LazyStructureError(ValueError):
     """结构无法解析（格式错误或路径不存在）。"""
@@ -393,15 +446,25 @@ def data_descriptor(
     end: int,
     description: str | None = None,
     node_type: str = "data",
+    preview: str = "",
+    mime: str = "",
 ) -> dict:
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
+    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。
+
+    ``preview`` / ``mime`` 是调用方给出的显式预览类型（text / html / image）。
+    没有显式类型的字节节点不给预览，节点框只提供 Hex。
+    """
+    data = {"name": label}
+    if preview:
+        data["preview"] = preview
+        data["mime"] = mime or "text/plain"
     return {
         "type": node_type,
         "label": label,
         "start": start,
         "end": end,
         "description": data_text(max(0, end - start), description),
-        "data": {"name": label},
+        "data": data,
     }
 
 

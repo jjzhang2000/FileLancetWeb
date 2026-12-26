@@ -612,7 +612,13 @@ def entry_children(
     )
     if value_len <= 0:
         return
-    yield lazy_common.data_descriptor("Value", value_pos, value_pos + value_len)
+    # XMP（tag 700）是已知 XML 文本资源；其余 Value 字节不猜类型，只给 Hex
+    preview, mime = ("text", "application/xml") if (
+        layout is not None and layout["tag"] == 700
+    ) else ("", "")
+    yield lazy_common.data_descriptor(
+        "Value", value_pos, value_pos + value_len, preview=preview, mime=mime
+    )
     if layout is None or layout["tag"] not in _DATA_AREA_TAGS:
         return
     for node in _data_area_descriptors(ctx, layout, ifd_pos, ifd_count):

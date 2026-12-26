@@ -434,12 +434,18 @@ def _resource_descriptor(block: dict) -> dict:
         parts.append(
             f"声明 {block['declared']:,} B，超出段尾（已截断）"
         )
+    # XMP 元数据是已知的 XML 文本资源；其余资源（ICC、缩略图等）不猜类型
+    preview, mime = (
+        ("text", "application/xml") if block["id"] == 1060 else ("", "")
+    )
     node = _data_descriptor(
         f"0x{block['id']:04X}",
         block["data_start"],
         block["data_end"],
         " · ".join(parts),
         "resource",
+        preview=preview,
+        mime=mime,
     )
     node["container"] = False
     node["has_children"] = False
