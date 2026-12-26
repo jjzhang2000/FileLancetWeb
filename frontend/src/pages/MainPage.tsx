@@ -6,6 +6,7 @@ import { TextPreview } from "@/components/TextPreview";
 import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { EpubPreview } from "@/components/EpubPreview";
+import { PdfPreview } from "@/components/PdfPreview";
 import { ImageViewer } from "@/components/ImageViewer";
 import { StructureView } from "@/components/StructureView";
 import type { DataNodeTarget } from "@/components/LazyStructureTree";
@@ -35,12 +36,13 @@ import type {
 } from "@/types";
 
 /** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
-type TabKey = "source" | "markdown" | "epub" | "image" | "structure" | "bytes";
+type TabKey = "source" | "markdown" | "epub" | "pdf" | "image" | "structure" | "bytes";
 
 const TAB_LABELS: Record<TabKey, string> = {
   source: "源文",
   markdown: "预览",
   epub: "预览",
+  pdf: "预览",
   image: "预览",
   structure: "结构",
   bytes: "Hex",
@@ -64,8 +66,9 @@ const FALLBACK_ANALYSIS: FileAnalysis = {
 
 function buildTabs(analysis: FileAnalysis): TabKey[] {
   const tabs: TabKey[] = [];
-  // EPUB 书籍预览与 Markdown 预览同为「预览」：置首并作为默认选中的标签页
+  // 书籍预览（EPUB / PDF）与 Markdown 预览同为「预览」：置首并作为默认选中的标签页
   if (analysis.preview === "epub") tabs.push("epub");
+  if (analysis.preview === "pdf") tabs.push("pdf");
   // 有结构解析能力时给出结构标签页（JSON、JPEG、EPUB 等），没有整体预览时默认停在结构
   if (analysis.structure_available) tabs.push("structure");
   // Markdown 文件的整体预览排在结构之后
@@ -563,6 +566,8 @@ export function MainPage() {
               ))}
 
             {activeTab === "epub" && <EpubPreview fileId={fileInfo.id} />}
+
+            {activeTab === "pdf" && <PdfPreview fileId={fileInfo.id} />}
 
             {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
 

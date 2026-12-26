@@ -181,8 +181,8 @@ export interface FileAnalysis {
   structure_kind: StructureKind;
   format: string;
   format_label: string;
-  /** 附加预览能力：图片 / Markdown / EPUB 书籍 */
-  preview: "image" | "markdown" | "epub" | null;
+  /** 附加预览能力：图片 / Markdown / EPUB、PDF 书籍 */
+  preview: "image" | "markdown" | "epub" | "pdf" | null;
   /** 文本类文件的检测编码 */
   encoding: string | null;
   /** 是否可给出结构树 */
@@ -212,6 +212,14 @@ export interface EpubChapter {
   html: string;
   chapter_count: number;
   truncated: boolean;
+  note: string;
+}
+
+/** PDF 书籍目录：书名、页数与可读提示 */
+export interface PdfOutline {
+  title: string;
+  page_count: number;
+  encrypted: boolean;
   note: string;
 }
 

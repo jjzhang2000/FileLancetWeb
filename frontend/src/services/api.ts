@@ -9,6 +9,7 @@ import type {
   NodeHexData,
   NodePreview,
   NodeTextPreview,
+  PdfOutline,
   TextContent,
   TextPage,
   HexData,
@@ -272,6 +273,20 @@ export async function getEpubChapter(
 export function epubResourceURL(id: string, path: string): string {
   const params = new URLSearchParams({ path });
   return `${API_BASE_URL}/file/${id}/epub/resource?${params.toString()}`;
+}
+
+/** PDF 书籍目录：书名与页数 */
+export async function getPdfOutline(id: string): Promise<PdfOutline> {
+  return request<PdfOutline>(`/file/${id}/pdf`);
+}
+
+/** PDF 单页渲染直链：width 为内容框实测宽度，后端按原页宽等比缩放 */
+export function pdfPageURL(id: string, index: number, width: number): string {
+  const params = new URLSearchParams({
+    index: String(index),
+    width: String(Math.round(width)),
+  });
+  return `${API_BASE_URL}/file/${id}/pdf/page?${params.toString()}`;
 }
 
 /** 获取站点累计统计 */

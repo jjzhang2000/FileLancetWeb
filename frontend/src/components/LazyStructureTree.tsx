@@ -108,6 +108,15 @@ const TYPE_LABELS: Record<string, string> = {
   item: "资源",
   itemref: "顺序项",
   reference: "指南项",
+  pdf: "PDF",
+  xref: "交叉引用",
+  "xref-row": "表项",
+  object: "对象",
+  objstm: "对象流",
+  pages: "页面树",
+  page: "页面",
+  encryption: "加密",
+  eof: "文件尾",
 };
 
 function indentFor(depth: number): number {

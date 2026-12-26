@@ -7,7 +7,7 @@
 - ZIP
 
 ### 书籍
-- EPUB
+- EPUB / PDF
 
 ### 结构化文本
 - MD / JSON / XML / HTML / CSS
