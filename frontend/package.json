@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "e2e": "node e2e/smoke.mjs",
     "e2e:node-box": "node e2e/node-box.mjs",
+    "e2e:bmp-psd": "node e2e/bmp-psd-structure.mjs",
     "e2e:epub-preview": "node e2e/epub-preview.mjs",
     "e2e:pdf-preview": "node e2e/pdf-preview.mjs",
     "e2e:install": "node e2e/smoke.mjs --install-browsers --skip-run"

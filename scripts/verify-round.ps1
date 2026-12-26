@@ -68,9 +68,31 @@ if (-not $SkipBuild) {
 }
 
 $preview = $null
+$backend = $null
 try {
     if ($WithE2E) {
         Write-Output '--- E2E 冒烟（临时启动 vite preview）---'
+        # 结构 E2E 需要真实后端：先探测 8000 是否已有后端，没有再本进程内起一个
+        $backendReady = $false
+        try {
+            $health = Invoke-WebRequest 'http://127.0.0.1:8000/api/health' -UseBasicParsing -TimeoutSec 2
+            $backendReady = $health.StatusCode -eq 200
+        }
+        catch { }
+        if (-not $backendReady) {
+            $backend = Start-Process -FilePath 'python' `
+                -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000' `
+                -WorkingDirectory (Join-Path $repo 'backend') -PassThru -WindowStyle Hidden
+            for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                try {
+                    $health = Invoke-WebRequest 'http://127.0.0.1:8000/api/health' -UseBasicParsing -TimeoutSec 2
+                    if ($health.StatusCode -eq 200) { $backendReady = $true; break }
+                }
+                catch { }
+            }
+            if (-not $backendReady) { throw '后端未在 20 秒内就绪（127.0.0.1:8000）' }
+        }
         $preview = Start-Process -FilePath 'node' `
             -ArgumentList 'node_modules\vite\bin\vite.js', 'preview', '--port', '4173', '--strictPort' `
             -WorkingDirectory (Join-Path $repo 'frontend') -PassThru -WindowStyle Hidden
@@ -85,10 +107,12 @@ try {
         }
         if (-not $ready) { throw 'vite preview 未在 20 次探测内就绪' }
         Invoke-Step 'E2E 冒烟' (Join-Path $repo 'frontend') { npm run e2e }
+        Invoke-Step 'E2E BMP/PSD 结构' (Join-Path $repo 'frontend') { npm run e2e:bmp-psd }
     }
 }
 finally {
     if ($preview -and -not $preview.HasExited) { Stop-Process -Id $preview.Id -Force -ErrorAction SilentlyContinue }
+    if ($backend -and -not $backend.HasExited) { Stop-Process -Id $backend.Id -Force -ErrorAction SilentlyContinue }
 }
 
 $after = Get-RecycleCount
