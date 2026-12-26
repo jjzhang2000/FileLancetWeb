@@ -15,7 +15,7 @@
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力（`preview` 取 `image` / `markdown` / `epub` / `pdf` / `null`） |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB / PDF 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / BMP / PSD / ZIP / EPUB / PDF 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
 | GET | `/filelancet/api/file/{id}/node` | `?path=/2/4/1` | `{ "path", "name", "offset", "length", "page_size", "preview", "structure", "note" }` | 数据节点信息：字节区间与节点框可用的 Hex / 预览 / 解压结构能力 |
 | GET | `/filelancet/api/file/{id}/node/hex` | `?path=&offset=0&length=256` | `{ "offset", "absolute_offset", "total_size", "page_size", "bytes", "ascii", "dump" }` | 按节点区间分页读 Hex：`offset` 相对节点起点，地址列取文件绝对偏移（每页 16 行） |
 | GET | `/filelancet/api/file/{id}/node/preview` | `?path=` | 图片：原始字节 + `image/*`；文本/HTML：`{ "kind", "mime", "text", "truncated", "note" }` | 节点预览：图片按 image/* 返回可显示内容；HTML 按书籍预览同一套白名单净化，包内图片改写为 `data-node-path`、缺失/超限/外链换成可读占位 |
@@ -104,6 +104,8 @@
 | `adapters/tiff.py` | TIFF/IFD → tree（惰性）：IFD、条目、Tag/Value 字节节点；被 JPEG 的 APP1 复用，也独立服务 `.tif/.tiff` |
 | `adapters/png.py` | PNG → tree（惰性）：签名 + 块表，IHDR 字段、PLTE 颜色项、连续 IDAT 聚合、tEXt/zTXt/iTXt 文本取值 |
 | `adapters/gif.py` | GIF → tree（惰性）：文件头、逻辑屏幕、全局/局部调色板、逐块图像与图像数据子块、扩展（含 NETSCAPE 循环次数） |
+| `adapters/bmp.py` | BMP → tree（惰性）：文件头、DIB 头（12/16/40/52/56/64/108/124 各版本字段）、位域掩码、调色板颜色项、像素数据（1/4/8/16/24/32 位与 RLE/位域压缩描述、BI_RGB 行对齐换算）；偏移越界、截断、非法头给可读降级 |
+| `adapters/psd.py` | PSD / PSB → tree（惰性）：文件头、颜色模式数据（索引色调色板）、图像资源（逐块 `8BIM` + 资源 ID 中文说明，缩略图/ICC 等大块走 `tree_data`）、图层与蒙版（Layer Info → 图层记录 → 边界/混合模式/通道数据/附加信息，Global Layer Mask，附加信息块）、图像数据（原始 / RLE 行字节数表 + 扫描行 / ZIP）；PSB（版本 2）与 PSD 同一套层级，仅把图层与蒙版段长度、图层信息长度、图层 extra data 长度、通道数据长度、蒙版与混合范围长度、附加信息块长度按 8 字节读取，根节点类型标 `psb` |
 | `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
 | `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造与描述符转换 |
 | `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错。`scan_children` 对外暴露一层子项扫描，供属性面板解析 XMP 片段复用 |
@@ -122,11 +124,11 @@ XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码�
 JSON 在注册表里仍是 `list`（源文按行分页、编码可切换），同时提供 `paged_builder`，
 因此前端会同时出现「源文」与「结构」两个标签页；结构结果本身 `kind=tree`。
 
-JPEG / TIFF / PNG / GIF 是二进制格式，注册表里是 `tree` + `paged_builder`（不被当作
-源文解码），只出现「结构 + 预览 + Hex」；四者的 `signatures` 用于内容校验，
-`.jpg` 里装 PNG 时不会亮出结构标签页，而是回退到图片字节视图。图片族的内容检测
-优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，JPEG 内容命名成 `.png` / `.gif`
-时按 JPEG 解析。
+JPEG / TIFF / PNG / GIF / BMP / PSD 是二进制格式，注册表里是 `tree` + `paged_builder`
+（不被当作源文解码），只出现「结构 + 预览 + Hex」；各格式的 `signatures` 用于内容
+校验，`.jpg` 里装 PNG 时不会亮出结构标签页，而是回退到图片字节视图。图片族的
+内容检测优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，JPEG 内容命名成
+`.png` / `.gif` 时按 JPEG 解析，BMP（`BM`）与 PSD（`8BPS`）同理。
 
 ZIP 是 `tree` + `paged_builder`，只出现「结构 + Hex」；EPUB 同样是 `tree` +
 `paged_builder`，另带 `epub_book_preview`，出现「预览 + 结构 + Hex」，默认停在预览。
@@ -254,7 +256,7 @@ Hex（bytes）              → 对所有文件常驻，固定最后作为兜底
 
 单 tab 时不渲染标签栏（如纯二进制文件直接显示 Hex）。
 JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构。
-JPEG / TIFF / PNG / GIF：结构 + 预览 + Hex，默认停在结构。
+JPEG / TIFF / PNG / GIF / BMP / PSD：结构 + 预览 + Hex，默认停在结构。
 ZIP：结构 + Hex，默认停在结构（压缩包不做文本解码）。
 EPUB：预览 + 结构 + Hex，默认停在预览（与 Markdown 的预览同样置首）。
 PDF：预览 + 结构 + Hex，默认停在预览（书籍类格式与 EPUB 同一规则）。
@@ -265,7 +267,8 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
 标签：只保留 Hex，默认即 Hex 兜底，不对二进制做文本解码。
 
 图片族（内容检测为 `image/*`）里内容优先于扩展名：PNG 内容命名 `.jpg` 时按
-`image`（bytes + 图片预览）处理，TIFF 内容命名 `.jpg` 时按 `tiff` 解析。
+`image`（bytes + 图片预览）处理，TIFF 内容命名 `.jpg` 时按 `tiff` 解析，
+BMP（`image/bmp`）与 PSD（`image/vnd.adobe.photoshop`）同理。
 结构格式还有文件头签名兜底：`.jpg` 里是无法识别的乱码时 `structure_available=false`，
 不渲染结构标签页，直接回退 Hex。
 
@@ -412,7 +415,7 @@ CSS:
     深层嵌套与超长值都不产生横向滚动条。
 ```
 
-### 3.8 JPEG / TIFF / PNG / GIF 惰性结构
+### 3.8 JPEG / TIFF / PNG / GIF / BMP / PSD / PSB 惰性结构
 
 ```
 JPEG（adapters/jpeg.py，与 JSON/XML/CSS 同一套 path/offset/limit/value 契约）:
@@ -475,6 +478,54 @@ GIF（adapters/gif.py）:
      （0 显示「循环 无限」）；注释扩展给出文本预览，value=1 取完整注释；
   5. 容错：LSD/调色板/子块越过文件末尾、缺少结束符时标 truncated 并停止后续解析，
      子块扫描超过单子项预算时长度标为未知。
+
+BMP（adapters/bmp.py，与 PNG/GIF 同一套 path/offset/limit/value 契约）:
+  1. 先校验 2 字节签名（BM），不符直接抛 LazyStructureError；文件头 14 字节截断时
+     只产出 File Header 一个 truncated 节点；
+  2. 层级：File Header（类型/大小/两个保留字段/像素数据偏移）→
+     DIB Header（头长度与版本名、宽高、面数、位深、压缩方式、图像大小、
+     像素/米分辨率、调色板项数、重要颜色数；V4/V5 补色彩空间、Gamma、渲染意图、
+     ICC 配置文件偏移）→ [Bit Masks]（BI_BITFIELDS / BI_ALPHABITFIELDS 及 V2/V3
+     头内掩码，给出十六进制值 + 位移 + 位宽）→ [Color Table]（每项 3 或 4 字节，
+     按 B、G、R 还原成 #RRGGBB）→ Pixel Data → [Trailing]；
+  3. 位深 1/4/8/16/24/32 都有可读说明（2 色 / 16 色 / 256 色调色板、高彩色、
+     真彩色、真彩色 + Alpha），压缩方式在描述里给出 BI_RGB / BI_RLE8 / BI_RLE4 /
+     BI_BITFIELDS / BI_JPEG / BI_PNG 等；BI_RGB 额外给出行对齐字节数
+     （`((宽 × 位深 + 31) // 32) × 4`）与按宽高推算的总字节数，RLE 只给压缩后长度；
+  4. 像素数据只给偏移与大小并打 `tree_data`，内容走节点框按需读 Hex；
+  5. 容错：DIB 头长度不合理（<12 或 >4096）、DIB 头超出文件末尾、调色板项数超出
+     文件剩余空间、bfOffBits 越界、声明大小小于文件大小（多出来的字节归到
+     Trailing）都照常产出节点并标 truncated，描述里给出可读原因，不抛 IndexError；
+  6. 前端类型列按「BMP / 头部 / DIB 头 / 位掩码 / 调色板 / 像素数据 / 尾部数据 /
+     字段 / 颜色」中文展示。
+
+PSD / PSB（adapters/psd.py，PSB 只改长度字段宽度，不复制适配器）:
+  1. 先校验 4 字节签名（8BPS），不符直接抛 LazyStructureError；
+  2. 层级：File Header（签名/版本/保留区/通道数/高/宽/位深/颜色模式）→
+     Color Mode Data（索引色时逐项给出 #RRGGBB，其余给数据节点）→
+     Image Resources（逐块 `8BIM` + 2 字节资源 ID，按 ID 给中文说明，
+     如 1005 分辨率信息、1018/1036 缩略图、1039/1041 ICC 配置文件、1060 XMP 等；
+     资源内容只给偏移与大小）→ Layer and Mask Information → Image Data；
+  3. Layer and Mask Information → Layer Info（2 字节图层计数 + 逐图层记录）/
+     Global Layer Mask / 附加信息块；图层记录展开出「边界 / 混合模式（含不透明度、
+     剪贴标记）/ 各通道压缩方式与数据 / 附加信息（luni、lyid、lsct、TySh 等）」，
+     通道数据与附加信息块都只给区间；
+  4. Image Data 按 2 字节压缩方式分流：原始 / ZIP 给一个数据节点，RLE 先给
+     「行字节数表」（通道 × 行 × 2 字节，PSB 为 4 字节）再给「扫描行数据」；
+  5. 容错：各段长度越界时区间夹到文件末尾并把后续段压到末尾、资源块与图层记录
+     不完整、通道数据越界都标 truncated 并停止该层下钻；资源块最多扫 500 个、
+     图层记录最多 500 条、附加信息块最多 200 个，避免超大文件首屏被拖死；
+  6. PSB（版本 2）与 PSD 共用同一套层级与同一份代码，只在长度字段宽度上分路：
+     图层与蒙版段长度、Layer Info 长度、图层 extra data 长度、通道数据长度、
+     蒙版与混合范围长度、附加信息块长度按 8 字节读；颜色模式段、图像资源段、
+     Global Layer Mask 段长度仍是 4 字节（结构固定、不会超过 4GB）；图像数据里
+     RLE 的每行字节数由 2 字节变 4 字节；
+  7. 版本差异在文件头 Version 字段里可见：PSD 标「1（PSD）· 上限 30000 px /
+     8000 图层」，PSB 标「2（PSB 大文件）· 上限 300000 px / 30000 图层」；
+     PSB 的根节点类型为 `psb`（类型列显示 PSB），其余节点与 PSD 一致；
+  8. 前端类型列按「PSD / PSB / 头部 / 颜色模式数据 / 图像资源 / 资源 /
+     图层与蒙版 / 图层信息 / 图层 / 通道 / 全局蒙版 / 附加信息 / 图像数据」
+     中文展示。
 ```
 
 ---
@@ -867,7 +918,7 @@ FileLancetWeb/
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
-│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
+│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
 │   │   │   ├── NodeViewPanel.tsx    # 数据节点框（Hex / 预览 / 解压结构，布局高度稳定）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
@@ -908,6 +959,8 @@ FileLancetWeb/
 │   │   │       ├── tiff.py         # TIFF/IFD 惰性结构（也被 JPEG 的 APP1 复用）
 │   │   │       ├── png.py          # PNG 块表惰性结构（IHDR/PLTE/IDAT 聚合/文本块）
 │   │   │       ├── gif.py          # GIF 块惰性结构（调色板/图像子块/扩展）
+│   │   │       ├── bmp.py          # BMP 惰性结构（文件头/DIB 头/掩码/调色板/像素数据）
+│   │   │       ├── psd.py          # PSD / PSB 惰性结构（文件头/颜色模式/图像资源/图层与蒙版/图像数据，长度字段按版本取宽）
 │   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
 │   │   │       ├── lazy_common.py  # 惰性适配器共享件（路径/预览/取值上限）
 │   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
