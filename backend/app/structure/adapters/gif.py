@@ -20,26 +20,19 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
-from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
     PREVIEW_MAX_BYTES,
-    TOTAL_PROBE_SECONDS,
     VALUE_MAX_BYTES,
     LazyStructureError,
     ProbeDeadline,
     ScanTimeout,
+    u16le as _read_le16,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 GIF_REFERENCES = (
     StructureReference(
@@ -49,9 +42,6 @@ GIF_REFERENCES = (
 )
 
 SIGNATURES = (b"GIF87a", b"GIF89a")
-
-_ROOT_TYPE = "gif"
-_ROOT_LABEL = "GIF"
 
 # 扩展块标签
 _EXTENSION_LABELS: dict[int, str] = {
@@ -72,23 +62,6 @@ _DISPOSALS = {
 
 class GifStructureError(LazyStructureError):
     """GIF 结构无法解析（不是 GIF、格式错误或路径不存在）。"""
-
-
-def _read_le16(data, offset: int) -> int:
-    return data[offset] | (data[offset + 1] << 8)
-
-
-def _data_descriptor(data, label: str, start: int, end: int, node_type: str = "data"):
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
-    length = max(0, end - start)
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": lazy_common.data_text(length),
-        "data": {"name": label},
-    }
 
 
 def _palette_descriptor(
@@ -504,25 +477,12 @@ def _iter_blocks(ctx: dict):
         return
 
 
-def _palette_descriptors(data, start: int, entries: int):
-    for index in range(entries):
-        pos = start + index * 3
-        yield {
-            "type": "color",
-            "label": f"颜色 {index}",
-            "start": pos,
-            "end": pos + 3,
-            "description": (
-                f"#{data[pos]:02X}{data[pos + 1]:02X}{data[pos + 2]:02X}"
-            ),
-            "value": ("hex", pos, pos + 3),
-        }
-
-
-def _subblock_descriptors(data, blocks: tuple):
-    for index, (start, data_start, data_end) in enumerate(blocks):
+def _subblock_descriptors(blocks: tuple):
+    for index, (start, _data_start, data_end) in enumerate(blocks):
         # 节点区间含 1 字节长度前缀，描述按节点实际字节数给，与大小列一致
-        yield _data_descriptor(data, f"子块 {index}", start, data_end, "subblock")
+        yield lazy_common.data_descriptor(
+            f"子块 {index}", start, data_end, node_type="subblock"
+        )
 
 
 def _children(ctx: dict, desc: dict | None):
@@ -537,27 +497,10 @@ def _children(ctx: dict, desc: dict | None):
     if kind == "children":
         return iter(child[1])
     if kind == "palette":
-        return _palette_descriptors(data, child[1], child[2])
+        return lazy_common.palette_descriptors(data, child[1], child[2])
     if kind == "subblocks":
-        return _subblock_descriptors(data, child[1])
+        return _subblock_descriptors(child[1])
     return iter(())
-
-
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise GifStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise GifStructureError("节点路径不存在")
-        node = found
-    return node
 
 
 def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
@@ -575,6 +518,12 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 
 
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < 6 or bytes(data[0:6]) not in SIGNATURES:
+        raise GifStructureError("不是有效的 GIF 文件（文件头不是 GIF87a/89a）")
+    return {"data": data, "size": size, "deadline": deadline}
+
+
 def build_result(
     path: Path,
     pointer: str = "",
@@ -583,72 +532,17 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）GIF 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise GifStructureError("文件为空，无法解析 GIF 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if total_size < 6 or bytes(data[0:6]) not in SIGNATURES:
-            raise GifStructureError("不是有效的 GIF 文件（文件头不是 GIF87a/89a）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise GifStructureError("该节点没有可展开的值")
-            value, value_truncated = _resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=GifStructureError,
         format="gif",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(GIF_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=GIF_REFERENCES,
+        empty_message="文件为空，无法解析 GIF 结构",
+        ctx_factory=_context,
+        children=_children,
+        resolve=_resolve_value,
     )

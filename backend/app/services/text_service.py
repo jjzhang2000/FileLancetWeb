@@ -188,23 +188,3 @@ def search(
 
     return {"matches": matches, "truncated": truncated}
 
-
-# 支持的编码列表
-SUPPORTED_ENCODINGS = [
-    "utf-8",
-    "utf-16",
-    "gbk",
-    "gb2312",
-    "gb18030",
-    "big5",
-    "shift_jis",
-    "euc_jp",
-    "euc_kr",
-    "latin-1",
-    "windows-1252",
-    "ascii",
-]
-
-
-def get_supported_encodings() -> list[str]:
-    return SUPPORTED_ENCODINGS

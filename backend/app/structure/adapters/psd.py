@@ -27,23 +27,22 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
-from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
     ProbeDeadline,
+    data_descriptor as _data_descriptor,
+    field_descriptor as _field,
+    i16be as _read_i16,
+    i32be as _read_i32,
+    u16be as _read_u16,
+    u32be as _read_u32,
+    u64be as _read_u64,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 PSD_REFERENCES = (
     StructureReference(
@@ -219,33 +218,6 @@ class PsdStructureError(LazyStructureError):
     """PSD 结构无法解析（不是 PSD、格式错误或路径不存在）。"""
 
 
-def _read_u16(data, offset: int) -> int:
-    return (data[offset] << 8) | data[offset + 1]
-
-
-def _read_u32(data, offset: int) -> int:
-    return (
-        (data[offset] << 24)
-        | (data[offset + 1] << 16)
-        | (data[offset + 2] << 8)
-        | data[offset + 3]
-    )
-
-
-def _read_i16(data, offset: int) -> int:
-    value = _read_u16(data, offset)
-    return value - 0x1_0000 if value & 0x8000 else value
-
-
-def _read_i32(data, offset: int) -> int:
-    value = _read_u32(data, offset)
-    return value - 0x1_0000_0000 if value & 0x8000_0000 else value
-
-
-def _read_u64(data, offset: int) -> int:
-    return (_read_u32(data, offset) << 32) | _read_u32(data, offset + 4)
-
-
 def _read_length(data, offset: int, width: int) -> int:
     """按版本读长度字段：PSD 4 字节、PSB 8 字节。"""
     return _read_u64(data, offset) if width == 8 else _read_u32(data, offset)
@@ -254,33 +226,6 @@ def _read_length(data, offset: int, width: int) -> int:
 def _length_width(ctx: dict) -> int:
     """当前文档的长度字段宽度（PSB 为 8，其余为 4）。"""
     return 8 if _layout(ctx)["psb"] else 4
-
-
-def _data_descriptor(
-    label: str, start: int, end: int, description: str, node_type: str = "data"
-) -> dict:
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": lazy_common.data_text(max(0, end - start), description),
-        "data": {"name": label},
-    }
-
-
-def _field(data, label: str, pos: int, length: int, text: str) -> dict:
-    """头部字段节点：区间夹在文件内，值按需 hexdump。"""
-    end = min(pos + length, len(data))
-    return {
-        "type": "field",
-        "label": label,
-        "start": pos,
-        "end": end,
-        "description": text,
-        "value": ("hex", pos, end),
-    }
 
 
 def _section(
@@ -1106,26 +1051,29 @@ def _root_children(ctx: dict):
         yield _section_descriptor(ctx, section)
 
 
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise PsdStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise PsdStructureError("节点路径不存在")
-        node = found
-    return node
-
-
 # ---------------------------------------------------------------------------
 # 对外入口
 # ---------------------------------------------------------------------------
+
+
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
+        raise PsdStructureError("不是有效的 PSD 文件（文件签名不是 8BPS）")
+    return {"data": data, "size": size, "deadline": deadline}
+
+
+def _root_descriptor(ctx: dict, size: int) -> dict:
+    layout = _layout(ctx)
+    # 版本 2 的根节点类型标 PSB，前端类型列据此显示 PSB
+    return {
+        "type": "psb" if layout["psb"] else _ROOT_TYPE,
+        "label": "PSB" if layout["psb"] else _ROOT_LABEL,
+        "start": 0,
+        "end": size,
+        "description": layout["summary"] or "按需展开",
+        "container": True,
+        "has_children": True,
+    }
 
 
 def build_result(
@@ -1136,75 +1084,17 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）PSD 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise PsdStructureError("文件为空，无法解析 PSD 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if total_size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
-            raise PsdStructureError("不是有效的 PSD 文件（文件签名不是 8BPS）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-        root_summary = _layout(ctx)["summary"]
-        root_psb = _layout(ctx)["psb"]
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise PsdStructureError("该节点没有可展开的值")
-            value, value_truncated = lazy_common.resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            # 版本 2 的根节点类型标 PSB，前端类型列据此显示 PSB
-            "type": "psb" if root_psb else _ROOT_TYPE,
-            "label": "PSB" if root_psb else _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": root_summary or "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=PsdStructureError,
         format="psd",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(PSD_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=PSD_REFERENCES,
+        empty_message="文件为空，无法解析 PSD 结构",
+        ctx_factory=_context,
+        children=_children,
+        root_factory=_root_descriptor,
     )

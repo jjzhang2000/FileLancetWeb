@@ -13,9 +13,10 @@ XML/HTML/CSS、JSON 与 JPEG/TIFF 一样，不能在请求里整文件解析，�
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from app.services import bytes_view
-from app.structure.model import NodeKind, StructureNode
+from app.structure.model import NodeKind, StructureNode, StructureResult
 
 # 单次返回的子项数量：默认一页 100 项，上限 500 项
 DEFAULT_PAGE_SIZE = 100
@@ -223,3 +224,334 @@ def page_descriptors(
         items.append(item)
         index += 1
     return items, False, offset + len(items)
+
+
+def _to_nodes(
+    descriptors: list[dict], pointer: str, offset: int
+) -> list[StructureNode]:
+    """描述符 → 兄弟节点，路径按「父路径 + 绝对子项序号」拼接。"""
+    return [
+        node_from(desc, child_pointer(pointer, offset + index))
+        for index, desc in enumerate(descriptors)
+    ]
+
+
+def locate_tree(ctx: dict, indices: list[int], children, error_cls):
+    """按子项序号逐层定位目标描述符。
+
+    ``children`` 与适配器里的子项枚举同签名 ``(ctx, desc)``；路径下钻到没有子项
+    的节点或序号越界时抛 ``error_cls``。
+    """
+    node: dict | None = None
+    for index in indices:
+        if node is not None and not node.get("has_children"):
+            raise error_cls("节点路径不存在")
+        found: dict | None = None
+        for position, child in enumerate(children(ctx, node)):
+            if position == index:
+                found = child
+                break
+        if found is None:
+            raise error_cls("节点路径不存在")
+        node = found
+    return node
+
+
+def build_tree_result(
+    *,
+    path: Path,
+    pointer: str,
+    offset: int,
+    limit: int,
+    want_value: bool,
+    error_cls,
+    format: str,
+    references,
+    empty_message: str,
+    ctx_factory,
+    children,
+    root_factory=None,
+    resolve=None,
+    value_supported: bool = True,
+) -> StructureResult:
+    """惰性结构适配器的统一入口。
+
+    各格式只提供上下文校验（``ctx_factory``）、子项枚举（``children``）与可选的
+    根节点摘要 / 取值实现；分页、路径定位、节点构造与结果装配在这里统一处理，
+    所有格式的 path / offset / limit / value 契约保持一致。
+    """
+    total_size = path.stat().st_size
+    if total_size == 0:
+        raise error_cls(empty_message)
+
+    offset = max(0, offset)
+    limit = min(max(1, limit), MAX_PAGE_SIZE)
+    indices = parse_indices(pointer)
+    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
+    deadline = ProbeDeadline()
+    value: str | None = None
+    value_truncated = False
+    root_summary: dict | None = None
+
+    with bytes_view.mapped(path) as data:
+        ctx = ctx_factory(data, total_size, deadline)
+        target = locate_tree(ctx, indices, children, error_cls) if indices else None
+        if root_factory is not None:
+            root_summary = root_factory(ctx, total_size)
+
+        if want_value:
+            if not value_supported:
+                raise error_cls("该节点没有可展开的值")
+            spec = (target or {}).get("value")
+            if spec is None:
+                raise error_cls("该节点没有可展开的值")
+            value, value_truncated = (resolve or resolve_value)(data, spec)
+
+        child_nodes: list[StructureNode] = []
+        has_more = False
+        next_offset = offset
+        if not want_value:
+            descriptors, has_more, next_offset = page_descriptors(
+                paced(children(ctx, target), deadline, total_deadline),
+                offset,
+                limit,
+            )
+            child_nodes = _to_nodes(descriptors, pointer, offset)
+
+    root_desc = target or root_summary or {
+        "type": format,
+        "label": format.upper(),
+        "start": 0,
+        "end": total_size,
+        "description": "按需展开",
+        "container": True,
+        "has_children": True,
+    }
+    root = node_from(root_desc, pointer)
+    root.children = child_nodes
+
+    return StructureResult(
+        format=format,
+        kind=NodeKind.TREE,
+        total_size=total_size,
+        root=root,
+        references=list(references),
+        path=pointer,
+        has_more=has_more,
+        next_offset=next_offset,
+        value=value,
+        value_truncated=value_truncated,
+    )
+
+
+def page_markup_nodes(
+    source, offset: int, limit: int, pointer: str, to_node
+) -> tuple[list[StructureNode], bool, int]:
+    """CSS / XML / HTML 的一页子项：遇到未闭合块（``unresolved``）即停。
+
+    与 ``page_descriptors`` 的差别在于不再多取一项试探：未闭合块的扫描代价不可
+    预估，直接按「还有后续」交给用户继续翻页。
+    """
+    nodes: list[StructureNode] = []
+    index = 0
+    while index < offset:
+        if next(source, None) is None:
+            break
+        index += 1
+    while True:
+        try:
+            child = next(source)
+        except StopIteration:
+            break
+        if len(nodes) >= limit:
+            return nodes, True, offset + len(nodes)
+        nodes.append(to_node(child, child_pointer(pointer, index)))
+        if child["unresolved"]:
+            return nodes, True, offset + len(nodes)
+        index += 1
+    return nodes, False, offset + len(nodes)
+
+
+def descriptor_node(desc: dict, path: str, *, container: bool) -> StructureNode:
+    """CSS / XML / HTML 描述符 → 统一节点（容器判定由调用方给出）。"""
+    return make_node(
+        node_type=desc["type"],
+        label=desc["label"],
+        path=path,
+        offset=desc["start"],
+        length=max(0, desc["end"] - desc["start"]),
+        description=desc["description"],
+        container=container,
+        has_children=desc["has_children"],
+        truncated=desc["truncated"],
+    )
+
+
+def data_descriptor(
+    label: str,
+    start: int,
+    end: int,
+    description: str | None = None,
+    node_type: str = "data",
+) -> dict:
+    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
+    return {
+        "type": node_type,
+        "label": label,
+        "start": start,
+        "end": end,
+        "description": data_text(max(0, end - start), description),
+        "data": {"name": label},
+    }
+
+
+def field_descriptor(data, label: str, pos: int, length: int, text: str) -> dict:
+    """头部字段节点：区间夹在文件内，值按需 hexdump。"""
+    end = min(pos + length, len(data))
+    return {
+        "type": "field",
+        "label": label,
+        "start": pos,
+        "end": end,
+        "description": text,
+        "value": ("hex", pos, end),
+    }
+
+
+def palette_descriptors(data, start: int, entries: int):
+    """调色板颜色项（RGB 三项连续存放）。"""
+    for index in range(entries):
+        pos = start + index * 3
+        yield {
+            "type": "color",
+            "label": f"颜色 {index}",
+            "start": pos,
+            "end": pos + 3,
+            "description": f"#{data[pos]:02X}{data[pos + 1]:02X}{data[pos + 2]:02X}",
+            "value": ("hex", pos, pos + 3),
+        }
+
+
+def join_text(*parts: str) -> str:
+    """用「 · 」拼接非空片段。"""
+    return " · ".join(part for part in parts if part)
+
+
+def leaf(
+    node_type: str,
+    label: str,
+    description: str,
+    start: int = 0,
+    end: int = 0,
+    truncated: bool = False,
+) -> dict:
+    """叶子节点描述符（无子项）。"""
+    return {
+        "type": node_type,
+        "label": label,
+        "start": start,
+        "end": end,
+        "description": description,
+        "truncated": truncated,
+    }
+
+
+def section(
+    node_type: str,
+    label: str,
+    items: list[dict],
+    description: str,
+    start: int = 0,
+    end: int = 0,
+    truncated: bool = False,
+) -> dict:
+    """容器节点描述符：子项非空时才可展开。"""
+    return {
+        "type": node_type,
+        "label": label,
+        "start": start,
+        "end": end,
+        "description": description,
+        "container": bool(items),
+        "has_children": bool(items),
+        "truncated": truncated,
+        "child": ("list", items) if items else None,
+    }
+
+
+# 二进制字段读取：统一在这里实现，各适配器按需引入对应字节序的版本。
+def u16le(data, offset: int) -> int:
+    return data[offset] | (data[offset + 1] << 8)
+
+
+def u32le(data, offset: int) -> int:
+    return (
+        data[offset]
+        | (data[offset + 1] << 8)
+        | (data[offset + 2] << 16)
+        | (data[offset + 3] << 24)
+    )
+
+
+def i16le(data, offset: int) -> int:
+    value = u16le(data, offset)
+    return value - 0x1_0000 if value & 0x8000 else value
+
+
+def i32le(data, offset: int) -> int:
+    value = u32le(data, offset)
+    return value - 0x1_0000_0000 if value & 0x8000_0000 else value
+
+
+def u64le(data, offset: int) -> int:
+    return int.from_bytes(bytes(data[offset:offset + 8]), "little")
+
+
+def u16be(data, offset: int) -> int:
+    return (data[offset] << 8) | data[offset + 1]
+
+
+def u32be(data, offset: int) -> int:
+    return (
+        (data[offset] << 24)
+        | (data[offset + 1] << 16)
+        | (data[offset + 2] << 8)
+        | data[offset + 3]
+    )
+
+
+def i16be(data, offset: int) -> int:
+    value = u16be(data, offset)
+    return value - 0x1_0000 if value & 0x8000 else value
+
+
+def i32be(data, offset: int) -> int:
+    value = u32be(data, offset)
+    return value - 0x1_0000_0000 if value & 0x8000_0000 else value
+
+
+def u64be(data, offset: int) -> int:
+    return (u32be(data, offset) << 32) | u32be(data, offset + 4)
+
+
+# UTF-8 BOM：文件开头的 EF BB BF，属于编码标记而不是内容
+BOM = b"\xef\xbb\xbf"
+
+
+def bom_descriptor(length: int) -> dict:
+    """UTF-8 BOM 节点：偏移 0、不含内容，不参与首个结构项。"""
+    return {
+        "type": "bom",
+        "label": "BOM",
+        "start": 0,
+        "end": length,
+        "vstart": 0,
+        "vend": 0,
+        "content_start": -1,
+        "content_end": -1,
+        "has_children": False,
+        "truncated": False,
+        "unresolved": False,
+        "description": "UTF-8 字节序标记（EF BB BF）",
+        "attrs": [],
+    }

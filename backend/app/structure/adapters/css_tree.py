@@ -51,10 +51,7 @@ CSS_REFERENCES = (
 _TYPE_RULE = "rule"
 _TYPE_AT_RULE = "at-rule"
 _TYPE_DECLARATION = "declaration"
-_TYPE_BOM = "bom"
 
-# UTF-8 BOM：文件开头的 EF BB BF，属于编码标记而不是样式表内容
-_BOM = b"\xef\xbb\xbf"
 
 _OPEN_BRACE = 0x7B
 _CLOSE_BRACE = 0x7D
@@ -336,30 +333,12 @@ def _iter_children(data, start: int, end: int, deadline: float | None):
         return
 
 
-def _bom_descriptor(length: int) -> dict:
-    """UTF-8 BOM 节点：标注来源偏移，不参与样式表内容。"""
-    return {
-        "type": _TYPE_BOM,
-        "label": "BOM",
-        "start": 0,
-        "end": length,
-        "vstart": 0,
-        "vend": 0,
-        "content_start": -1,
-        "content_end": -1,
-        "has_children": False,
-        "truncated": False,
-        "unresolved": False,
-        "description": "UTF-8 字节序标记（EF BB BF）",
-    }
-
-
 def _document_children(data, deadline: float | None):
     """样式表顶层子项：开头的 UTF-8 BOM 单独成项，其余按规则/声明枚举。"""
     start = 0
-    if data[:len(_BOM)] == _BOM:
-        yield _bom_descriptor(len(_BOM))
-        start = len(_BOM)
+    if data[:len(lazy_common.BOM)] == lazy_common.BOM:
+        yield lazy_common.bom_descriptor(len(lazy_common.BOM))
+        start = len(lazy_common.BOM)
     yield from _iter_children(data, start, len(data), deadline)
 
 
@@ -392,16 +371,8 @@ def _locate(data, indices: list[int]) -> dict:
 
 
 def _to_node(desc: dict, path: str) -> StructureNode:
-    return lazy_common.make_node(
-        node_type=desc["type"],
-        label=desc["label"],
-        path=path,
-        offset=desc["start"],
-        length=max(0, desc["end"] - desc["start"]),
-        description=desc["description"],
-        container=desc["type"] in (_TYPE_RULE, _TYPE_AT_RULE),
-        has_children=desc["has_children"],
-        truncated=desc["truncated"],
+    return lazy_common.descriptor_node(
+        desc, path, container=desc["type"] in (_TYPE_RULE, _TYPE_AT_RULE)
     )
 
 
@@ -447,27 +418,9 @@ def build_result(
                 data, target["content_start"], target["content_end"], total_deadline
             )
 
-        index = 0
-        while index < offset:
-            if next(source, None) is None:
-                break
-            index += 1
-
-        while True:
-            try:
-                child = next(source)
-            except StopIteration:
-                break
-            if len(children) >= limit:
-                has_more = True
-                break
-            children.append(
-                _to_node(child, lazy_common.child_pointer(pointer, index))
-            )
-            if child["unresolved"]:
-                has_more = True
-                break
-            index += 1
+        children, has_more, _ = lazy_common.page_markup_nodes(
+            source, offset, limit, pointer, _to_node
+        )
 
         if target is None:
             root_label = "CSS"

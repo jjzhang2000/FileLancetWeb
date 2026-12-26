@@ -34,24 +34,20 @@
 
 from __future__ import annotations
 
-import time
 import zlib
 from pathlib import Path
 
-from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
     ProbeDeadline,
+    join_text as _join,
+    u16le as _read_u16,
+    u32le as _read_u32,
+    u64le as _read_u64,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 ZIP_REFERENCES = (
     StructureReference(
@@ -68,9 +64,6 @@ ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
 
 # 空压缩包只有一条 EOCD 记录，因此结束记录签名同样是有效的 ZIP 文件头
 SIGNATURES = (LOCAL_SIGNATURE, EOCD_SIGNATURE)
-
-_ROOT_TYPE = "zip"
-_ROOT_LABEL = "ZIP"
 
 EOCD_MIN_SIZE = 22
 # EOCD 可能带最长 65535 字节注释，回退搜索窗口按 22 + 65535 取整
@@ -108,29 +101,8 @@ class ZipStructureError(LazyStructureError):
     """ZIP 结构无法解析（不是 ZIP、格式错误或路径不存在）。"""
 
 
-def _read_u16(data, offset: int) -> int:
-    return data[offset] | (data[offset + 1] << 8)
-
-
-def _read_u32(data, offset: int) -> int:
-    return (
-        data[offset]
-        | (data[offset + 1] << 8)
-        | (data[offset + 2] << 16)
-        | (data[offset + 3] << 24)
-    )
-
-
-def _read_u64(data, offset: int) -> int:
-    return int.from_bytes(bytes(data[offset:offset + 8]), "little")
-
-
 def _hex_head(raw: bytes) -> str:
     return " ".join(f"{byte:02X}" for byte in raw)
-
-
-def _join(*parts: str) -> str:
-    return " · ".join(part for part in parts if part)
 
 
 def _method_name(method: int) -> str:
@@ -701,31 +673,15 @@ def _children(ctx: dict, desc: dict | None):
     return iter(())
 
 
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise ZipStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise ZipStructureError("节点路径不存在")
-        node = found
-    return node
-
-
-def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
-    """取目标节点的完整值（结构类节点的小段字节或文本）。"""
-    return lazy_common.resolve_value(data, spec)
-
-
 # ---------------------------------------------------------------------------
 # 对外入口
 # ---------------------------------------------------------------------------
+
+
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < 4 or bytes(data[0:4]) not in SIGNATURES:
+        raise ZipStructureError("不是有效的 ZIP 文件（文件头签名不符）")
+    return {"data": data, "size": size, "deadline": deadline}
 
 
 def build_result(
@@ -736,72 +692,16 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）ZIP 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise ZipStructureError("文件为空，无法解析 ZIP 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if total_size < 4 or bytes(data[0:4]) not in SIGNATURES:
-            raise ZipStructureError("不是有效的 ZIP 文件（文件头签名不符）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise ZipStructureError("该节点没有可展开的值")
-            value, value_truncated = _resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=ZipStructureError,
         format="zip",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(ZIP_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=ZIP_REFERENCES,
+        empty_message="文件为空，无法解析 ZIP 结构",
+        ctx_factory=_context,
+        children=_children,
     )

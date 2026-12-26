@@ -36,16 +36,13 @@ from app.services import bytes_view
 from app.structure.adapters import lazy_common, zip_tree
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
     ProbeDeadline,
+    join_text as _join,
+    leaf as _leaf,
+    section as _section,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 EPUB_REFERENCES = (
     StructureReference(label="EPUB 3.3 规范 (W3C)", url="https://www.w3.org/TR/epub-33/"),
@@ -58,9 +55,6 @@ EPUB_REFERENCES = (
 # EPUB 的 OCF 媒体类型：mimetype 条目必须存储这一行
 MEDIA_TYPE = "application/epub+zip"
 CONTAINER_PATH = "META-INF/container.xml"
-
-_ROOT_TYPE = "epub"
-_ROOT_LABEL = "EPUB"
 
 # 条目索引扫描上限（条目数超多时不建全量索引）
 MAX_INDEX_ENTRIES = 20_000
@@ -79,10 +73,6 @@ MAX_ROOTFILES = 8
 
 class EpubStructureError(LazyStructureError):
     """EPUB 结构无法解析（不是 ZIP、格式错误或路径不存在）。"""
-
-
-def _join(*parts) -> str:
-    return " · ".join(part for part in parts if part)
 
 
 def _local(tag) -> str:
@@ -142,16 +132,6 @@ def _source_range(ctx: dict, info: dict) -> tuple[int, int]:
     return info["cd_pos"], min(info["cd_pos"] + 46, ctx["size"])
 
 
-def _leaf(node_type: str, label: str, description: str, start: int = 0, end: int = 0) -> dict:
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": description,
-    }
-
-
 def _resource_attach(ctx: dict, index: dict[str, dict]):
     """让引用包内资源的语义节点（章节 / 清单 / 阅读顺序 / 指南 / OPF 引用）可直接打开节点框。
 
@@ -160,7 +140,6 @@ def _resource_attach(ctx: dict, index: dict[str, dict]):
     处理：点击打开节点框，预览 Tab 直接渲染内嵌 xhtml / 图片，解压结构 Tab 展开
     解压后的结构树。带子章节的节点仍保留子项：点行开节点框，点箭头就地展开。
     """
-    data, size = ctx["data"], ctx["size"]
 
     def attach(desc: dict, href: str, base_dir: str) -> dict:
         if not href:
@@ -188,26 +167,6 @@ def _bind_entry(ctx: dict, desc: dict, info: dict | None) -> dict:
 
 def _note(node_type: str, label: str, message: str, start: int = 0, end: int = 0) -> dict:
     return _leaf(node_type, label, message, start, end)
-
-
-def _section(
-    node_type: str,
-    label: str,
-    items: list[dict],
-    description: str,
-    start: int = 0,
-    end: int = 0,
-) -> dict:
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": description,
-        "container": bool(items),
-        "has_children": bool(items),
-        "child": ("list", items) if items else None,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -794,20 +753,10 @@ def _children(ctx: dict, desc: dict | None):
     return iter(())
 
 
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise EpubStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise EpubStructureError("节点路径不存在")
-        node = found
-    return node
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < 4 or bytes(data[0:4]) not in zip_tree.SIGNATURES:
+        raise EpubStructureError("不是有效的 EPUB 文件（文件头签名不符）")
+    return {"data": data, "size": size, "deadline": deadline}
 
 
 def build_result(
@@ -818,76 +767,18 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）EPUB 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise EpubStructureError("文件为空，无法解析 EPUB 结构")
-    if total_size < 4:
-        raise EpubStructureError("不是有效的 EPUB 文件（文件头签名不符）")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if bytes(data[0:4]) not in zip_tree.SIGNATURES:
-            raise EpubStructureError("不是有效的 EPUB 文件（文件头签名不符）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise EpubStructureError("该节点没有可展开的值")
-            value, value_truncated = zip_tree._resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=EpubStructureError,
         format="epub",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(EPUB_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=EPUB_REFERENCES,
+        empty_message="文件为空，无法解析 EPUB 结构",
+        ctx_factory=_context,
+        children=_children,
     )
 
 

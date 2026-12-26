@@ -42,16 +42,12 @@ from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
     ProbeDeadline,
+    join_text as _join,
+    leaf as _leaf,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 PDF_REFERENCES = (
     StructureReference(
@@ -863,52 +859,8 @@ class _Doc:
 # ---------------------------------------------------------------------------
 
 
-def _join(*parts: str) -> str:
-    return " · ".join(part for part in parts if part)
-
-
-def _leaf(
-    node_type: str,
-    label: str,
-    description: str,
-    start: int = 0,
-    end: int = 0,
-    truncated: bool = False,
-) -> dict:
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": description,
-        "truncated": truncated,
-    }
-
-
 def _note(node_type: str, label: str, message: str, start: int = 0, end: int = 0) -> dict:
     return _leaf(node_type, label, message, start, end, truncated=True)
-
-
-def _section(
-    node_type: str,
-    label: str,
-    items: list[dict],
-    description: str,
-    start: int = 0,
-    end: int = 0,
-    truncated: bool = False,
-) -> dict:
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": description,
-        "container": bool(items),
-        "has_children": bool(items),
-        "truncated": truncated,
-        "child": ("list", items) if items else None,
-    }
 
 
 def _dict_descriptors(doc: _Doc, value: dict, limit: int = MAX_DICT_FIELDS) -> list[dict]:
@@ -1532,20 +1484,27 @@ def _children(ctx: dict, desc: dict | None):
     return iter(())
 
 
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise PdfStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise PdfStructureError("节点路径不存在")
-        node = found
-    return node
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < len(SIGNATURE) or SIGNATURE not in bytes(
+        data[: min(size, SIGNATURE_WINDOW)]
+    ):
+        raise PdfStructureError("不是有效的 PDF 文件（文件头签名不符）")
+    ctx = {"data": data, "size": size, "deadline": deadline}
+    ctx["doc"] = _Doc(data, size)
+    return ctx
+
+
+def _root_descriptor(ctx: dict, size: int) -> dict:
+    header = bytes(ctx["data"][:8]).decode("latin-1", "replace").strip()
+    return {
+        "type": "pdf",
+        "label": "PDF",
+        "start": 0,
+        "end": size,
+        "description": _join(header, "按需展开", "大块流数据在节点框查看"),
+        "container": True,
+        "has_children": True,
+    }
 
 
 def build_result(
@@ -1556,70 +1515,20 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）PDF 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise PdfStructureError("文件为空，无法解析 PDF 结构")
-    if total_size < len(SIGNATURE):
-        raise PdfStructureError("不是有效的 PDF 文件（文件头签名不符）")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-
-    with bytes_view.mapped(path) as data:
-        if SIGNATURE not in bytes(data[: min(total_size, SIGNATURE_WINDOW)]):
-            raise PdfStructureError("不是有效的 PDF 文件（文件头签名不符）")
-
-        header = bytes(data[:8]).decode("latin-1", "replace").strip()
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        ctx["doc"] = _Doc(data, total_size)
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            raise PdfStructureError("该节点没有可展开的值")
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        descriptors, has_more, next_offset = lazy_common.page_descriptors(
-            lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-            offset,
-            limit,
-        )
-        child_nodes = [
-            lazy_common.node_from(desc, lazy_common.child_pointer(pointer, offset + i))
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": "pdf",
-            "label": "PDF",
-            "start": 0,
-            "end": total_size,
-            "description": _join(header, "按需展开", "大块流数据在节点框查看"),
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=PdfStructureError,
         format="pdf",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(PDF_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=None,
-        value_truncated=False,
+        references=PDF_REFERENCES,
+        empty_message="文件为空，无法解析 PDF 结构",
+        ctx_factory=_context,
+        children=_children,
+        root_factory=_root_descriptor,
+        value_supported=False,
     )
 
 

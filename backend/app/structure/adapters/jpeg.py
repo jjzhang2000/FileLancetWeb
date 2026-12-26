@@ -14,24 +14,17 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
-from app.services import bytes_view
 from app.structure.adapters import lazy_common, tiff
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    PROBE_SECONDS,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
+    ProbeDeadline,
     ScanTimeout,
+    u16be as _read_be16,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 JPEG_REFERENCES = (
     StructureReference(label="JFIF v1.02", url="https://www.w3.org/Graphics/JPEG/jfif3.pdf"),
@@ -114,45 +107,12 @@ _DQT_PRECISIONS = {0: "8-bit", 1: "16-bit"}
 # DQT 每张表的数据字节数：8-bit 为 64，16-bit 为 128
 _DQT_PAYLOAD_BYTES = {0: 64, 1: 128}
 
-_ROOT_TYPE = "jpeg"
-_ROOT_LABEL = "JPEG"
-
-
 class JpegStructureError(LazyStructureError):
     """JPEG 结构无法解析（不是 JPEG、格式错误或路径不存在）。"""
 
 
-class _Deadline:
-    """单个子项的探测预算：请求方在每次取子项前刷新，扫描侧据此放弃。"""
-
-    def __init__(self) -> None:
-        self.at: float | None = None
-
-    def due(self) -> bool:
-        return self.at is not None and time.perf_counter() > self.at
-
-
 def _marker_name(marker: int) -> str:
     return _MARKER_NAMES.get(marker, f"0x{marker:02X}")
-
-
-def _read_be16(data, offset: int) -> int:
-    return (data[offset] << 8) | data[offset + 1]
-
-
-def _data_descriptor(
-    data, label: str, start: int, end: int, description: str | None = None
-) -> dict:
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
-    length = max(0, end - start)
-    return {
-        "type": "data",
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": lazy_common.data_text(length, description),
-        "data": {"name": label},
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -431,8 +391,8 @@ def _dqt_tables(data, start: int, length: int) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _raw_descriptors(data, start: int, end: int):
-    yield _data_descriptor(data, "Data", start, end)
+def _raw_descriptors(start: int, end: int):
+    yield lazy_common.data_descriptor("Data", start, end)
 
 
 def _sos_descriptors(
@@ -440,16 +400,14 @@ def _sos_descriptors(
 ):
     if header_len > 0:
         components = data[header_start] if header_len >= 1 else 0
-        yield _data_descriptor(
-            data,
+        yield lazy_common.data_descriptor(
             "Header",
             header_start,
             header_start + header_len,
             f"SOS 头部（{components} 个颜色分量）",
         )
     if data_len > 0:
-        yield _data_descriptor(
-            data,
+        yield lazy_common.data_descriptor(
             "Data",
             data_start,
             data_start + data_len,
@@ -467,7 +425,7 @@ def _children(ctx: dict, desc: dict | None):
     kind = child[0]
     data = ctx["data"]
     if kind == "raw":
-        return _raw_descriptors(data, child[1], child[2])
+        return _raw_descriptors(child[1], child[2])
     if kind == "sos":
         return _sos_descriptors(data, child[1], child[2], child[3], child[4])
     if kind == "tables":
@@ -478,33 +436,6 @@ def _children(ctx: dict, desc: dict | None):
         # TIFF 内部节点交给 TIFF 适配器展开
         return tiff.children(desc)
     return iter(())
-
-
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise JpegStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise JpegStructureError("节点路径不存在")
-        node = found
-    return node
-
-
-def _paced(source, deadline: _Deadline, total_deadline: float):
-    """在每次取子项前刷新单子项预算，让扫描侧能及时放弃。"""
-    while True:
-        deadline.at = min(time.perf_counter() + PROBE_SECONDS, total_deadline)
-        item = next(source, None)
-        if item is None:
-            return
-        yield item
 
 
 def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
@@ -521,6 +452,12 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 
 
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < 2 or data[0] != 0xFF or data[1] != 0xD8:
+        raise JpegStructureError("不是有效的 JPEG 文件（缺少 SOI 标记）")
+    return {"data": data, "size": size, "deadline": deadline}
+
+
 def build_result(
     path: Path,
     pointer: str = "",
@@ -529,72 +466,17 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）JPEG 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise JpegStructureError("文件为空，无法解析 JPEG 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = _Deadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if total_size < 2 or data[0] != 0xFF or data[1] != 0xD8:
-            raise JpegStructureError("不是有效的 JPEG 文件（缺少 SOI 标记）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise JpegStructureError("该节点没有可展开的值")
-            value, value_truncated = _resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                _paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=JpegStructureError,
         format="jpeg",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(JPEG_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=JPEG_REFERENCES,
+        empty_message="文件为空，无法解析 JPEG 结构",
+        ctx_factory=_context,
+        children=_children,
+        resolve=_resolve_value,
     )

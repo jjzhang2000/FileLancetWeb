@@ -16,6 +16,7 @@ from pathlib import Path
 
 from app.services import bytes_view
 from app.structure.adapters.lazy_common import (
+    BOM,
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
     PREVIEW_CHARS,
@@ -45,7 +46,7 @@ JSON_REFERENCES = (
 )
 
 _WS = b" \t\r\n"
-_BOM = b"\xef\xbb\xbf"
+
 
 # JSON 转义字符
 _ESCAPES = {
@@ -376,8 +377,8 @@ def _full_string_value(data, start: int, end: int) -> tuple[str, bool]:
 def _root_offset(data, size: int) -> int:
     """跳过 BOM 与前导空白，返回 JSON 根值起点。"""
     start = 0
-    if size >= len(_BOM) and bytes(data[:len(_BOM)]) == _BOM:
-        start = len(_BOM)
+    if size >= len(BOM) and bytes(data[:len(BOM)]) == BOM:
+        start = len(BOM)
     return _skip_ws(data, start)
 
 

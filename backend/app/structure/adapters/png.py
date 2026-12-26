@@ -21,26 +21,20 @@
 
 from __future__ import annotations
 
-import time
 import zlib
 from pathlib import Path
 
-from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
     PREVIEW_MAX_BYTES,
-    TOTAL_PROBE_SECONDS,
     VALUE_MAX_BYTES,
     LazyStructureError,
     ProbeDeadline,
+    u16be as _read_be16,
+    u32be as _read_be32,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 PNG_REFERENCES = (
     StructureReference(label="PNG 规范 (W3C)", url="https://www.w3.org/TR/png-3/"),
@@ -51,9 +45,6 @@ PNG_REFERENCES = (
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 SIGNATURE_LEN = len(SIGNATURE)
-
-_ROOT_TYPE = "png"
-_ROOT_LABEL = "PNG"
 
 # IHDR 颜色类型
 _COLOR_TYPES: dict[int, str] = {
@@ -87,37 +78,11 @@ class PngStructureError(LazyStructureError):
     """PNG 结构无法解析（不是 PNG、格式错误或路径不存在）。"""
 
 
-def _read_be32(data, offset: int) -> int:
-    return (
-        (data[offset] << 24)
-        | (data[offset + 1] << 16)
-        | (data[offset + 2] << 8)
-        | data[offset + 3]
-    )
-
-
-def _read_be16(data, offset: int) -> int:
-    return (data[offset] << 8) | data[offset + 1]
-
-
 def _chunk_name(ctype: bytes) -> str:
     """块类型名：四个 ASCII 字母原样显示，其余按十六进制列出。"""
     if len(ctype) == 4 and all(65 <= b <= 90 or 97 <= b <= 122 for b in ctype):
         return ctype.decode("ascii")
     return ctype.hex().upper()
-
-
-def _data_descriptor(data, label: str, start: int, end: int, node_type: str = "data"):
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
-    length = max(0, end - start)
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": lazy_common.data_text(length),
-        "data": {"name": label},
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -489,26 +454,11 @@ def _iter_chunks(ctx: dict):
             return
 
 
-def _palette_descriptors(data, start: int, entries: int):
-    for index in range(entries):
-        pos = start + index * 3
-        yield {
-            "type": "color",
-            "label": f"颜色 {index}",
-            "start": pos,
-            "end": pos + 3,
-            "description": (
-                f"#{data[pos]:02X}{data[pos + 1]:02X}{data[pos + 2]:02X}"
-            ),
-            "value": ("hex", pos, pos + 3),
-        }
-
-
-def _chunk_children(data, data_start: int, data_end: int, crc_end: int):
+def _chunk_children(data_start: int, data_end: int, crc_end: int):
     if data_end > data_start:
-        yield _data_descriptor(data, "Data", data_start, data_end)
+        yield lazy_common.data_descriptor("Data", data_start, data_end)
     if crc_end > data_end:
-        yield _data_descriptor(data, "CRC", data_end, crc_end, "crc")
+        yield lazy_common.data_descriptor("CRC", data_end, crc_end, node_type="crc")
 
 
 def _idat_chunk_descriptors(chunks: tuple):
@@ -538,29 +488,12 @@ def _children(ctx: dict, desc: dict | None):
     if kind == "fields":
         return iter(child[1])
     if kind == "palette":
-        return _palette_descriptors(data, child[1], child[2])
+        return lazy_common.palette_descriptors(data, child[1], child[2])
     if kind == "idat":
         return _idat_chunk_descriptors(child[1])
     if kind == "chunk":
-        return _chunk_children(data, child[1], child[2], child[3])
+        return _chunk_children(child[1], child[2], child[3])
     return iter(())
-
-
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise PngStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children(ctx, node)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise PngStructureError("节点路径不存在")
-        node = found
-    return node
 
 
 def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
@@ -579,6 +512,12 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 
 
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    if size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
+        raise PngStructureError("不是有效的 PNG 文件（文件签名不符）")
+    return {"data": data, "size": size, "deadline": deadline}
+
+
 def build_result(
     path: Path,
     pointer: str = "",
@@ -587,72 +526,17 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）PNG 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise PngStructureError("文件为空，无法解析 PNG 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        if total_size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
-            raise PngStructureError("不是有效的 PNG 文件（文件签名不符）")
-
-        ctx = {"data": data, "size": total_size, "deadline": deadline}
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise PngStructureError("该节点没有可展开的值")
-            value, value_truncated = _resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(_children(ctx, target), deadline, total_deadline),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=PngStructureError,
         format="png",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(PNG_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=PNG_REFERENCES,
+        empty_message="文件为空，无法解析 PNG 结构",
+        ctx_factory=_context,
+        children=_children,
+        resolve=_resolve_value,
     )

@@ -83,10 +83,6 @@ _TYPE_COMMENT = "comment"
 _TYPE_DOCTYPE = "doctype"
 _TYPE_PI = "processing-instruction"
 _TYPE_CDATA = "cdata"
-_TYPE_BOM = "bom"
-
-# UTF-8 BOM：文件开头的 EF BB BF，属于编码标记而不是文档内容
-_BOM = b"\xef\xbb\xbf"
 
 _ROOT_NAMES = {"xml": "XML", "html": "HTML"}
 
@@ -483,25 +479,12 @@ def _element_children(
     )
 
 
-def _bom_descriptor(length: int) -> dict:
-    """UTF-8 BOM 节点：标注来源偏移，不参与文本内容。"""
-    return _descriptor(
-        _TYPE_BOM,
-        "BOM",
-        0,
-        length,
-        vstart=0,
-        vend=0,
-        description="UTF-8 字节序标记（EF BB BF）",
-    )
-
-
 def _document_children(data, html: bool, deadline: float | None, eager_end: bool = True):
     """文档级子项：开头的 UTF-8 BOM 单独成项，其余按标签枚举。"""
     start = 0
-    if data[:len(_BOM)] == _BOM:
-        yield _bom_descriptor(len(_BOM))
-        start = len(_BOM)
+    if data[:len(lazy_common.BOM)] == lazy_common.BOM:
+        yield lazy_common.bom_descriptor(len(lazy_common.BOM))
+        start = len(lazy_common.BOM)
     yield from _iter_children(data, start, len(data), None, html, deadline, eager_end)
 
 
@@ -543,16 +526,8 @@ def _locate(data, indices: list[int], html: bool) -> dict:
 
 
 def _to_node(desc: dict, path: str) -> StructureNode:
-    return lazy_common.make_node(
-        node_type=desc["type"],
-        label=desc["label"],
-        path=path,
-        offset=desc["start"],
-        length=max(0, desc["end"] - desc["start"]),
-        description=desc["description"],
-        container=desc["type"] == _TYPE_ELEMENT,
-        has_children=desc["has_children"],
-        truncated=desc["truncated"],
+    return lazy_common.descriptor_node(
+        desc, path, container=desc["type"] == _TYPE_ELEMENT
     )
 
 
@@ -597,27 +572,9 @@ def build_result(
         else:
             source = _element_children(data, target, html, total_deadline)
 
-        index = 0
-        while index < offset:
-            if next(source, None) is None:
-                break
-            index += 1
-
-        while True:
-            try:
-                child = next(source)
-            except StopIteration:
-                break
-            if len(children) >= limit:
-                has_more = True
-                break
-            children.append(
-                _to_node(child, lazy_common.child_pointer(pointer, index))
-            )
-            if child["unresolved"]:
-                has_more = True
-                break
-            index += 1
+        children, has_more, _ = lazy_common.page_markup_nodes(
+            source, offset, limit, pointer, _to_node
+        )
 
         if target is None:
             root_label = _ROOT_NAMES.get(mode, mode.upper())

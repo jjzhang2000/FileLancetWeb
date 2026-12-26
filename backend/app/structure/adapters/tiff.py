@@ -12,23 +12,20 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
-from app.services import bytes_view, exif_tags
+from app.services import exif_tags
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    TOTAL_PROBE_SECONDS,
     LazyStructureError,
     ProbeDeadline,
+    u16be as _read_be16,
+    u16le as _read_le16,
+    u32be as _read_be32,
+    u32le as _read_le32,
 )
-from app.structure.model import (
-    NodeKind,
-    StructureReference,
-    StructureResult,
-)
+from app.structure.model import StructureReference, StructureResult
 
 TIFF_REFERENCES = (
     StructureReference(
@@ -89,10 +86,6 @@ _PREVIEW_ITEMS = 8
 # 这里再兜一层，避免恶意 count 让格式化循环与列表无限膨胀
 _MAX_VALUE_ITEMS = lazy_common.VALUE_MAX_CHARS // 2
 
-# 根节点类型与标签
-_ROOT_TYPE = "tiff"
-_ROOT_LABEL = "TIFF"
-
 # TIFF 6.0 的魔数；BigTIFF 用 43，这里只做识别不做 64 位偏移解析
 _MAGIC_TIFF = 42
 _MAGIC_BIGTIFF = 43
@@ -100,24 +93,6 @@ _MAGIC_BIGTIFF = 43
 
 class TiffStructureError(LazyStructureError):
     """TIFF / IFD 结构无法解析（格式错误或路径不存在）。"""
-
-
-def _read_be16(data, offset: int) -> int:
-    return (data[offset] << 8) | data[offset + 1]
-
-
-def _read_le16(data, offset: int) -> int:
-    return data[offset] | (data[offset + 1] << 8)
-
-
-def _read_le32(data, offset: int) -> int:
-    return (data[offset] | (data[offset + 1] << 8) |
-            (data[offset + 2] << 16) | (data[offset + 3] << 24))
-
-
-def _read_be32(data, offset: int) -> int:
-    return (data[offset + 3] | (data[offset + 2] << 8) |
-            (data[offset + 1] << 16) | (data[offset] << 24))
 
 
 # ---------------------------------------------------------------------------
@@ -177,26 +152,6 @@ def context(
         "ifd0": base + read32(data, base + 4),
         # 解析预算：与 PNG/GIF 一致，单子项 80ms、整次请求 1.2s
         "deadline": deadline if deadline is not None else ProbeDeadline(),
-    }
-
-
-def _data_descriptor(
-    data,
-    label: str,
-    start: int,
-    end: int,
-    description: str | None = None,
-    node_type: str = "data",
-) -> dict:
-    """数据节点描述符：只给字节区间，hexdump 由节点框按需分页读取。"""
-    length = max(0, end - start)
-    return {
-        "type": node_type,
-        "label": label,
-        "start": start,
-        "end": end,
-        "description": lazy_common.data_text(length, description),
-        "data": {"name": label},
     }
 
 
@@ -621,9 +576,8 @@ def _data_area_descriptors(
         end = min(start + declared, limit)
         overrun = start + declared > limit
         note = f"{max(0, end - start)} B" + ("（越界）" if overrun else "")
-        node = _data_descriptor(
-            ctx["data"], label, start, end,
-            description=note, node_type=node_type,
+        node = lazy_common.data_descriptor(
+            label, start, end, description=note, node_type=node_type
         )
         if overrun:
             node["truncated"] = True
@@ -640,7 +594,7 @@ def entry_children(
     ifd_label: str,
 ):
     """条目的 Tag / Value 字节节点；条带与瓦片偏移再展开出数据区。"""
-    data, limit = ctx["data"], ctx["limit"]
+    limit = ctx["limit"]
     layout = _entry_layout(ctx, entry_pos)
     if layout is None:
         tag_desc = "条目头被截断"
@@ -653,14 +607,12 @@ def entry_children(
             f"{type_name} ×{layout['count']}"
         )
     tag_end = min(entry_pos + 8, limit)
-    yield _data_descriptor(
-        data, "Tag", entry_pos, tag_end, description=tag_desc,
+    yield lazy_common.data_descriptor(
+        "Tag", entry_pos, tag_end, description=tag_desc
     )
     if value_len <= 0:
         return
-    yield _data_descriptor(
-        data, "Value", value_pos, value_pos + value_len,
-    )
+    yield lazy_common.data_descriptor("Value", value_pos, value_pos + value_len)
     if layout is None or layout["tag"] not in _DATA_AREA_TAGS:
         return
     for node in _data_area_descriptors(ctx, layout, ifd_pos, ifd_count):
@@ -686,28 +638,11 @@ def children(desc: dict):
 # ---------------------------------------------------------------------------
 
 
-def _children_of(desc: dict | None, ctx: dict):
+def _children(ctx: dict, desc: dict | None):
     """根（desc 为 None）或某个节点的子项迭代器。"""
     if desc is None:
         return iter_children(ctx)
     return children(desc)
-
-
-def _locate(ctx: dict, indices: list[int]) -> dict:
-    """按子项序号逐层定位目标节点。"""
-    node: dict | None = None
-    for index in indices:
-        if node is not None and not node.get("has_children"):
-            raise TiffStructureError("节点路径不存在")
-        found: dict | None = None
-        for position, child in enumerate(_children_of(node, ctx)):
-            if position == index:
-                found = child
-                break
-        if found is None:
-            raise TiffStructureError("节点路径不存在")
-        node = found
-    return node
 
 
 def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
@@ -719,6 +654,15 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
     return lazy_common.resolve_value(data, spec)
 
 
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    ctx = context(data, 0, size, deadline)
+    if ctx is not None:
+        return ctx
+    if is_bigtiff(data, 0, size):
+        raise TiffStructureError("BigTIFF（64 位偏移）暂不支持，仅支持 TIFF 6.0")
+    raise TiffStructureError("不是有效的 TIFF 文件（字节序标记或魔数无效）")
+
+
 def build_result(
     path: Path,
     pointer: str = "",
@@ -727,77 +671,17 @@ def build_result(
     want_value: bool = False,
 ) -> StructureResult:
     """构建（或按路径展开）TIFF 结构：每次只返回目标节点的一层子项。"""
-    total_size = path.stat().st_size
-    if total_size == 0:
-        raise TiffStructureError("文件为空，无法解析 TIFF 结构")
-
-    offset = max(0, offset)
-    limit = min(max(1, limit), MAX_PAGE_SIZE)
-    indices = lazy_common.parse_indices(pointer)
-    total_deadline = time.perf_counter() + TOTAL_PROBE_SECONDS
-    deadline = ProbeDeadline()
-    value: str | None = None
-    value_truncated = False
-
-    with bytes_view.mapped(path) as data:
-        ctx = context(data, 0, total_size, deadline)
-        if ctx is None:
-            if is_bigtiff(data, 0, total_size):
-                raise TiffStructureError(
-                    "BigTIFF（64 位偏移）暂不支持，仅支持 TIFF 6.0"
-                )
-            raise TiffStructureError("不是有效的 TIFF 文件（字节序标记或魔数无效）")
-        target = _locate(ctx, indices) if indices else None
-
-        if want_value:
-            spec = (target or {}).get("value")
-            if spec is None:
-                raise TiffStructureError("该节点没有可展开的值")
-            value, value_truncated = _resolve_value(data, spec)
-
-        descriptors: list[dict] = []
-        has_more = False
-        next_offset = offset
-        if not want_value:
-            descriptors, has_more, next_offset = lazy_common.page_descriptors(
-                lazy_common.paced(
-                    _children_of(target, ctx), deadline, total_deadline
-                ),
-                offset,
-                limit,
-            )
-        child_nodes = [
-            lazy_common.node_from(
-                desc, lazy_common.child_pointer(pointer, offset + i)
-            )
-            for i, desc in enumerate(descriptors)
-        ]
-
-    if target is None:
-        root_desc = {
-            "type": _ROOT_TYPE,
-            "label": _ROOT_LABEL,
-            "start": 0,
-            "end": total_size,
-            "description": "按需展开",
-            "container": True,
-            "has_children": True,
-        }
-    else:
-        root_desc = target
-
-    root = lazy_common.node_from(root_desc, pointer)
-    root.children = child_nodes
-
-    return StructureResult(
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=TiffStructureError,
         format="tiff",
-        kind=NodeKind.TREE,
-        total_size=total_size,
-        root=root,
-        references=list(TIFF_REFERENCES),
-        path=pointer,
-        has_more=has_more,
-        next_offset=next_offset,
-        value=value,
-        value_truncated=value_truncated,
+        references=TIFF_REFERENCES,
+        empty_message="文件为空，无法解析 TIFF 结构",
+        ctx_factory=_context,
+        children=_children,
+        resolve=_resolve_value,
     )

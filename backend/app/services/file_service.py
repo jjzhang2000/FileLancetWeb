@@ -387,6 +387,3 @@ def _is_mime_mismatch(
         and mime_type != detected
     )
 
-
-def get_file_size(file_id: str) -> int:
-    return get_file_path(file_id).stat().st_size
