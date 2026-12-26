@@ -667,9 +667,18 @@ EPUB（adapters/epub.py）:
   3. `/node/hex`：offset 相对节点起点，单页 256 字节（16 行）；读取夹在
      [node.offset, node.offset+node.length) 内，地址列取文件绝对偏移并按 16 字节
      对齐，与文件级 Hex 完全同源；
-  4. `/node/preview`：
-     图片（JPEG/PNG/GIF/BMP/WebP 签名或条目扩展名）按 image/* 原样返回，上限 8 MB；
-     文本/HTML 上限 256 KB，超出截断并在 note 里提示「仅显示前 256 KB」；
+  4. `/node/preview`：**只有节点/条目显式声明类型时才提供预览**（`tree_data.preview` +
+     `mime`），不再按字节内容嗅探「像不像文本」：
+     - 声明来自条目名与资源用途：ZIP/EPUB 条目按扩展名声明文本/HTML/图片（`.txt`/
+       `.xml`/`.json`/`.css`/`.xhtml` 等，EPUB 的 `mimetype` 按规范文本处理），
+       EPUB 章节 xhtml 归 HTML；PDF 流按用途命名（`content.txt` / `metadata.xml` /
+       `image.jpg`）；JPEG APP1 XMP、PSD 资源 0x0424 XMP、TIFF tag 700 XMP 声明文本；
+     - 量化表、扫描数据、条带、瓦片、块、子块、图层通道等**没有声明类型的字节节点
+       只有 Hex**（以及确实适用的解压结构），不会再出现预览 Tab；
+     - 图片预览仍按真实图片类型提供：条目声明 image 时用其 mime，另有明确图片签名
+       （JPEG/PNG/GIF/BMP/WebP）的内嵌图按签名兜底；
+     图片按 image/* 原样返回，上限 8 MB；文本/HTML 上限 256 KB，超出截断并在 note
+     里提示「仅显示前 256 KB」；
      HTML（.html/.xhtml/.svg，含 nav.xhtml 与章节 xhtml）先按书籍预览同一套白名单净化
      （脚本/样式/表单/事件属性丢弃，`<a>` 降级为 `<span>`），再把 `<img>` 的相对地址以
      当前条目所在目录为基准、用与书籍预览相同的 `epub._resolve_href` 解析（百分号解码、
@@ -677,7 +686,8 @@ EPUB（adapters/epub.py）:
      解析到包内图片时输出 `data-node-path`，由前端换成 `/node/resource` 直链；
      缺失、非图片、超过 8 MB、http(s) 外链与 `data:` 一律换成
      `<span data-node-missing>` 可读占位（如「资源不存在：images/x.jpg」），不发外部请求；
-     图片签名优先于扩展名，二进制条目（字体、内容不可解码）不给预览；
+     普通字节节点（JPEG 段数据、DQT 表、TIFF 值区、PNG 块 …）一律只读
+     `[node.offset, node.offset + min(node.length, 上限))`，`node.length` 是硬边界；
      包内图片由 `/node/resource` 按需解压提供：只服务图片扩展名、单图上限 8 MB、
      `Cache-Control: private, max-age=600`，路径同样解析到包内条目，外链直接拒绝；
   5. `/node/structure`：仅压缩条目数据可用。解压输出上限 4 MB（声明大小超限直接
@@ -692,9 +702,8 @@ EPUB（adapters/epub.py）:
      itemref、指南 reference、目录文档自身（toc.ncx / nav.xhtml）与目录章节，因此
      这些「xml / html 节点」都能打开节点框；聚合分区（书籍结构 / 元数据 / 清单 /
      阅读顺序 / 指南）保持容器语义。有子项的文档节点（container.xml 的 OPF 引用、
-     目录的章节树）同时保留子项，数据绑定不影响就地展开。文本嗅探要求
-     样本 ≥16 字节、UTF-8 合法且可打印 ASCII 占比 ≥85%，避免 JPEG 扫描数据被误判
-     成文本而多出预览 Tab；
+     目录的章节树）同时保留子项，数据绑定不影响就地展开。文档节点的预览类型同样
+     取自条目名（xhtml → HTML、xml/opf/ncx → 文本），不做内容嗅探；
   8. 解压结构的偏移地址：返回前把解压内容里的相对偏移统一换算成「节点数据在文件中的
      起始偏移 + 相对偏移」的参照地址（展示为 8 位小写十六进制，与 Hex 地址列同口径）。
      deflate 条目解压后的字节在文件里并不连续，这个地址只用于和 Hex 的基准对齐展示，
