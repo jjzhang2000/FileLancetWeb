@@ -14,6 +14,7 @@ from app.models.schemas import (
     NodeHexData,
     NodeInfo,
     NodeTextPreview,
+    PdfOutline,
     SearchRequest,
     SearchResult,
     SiteStats,
@@ -31,7 +32,7 @@ from app.services import (
     stats_service,
     text_service,
 )
-from app.structure import LazyStructureError, epub_book, node_view, registry
+from app.structure import LazyStructureError, epub_book, node_view, pdf_book, registry
 
 router = APIRouter(tags=["file"])
 
@@ -348,6 +349,51 @@ def get_epub_resource(file_id: str, path: str = ""):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         raise HTTPException(status_code=400, detail="无法读取该图片资源")
+
+
+def _pdf_path(file_id: str):
+    """PDF 预览的入口校验：非 PDF 直接给可读原因，不进入渲染组件。"""
+    info = file_service.get_file_info(file_id)
+    path = file_service.get_file_path(file_id)
+    spec = registry.match_path(
+        path, info["filename"], info["mime_type"], info["mime_type_detected"]
+    )
+    if spec.id != "pdf":
+        raise pdf_book.PdfBookError(f"{spec.label}不是 PDF，无法按书籍预览")
+    return path
+
+
+@router.get("/file/{file_id}/pdf")
+def get_pdf_outline(file_id: str):
+    """PDF 书籍目录：书名、页数与可读提示，供预览按页取图。"""
+    try:
+        path = _pdf_path(file_id)
+        return PdfOutline(**pdf_book.outline(path))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法读取该 PDF 的页信息")
+
+
+@router.get("/file/{file_id}/pdf/page")
+def get_pdf_page(file_id: str, index: int = 0, width: int = pdf_book.DEFAULT_PAGE_WIDTH):
+    """PDF 单页渲染：按前端实测页宽等比缩放，返回 PNG。"""
+    try:
+        path = _pdf_path(file_id)
+        png = pdf_book.page_png(path, index, width)
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=600"},
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except LazyStructureError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法渲染该 PDF 页面")
 
 
 @router.get("/file/{file_id}/text")

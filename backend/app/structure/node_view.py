@@ -150,27 +150,35 @@ def _resolve(builder, path: Path, pointer: str):
 
 
 def _head_bytes(data, node, meta) -> tuple[bytes, str]:
-    """节点数据头部：压缩条目按需解压前若干字节，普通字节节点直接切片。"""
+    """节点数据头部：压缩条目按需解压前若干字节，PDF 流按解码方式取头。
+
+    普通字节节点直接切片；压缩条目只解压前 64 KB 输入 / 8 KB 输出；
+    PDF 流同样只取前 64 KB 输入（Flate）或前 8 KB（未压缩 / 图片）用于嗅探。
+    """
     inflate = meta.get("inflate")
-    if not isinstance(inflate, dict):
-        start = node.offset
-        end = min(start + node.length, len(data))
-        return bytes(data[start:end]), ""
+    if isinstance(inflate, dict):
+        if meta.get("encrypted"):
+            return b"", "条目已加密，无法解压"
 
-    if meta.get("encrypted"):
-        return b"", "条目已加密，无法解压"
+        start, end = int(inflate["start"]), int(inflate["end"])
+        raw = bytes(data[start:min(end, start + SNIFF_INPUT_BYTES)])
+        method = int(inflate["method"])
+        if method == 0:
+            return raw, ""
+        if method != 8:
+            return b"", f"{zip_tree._method_name(method)} 不支持解压"
+        try:
+            return zlib.decompressobj(-15).decompress(raw, SNIFF_OUTPUT_BYTES), ""
+        except zlib.error:
+            return b"", "压缩数据损坏，无法解压"
 
-    start, end = int(inflate["start"]), int(inflate["end"])
-    raw = bytes(data[start:min(end, start + SNIFF_INPUT_BYTES)])
-    method = int(inflate["method"])
-    if method == 0:
-        return raw, ""
-    if method != 8:
-        return b"", f"{zip_tree._method_name(method)} 不支持解压"
-    try:
-        return zlib.decompressobj(-15).decompress(raw, SNIFF_OUTPUT_BYTES), ""
-    except zlib.error:
-        return b"", "压缩数据损坏，无法解压"
+    stream = _pdf_stream(meta)
+    if stream is not None:
+        return _pdf_payload(data, stream, SNIFF_OUTPUT_BYTES, SNIFF_INPUT_BYTES)
+
+    start = node.offset
+    end = min(start + node.length, len(data))
+    return bytes(data[start:end]), ""
 
 
 def _entry_bytes(data, inflate: dict, limit: int) -> tuple[bytes, str]:
@@ -185,10 +193,80 @@ def _entry_bytes(data, inflate: dict, limit: int) -> tuple[bytes, str]:
     return zip_tree._inflate(data, start, end, int(inflate["method"]), limit)
 
 
+def _pdf_stream(meta: dict) -> dict | None:
+    """PDF 流数据元信息（由 PDF 适配器写入 ``tree_data``）。"""
+    stream = meta.get("pdf_stream")
+    return stream if isinstance(stream, dict) else None
+
+
+def _pdf_payload(
+    data, stream: dict, limit: int, input_limit: int | None = None
+) -> tuple[bytes, str]:
+    """PDF 流数据：按解码方式取可用字节，异常一律降级为可读说明。"""
+    if stream.get("encrypted"):
+        return b"", "流已加密，无法解码"
+    start = max(0, min(int(stream.get("start") or 0), len(data)))
+    end = max(start, min(int(stream.get("end") or 0), len(data)))
+    decode = stream.get("decode") or "none"
+    if decode in ("flate", "none"):
+        span = min(end - start, input_limit or zip_tree.MAX_INFLATE_INPUT)
+        raw = bytes(data[start:start + span])
+        if decode == "none":
+            return raw[:limit], ""
+        try:
+            return zlib.decompressobj().decompress(raw, limit), ""
+        except zlib.error:
+            return b"", "流数据损坏，无法解码"
+    if decode == "image":
+        return bytes(data[start:min(end, start + limit)]), ""
+    names = ", ".join(stream.get("filters") or []) or "未知"
+    return b"", f"流过滤器 {names} 暂不支持解码"
+
+
+def _payload(data, node, meta, limit: int) -> tuple[bytes, str, int | None]:
+    """节点数据：压缩条目 / PDF 流 / 普通字节节点统一口径。"""
+    inflate = meta.get("inflate")
+    if isinstance(inflate, dict):
+        if meta.get("encrypted"):
+            return b"", "条目已加密，无法解压", None
+        raw, error = _entry_bytes(data, inflate, limit)
+        declared = inflate.get("declared")
+        return raw, error, declared if isinstance(declared, int) else None
+    stream = _pdf_stream(meta)
+    if stream is not None:
+        raw, error = _pdf_payload(data, stream, limit)
+        declared = stream.get("declared")
+        return raw, error, declared if isinstance(declared, int) else None
+    raw = bytes(data[node.offset:min(node.offset + limit, len(data))])
+    return raw, "", node.length
+
+
 def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
     """节点预览能力：图片 / 文本 / HTML；无法判断时不给预览 Tab。"""
     if meta.get("encrypted"):
         return None
+
+    stream = _pdf_stream(meta)
+    if stream is not None:
+        if stream.get("encrypted"):
+            return None
+        decode = stream.get("decode") or "none"
+        if decode == "image":
+            return {"kind": "image", "mime": stream.get("mime") or "image/jpeg", "note": ""}
+        if decode not in ("flate", "none"):
+            return None
+        # Flate 打包的位图 / 内嵌图片：仍按内容签名直出
+        mime = _image_mime(head, _pdf_stream_name(stream, name))
+        if mime:
+            return {"kind": "image", "mime": mime, "note": ""}
+        suffix = _suffix(name)
+        if suffix in _TEXT_SUFFIX_MIMES:
+            kind = "html" if suffix in _HTML_SUFFIXES else "text"
+            return {"kind": kind, "mime": _TEXT_SUFFIX_MIMES[suffix], "note": ""}
+        if _looks_like_text(head):
+            return {"kind": "text", "mime": "text/plain", "note": ""}
+        return None
+
     mime = _image_mime(head, name)
     if mime:
         return {"kind": "image", "mime": mime, "note": ""}
@@ -203,8 +281,25 @@ def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
     return None
 
 
+def _pdf_stream_name(stream: dict, fallback: str) -> str:
+    """PDF 流数据按解码类型兜底命名（图片签名嗅探需要后缀）。"""
+    if stream.get("mime") == "image/jpeg":
+        return "image.jpg"
+    if stream.get("mime") == "image/jp2":
+        return "image.jp2"
+    return fallback
+
+
 def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
-    """解压结构能力：只有压缩条目数据才可能解压出结构树。"""
+    """解压结构能力：压缩条目数据、或可解码的 PDF 流（如 XMP 元数据）。"""
+    stream = _pdf_stream(meta)
+    if stream is not None:
+        if stream.get("encrypted") or (stream.get("decode") or "none") not in ("flate", "none"):
+            return None
+        spec = _structure_spec(name, head)
+        if spec is None:
+            return None
+        return {"format": spec.id, "label": spec.label, "page_size": DEFAULT_PAGE_SIZE}
     if not isinstance(meta.get("inflate"), dict) or meta.get("encrypted"):
         return None
     spec = _structure_spec(name, head)
@@ -296,22 +391,11 @@ def node_preview(builder, path: Path, pointer: str) -> dict:
             raise NodeViewError("该节点数据没有可用的预览")
 
         if capability["kind"] == "image":
-            if isinstance(inflate, dict):
-                declared = inflate.get("declared")
-                if isinstance(declared, int) and declared > MAX_PREVIEW_IMAGE_BYTES:
-                    raise NodeViewError(
-                        f"图片 {declared:,} B 超过预览上限"
-                        f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
-                    )
-                raw, error = _entry_bytes(data, inflate, MAX_PREVIEW_IMAGE_BYTES)
-            else:
-                if node.length > MAX_PREVIEW_IMAGE_BYTES:
-                    raise NodeViewError(
-                        f"图片 {node.length:,} B 超过预览上限"
-                        f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
-                    )
-                raw = bytes(
-                    data[node.offset:min(node.offset + node.length, len(data))]
+            raw, error, declared = _payload(data, node, meta, MAX_PREVIEW_IMAGE_BYTES)
+            if isinstance(declared, int) and declared > MAX_PREVIEW_IMAGE_BYTES:
+                raise NodeViewError(
+                    f"图片 {declared:,} B 超过预览上限"
+                    f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
                 )
             if error:
                 raise NodeViewError(error)
@@ -324,19 +408,7 @@ def node_preview(builder, path: Path, pointer: str) -> dict:
                 "note": "",
             }
 
-        if isinstance(inflate, dict):
-            raw, error = _entry_bytes(data, inflate, MAX_PREVIEW_TEXT_BYTES)
-            declared = inflate.get("declared")
-        else:
-            raw = bytes(
-                data[
-                    node.offset:min(
-                        node.offset + MAX_PREVIEW_TEXT_BYTES, len(data)
-                    )
-                ]
-            )
-            declared = node.length
-
+        raw, error, declared = _payload(data, node, meta, MAX_PREVIEW_TEXT_BYTES)
         if error:
             raise NodeViewError(error)
         text = raw.decode("utf-8", "replace").lstrip("\ufeff")
@@ -398,10 +470,11 @@ def node_structure(
     limit: int = DEFAULT_PAGE_SIZE,
     want_value: bool = False,
 ) -> StructureResult:
-    """压缩条目按需解压后，用现有结构适配器生成结构树（支持分页与 path）。"""
+    """压缩条目 / PDF 流按需解码后，用现有结构适配器生成结构树。"""
     node, meta = _resolve(builder, path, pointer)
     inflate = meta.get("inflate")
-    if not isinstance(inflate, dict):
+    stream = _pdf_stream(meta)
+    if not isinstance(inflate, dict) and stream is None:
         raise NodeViewError("该节点不是压缩条目数据，无法生成解压结构")
     if meta.get("encrypted"):
         raise NodeViewError("条目已加密，无法解压")
@@ -415,13 +488,12 @@ def node_structure(
         if spec is None:
             raise NodeViewError(f"解压内容的格式不支持结构解析（{name or '未知名称'}）")
 
-        declared = inflate.get("declared")
+        raw, error, declared = _payload(data, node, meta, MAX_STRUCTURE_BYTES)
         if isinstance(declared, int) and declared > MAX_STRUCTURE_BYTES:
             raise NodeViewError(
                 f"解压后 {declared:,} B 超过结构分析上限"
                 f"（{MAX_STRUCTURE_BYTES // (1024 * 1024)} MB）"
             )
-        raw, error = _entry_bytes(data, inflate, MAX_STRUCTURE_BYTES)
         if error:
             raise NodeViewError(error)
         if not raw:

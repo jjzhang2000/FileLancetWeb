@@ -126,6 +126,14 @@ class EpubChapter(BaseModel):
     note: str = ""
 
 
+class PdfOutline(BaseModel):
+    """PDF 书籍目录：书名、页数与可读提示。"""
+    title: str = ""
+    page_count: int = 0
+    encrypted: bool = False
+    note: str = ""
+
+
 class TextStats(BaseModel):
     lines: int
     chars: int

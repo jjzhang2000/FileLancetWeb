@@ -75,8 +75,8 @@ class Analysis(BaseModel):
     structure_kind: NodeKind
     format: str
     format_label: str
-    # 附加预览能力：图片预览 / Markdown 渲染 / EPUB 书籍预览
-    preview: Literal["image", "markdown", "epub"] | None = None
+    # 附加预览能力：图片预览 / Markdown 渲染 / EPUB、PDF 书籍预览
+    preview: Literal["image", "markdown", "epub", "pdf"] | None = None
     # 文本类文件的检测编码，非文本为 None
     encoding: str | None = None
     # 是否可给出结构树

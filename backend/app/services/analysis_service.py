@@ -41,6 +41,9 @@ def analyze(
     elif spec.epub_book_preview and structure_available:
         # EPUB 的整体预览：按阅读顺序逐章渲染，与结构能力共用同一份签名校验
         preview = "epub"
+    elif spec.pdf_book_preview and structure_available:
+        # PDF 的整体预览：按页渲染，与结构能力共用同一份签名校验
+        preview = "pdf"
     else:
         preview = None
 

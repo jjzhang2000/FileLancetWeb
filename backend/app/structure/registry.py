@@ -17,6 +17,7 @@ from app.structure.adapters import (
     jpeg,
     json_tree,
     markup_tree,
+    pdf,
     png,
     tiff,
     zip_tree,
@@ -50,6 +51,8 @@ class FormatSpec:
     markdown_preview: bool = False
     # 书籍预览：按 OPF 阅读顺序逐章渲染（EPUB）
     epub_book_preview: bool = False
+    # 书籍预览：按页渲染（PDF）
+    pdf_book_preview: bool = False
     # 惰性构建：结构很大、需要按节点分页展开时使用（JSON / XML / JPEG 等）
     paged_builder: PagedStructureBuilder | None = None
     references: tuple[StructureReference, ...] = ()
@@ -152,6 +155,20 @@ EPUB_FORMAT = FormatSpec(
     references=epub.EPUB_REFERENCES,
 )
 
+# PDF 也是「书籍」类格式：整体预览按页渲染，结构按对象/页面树惰性展开
+PDF_FORMAT = FormatSpec(
+    id="pdf",
+    label="PDF 文档",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"pdf"}),
+    mimes=frozenset({"application/pdf", "application/x-pdf"}),
+    detected_mimes=frozenset({"application/pdf"}),
+    signatures=(pdf.SIGNATURE,),
+    pdf_book_preview=True,
+    paged_builder=pdf.build_result,
+    references=pdf.PDF_REFERENCES,
+)
+
 MARKDOWN_FORMAT = FormatSpec(
     id="markdown",
     label="Markdown 文本",
@@ -234,6 +251,7 @@ FORMATS: tuple[FormatSpec, ...] = (
     PNG_FORMAT,
     GIF_FORMAT,
     EPUB_FORMAT,
+    PDF_FORMAT,
     ZIP_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
@@ -259,7 +277,14 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     .html 也按压缩包解析，不按文本格式解出乱码；扩展名为 .zip 而内容不是 ZIP 时
     仍归 ZIP，由签名校验把结构能力关掉、回退 Hex。内容检测为 EPUB 时先按 EPUB
     解析（EPUB 也是 ZIP，必须排在 ZIP 之前）。
+
+    PDF 同样内容优先：内容检测为 application/pdf 时按 PDF 解析，与扩展名无关。
+    扩展名为 .pdf 而内容是文本族时跳过 PDF，让文本格式命中——把文本文件改名成
+    .pdf 时仍能按原文阅读，而不是给出一个空结构。
     """
+    if mime_detected is not None and mime_detected in PDF_FORMAT.detected_mimes:
+        return PDF_FORMAT
+
     if mime_detected is not None and mime_detected in EPUB_FORMAT.detected_mimes:
         return EPUB_FORMAT
 
@@ -285,8 +310,16 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
         return IMAGE_FORMAT
 
     ext = Path(filename).suffix.lower().lstrip(".")
+    # 文本内容被改名成 .pdf：跳过 PDF，让文本格式命中（可读降级）
+    pdf_is_text = (
+        ext == "pdf"
+        and mime_detected is not None
+        and mime_family(mime_detected) == "text"
+    )
 
     for spec in FORMATS:
+        if pdf_is_text and spec.id == "pdf":
+            continue
         if ext and ext in spec.extensions:
             return spec
         if mime_type and (
