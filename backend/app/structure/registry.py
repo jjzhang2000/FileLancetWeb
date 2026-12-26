@@ -11,6 +11,7 @@ from typing import Callable
 
 from app.services.file_service import mime_family
 from app.structure.adapters import (
+    bmp,
     css_tree,
     epub,
     gif,
@@ -19,6 +20,7 @@ from app.structure.adapters import (
     markup_tree,
     pdf,
     png,
+    psd,
     tiff,
     zip_tree,
 )
@@ -61,6 +63,7 @@ class FormatSpec:
 # 图片扩展名（与原前端 IMAGE_EXTS 保持一致）
 IMAGE_EXTS = frozenset({
     "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png", "gif",
+    "bmp", "psd", "psb",
     "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
 })
 
@@ -115,6 +118,38 @@ GIF_FORMAT = FormatSpec(
     image_preview=True,
     paged_builder=gif.build_result,
     references=gif.GIF_REFERENCES,
+)
+
+# BMP：扩展名在不同平台会推成 image/bmp 或 image/x-ms-bmp，内容检测统一是 image/bmp
+BMP_FORMAT = FormatSpec(
+    id="bmp",
+    label="BMP 图片",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"bmp", "dib"}),
+    mimes=frozenset({"image/bmp", "image/x-bmp", "image/x-ms-bmp"}),
+    detected_mimes=frozenset({"image/bmp", "image/x-ms-bmp", "image/x-bmp"}),
+    signatures=(bmp.SIGNATURE,),
+    image_preview=True,
+    paged_builder=bmp.build_result,
+    references=bmp.BMP_REFERENCES,
+)
+
+# PSD：.psb 是同一签名的 PSB 大文件版本，结构树里明确给「暂不支持」的可读说明
+PSD_FORMAT = FormatSpec(
+    id="psd",
+    label="PSD 图片",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"psd", "psb"}),
+    mimes=frozenset({
+        "image/vnd.adobe.photoshop", "image/x-photoshop", "application/x-photoshop",
+    }),
+    detected_mimes=frozenset({
+        "image/vnd.adobe.photoshop", "image/x-photoshop", "application/x-photoshop",
+    }),
+    signatures=(psd.SIGNATURE,),
+    image_preview=True,
+    paged_builder=psd.build_result,
+    references=psd.PSD_REFERENCES,
 )
 
 IMAGE_FORMAT = FormatSpec(
@@ -250,6 +285,8 @@ FORMATS: tuple[FormatSpec, ...] = (
     TIFF_FORMAT,
     PNG_FORMAT,
     GIF_FORMAT,
+    BMP_FORMAT,
+    PSD_FORMAT,
     EPUB_FORMAT,
     PDF_FORMAT,
     ZIP_FORMAT,
