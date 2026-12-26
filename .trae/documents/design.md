@@ -14,16 +14,18 @@
 | GET | `/filelancet/api/file/{id}/hex` | `?offset=0&length=256` | `{ "offset", "bytes": [0x00, ...], "ascii": "..." }` | 分页获取 Hex 数据 |
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
-| GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力（`preview` 取 `image` / `markdown` / `epub` / `null`） |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
+| GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力（`preview` 取 `image` / `markdown` / `epub` / `pdf` / `null`） |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / ZIP / EPUB / PDF 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
 | GET | `/filelancet/api/file/{id}/node` | `?path=/2/4/1` | `{ "path", "name", "offset", "length", "page_size", "preview", "structure", "note" }` | 数据节点信息：字节区间与节点框可用的 Hex / 预览 / 解压结构能力 |
 | GET | `/filelancet/api/file/{id}/node/hex` | `?path=&offset=0&length=256` | `{ "offset", "absolute_offset", "total_size", "page_size", "bytes", "ascii", "dump" }` | 按节点区间分页读 Hex：`offset` 相对节点起点，地址列取文件绝对偏移（每页 16 行） |
 | GET | `/filelancet/api/file/{id}/node/preview` | `?path=` | 图片：原始字节 + `image/*`；文本/HTML：`{ "kind", "mime", "text", "truncated", "note" }` | 节点预览：图片按 image/* 返回可显示内容；HTML 按书籍预览同一套白名单净化，包内图片改写为 `data-node-path`、缺失/超限/外链换成可读占位 |
 | GET | `/filelancet/api/file/{id}/node/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*`（`Cache-Control: private, max-age=600`） | 节点框 HTML 预览里的包内图片：按包内路径按需解压，只服务图片类型，缺失/非图片/超限给可读 400 |
-| GET | `/filelancet/api/file/{id}/node/structure` | `?path=&inner=&offset=0&limit=100&value=0` | 同 `/structure`（`path` 定位节点，`inner` 定位解压内容里的子项） | 压缩条目按需解压后复用现有结构适配器生成结构树，支持分页与取值 |
+| GET | `/filelancet/api/file/{id}/node/structure` | `?path=&inner=&offset=0&limit=100&value=0` | 同 `/structure`（`path` 定位节点，`inner` 定位解压内容里的子项） | 压缩条目 / 可解码 PDF 流按需解压后复用现有结构适配器生成结构树，支持分页与取值 |
 | GET | `/filelancet/api/file/{id}/epub` | — | `{ "title", "chapters": [{ "index", "title", "href" }], "chapter_count", "declared_bytes", "note" }` | EPUB 书籍目录：按 OPF spine 串起的章节表（`linear="no"` 跳过），标题取自 toc.ncx / nav.xhtml |
 | GET | `/filelancet/api/file/{id}/epub/chapter` | `?index=0` | `{ "index", "title", "html", "chapter_count", "truncated", "note" }` | EPUB 单章内容：白名单净化后的 HTML（禁脚本），图片为 `data-epub-path` 占位 |
 | GET | `/filelancet/api/file/{id}/epub/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*` | 章节内嵌图片按包内路径按需解压，只服务图片类型 |
+| GET | `/filelancet/api/file/{id}/pdf` | — | `{ "title", "page_count", "encrypted", "note" }` | PDF 书籍目录：书名（/Info /Title 或 PDFium 元数据）、页数与可读提示；加密文件给 400 可读说明 |
+| GET | `/filelancet/api/file/{id}/pdf/page` | `?index=0&width=800` | PNG 原始字节 + `image/png` | PDF 单页渲染：按前端实测页宽（夹在 120–1600 px）等比缩放；页码越界、加密、损坏都给可读 400 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd", "detail?" }] }` | 提取图片 EXIF 属性；XMP / ICC / MakerNote 这类大段字节附带 `detail` 展开树 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
 
@@ -108,8 +110,10 @@
 | `adapters/css_tree.py` | CSS → tree（惰性）：样式表 → 规则块/@规则 → 声明，支持嵌套规则 |
 | `adapters/zip_tree.py` | ZIP → tree（惰性）：EOCD + 中央目录为条目来源（含名称/CRC/偏移，无需扫描数据区），逐条条目 → 本地文件头/数据（文本内容走节点框）；未找到 EOCD 时只给可读截断节点 |
 | `adapters/epub.py` | EPUB → tree（惰性）：容器层复用 `zip_tree`，语义层解析 `META-INF/container.xml` → OPF 的元数据/清单/阅读顺序/指南 + toc.ncx 或 nav.xhtml 的章节层级 |
-| `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目按需解压后复用现有结构适配器；带体积/解压预算，加密、超限、格式不支持都降级为可读错误 |
+| `adapters/pdf.py` | PDF → tree（惰性）：手写容错解析 `%PDF` 签名 → startxref → 经典 xref 表 / xref 流（沿 `/Prev` 链，深度与环检测）→ trailer → 间接对象 → 对象流（Flate 解压）→ `/Root → /Pages → /Kids` 页面树；xref 不可用时按 `N G obj` 扫描兜底（≤2 万对象 / 1.2 秒）；流数据只给偏移与大小（`tree_data`），内容走节点框 |
+| `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目 / 可解码 PDF 流按需解压后复用现有结构适配器；带体积/解压预算，加密、超限、格式不支持都降级为可读错误 |
 | `epub_book.py` | EPUB 书籍预览：按 OPF spine 顺序逐章取 xhtml，白名单净化成可安全注入的 HTML（禁脚本/样式/事件/链接），图片解析成 `data-epub-path` 包内路径交前端换资源地址；书内无 h1~h6 时把 class 块按「书内 CSS 字号分档 → 类名语义」换成 h2~h5、图注类换 `p.epub-caption`、整段加粗短段落升 h4（不执行也不写回书内样式）；单章解压 ≤1 MB、输出 HTML ≤1 MB、图片 ≤8 MB、spine 声明总量 >64 MB 只提示「按需读取当前章节」；非 EPUB、缺 container/OPF/spine、章节损坏都降级为可读说明 |
+| `pdf_book.py` | PDF 书籍预览：用 pypdfium2（PDFium 绑定）按页渲染 PNG，页宽由前端内容框实测宽度决定（夹在 120–1600 px）、按原页宽等比缩放；只渲染当前页、不整本转换、不落盘缓存；PDFium 非线程安全，渲染串行化；加密 / 损坏 / 页码越界 / 组件缺失都降级为可读说明 |
 
 XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码可切换），同时提供
 `paged_builder`，因此前端会出现「结构 + 源文 + Hex」三个标签页；结构结果本身
@@ -137,11 +141,18 @@ ZIP 时再看包里有没有 OCF 标记（`epub.looks_like_epub`：存在 contai
 `mimetype` 条目内容为 `application/epub+zip`），命中即按 EPUB 解析，普通 ZIP 仍归
 ZIP。否则这些电子书会既没有书籍预览、也看不到 OPF 语义结构，只剩压缩包树。
 
+PDF 与 EPUB 同属「书籍」：`tree` + `paged_builder`，另带 `pdf_book_preview`，出现
+「预览 + 结构 + Hex」，默认停在预览。内容检测为 `application/pdf` 时优先于扩展名
+（真实 PDF 改名成 `.txt` 仍按 PDF 解析）；扩展名为 `.pdf` 而内容检测是文本族时跳过
+PDF，让文本格式命中，把文本文件改名成 `.pdf` 仍能按原文阅读。扩展名是 `.pdf`、
+内容却不是 `%PDF` 时签名校验关闭结构能力与书籍预览，直接回退 Hex，
+`adapters/pdf.py` 也不会给出半截空树。
+
 #### 2.1.6 `analysis_service.py` — 分析入口
 
 | 职责 | 说明 |
 |---|---|
-| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码；`structure_available` 由 `paged_builder` 存在且文件头签名匹配（`_content_matches`）决定；`preview` 依次取图片预览 / Markdown 渲染 / EPUB 书籍预览（书籍预览同样要求签名匹配） |
+| `analyze(...)` | 按注册表判定结构种类与能力，文本类附带检测编码；`structure_available` 由 `paged_builder` 存在且文件头签名匹配（`_content_matches`）决定；`preview` 依次取图片预览 / Markdown 渲染 / EPUB、PDF 书籍预览（书籍预览同样要求签名匹配） |
 | `build_structure(spec, path, pointer, offset, limit, want_value)` | 统一走 `paged_builder`（按路径/分页/取值），`offset` 下限 0、`limit` 夹在 1..`MAX_PAGE_SIZE` |
 
 #### 2.1.7 `schemas.py` — 数据模型
@@ -186,6 +197,7 @@ App
     │   ├── 源文Tab          → TextPreview    # 列表结构：等宽字体逐行预览
     │   ├── 预览Tab          → MarkdownPreview # Markdown 渲染（preview=markdown）
     │   ├── 预览Tab          → EpubPreview     # EPUB 书籍分页预览（preview=epub）
+    │   ├── 预览Tab          → PdfPreview      # PDF 书籍逐页预览（preview=pdf）
     │   ├── 预览Tab          → ImageViewer     # 图片预览（preview=image）
     │   ├── 结构Tab          → StructureView   # 统一节点模型的结构树
     │   │       ├── LazyStructureTree          # 全部有结构的格式：按节点懒加载的结构树
@@ -204,10 +216,11 @@ App
 | `TextPreview` | 等宽字体源文分页预览，固定 400px 高度；只渲染当前页，翻页与搜索定位按需加载 |
 | `MarkdownPreview` | 预览面板；渲染主体 `MarkdownBody` 同时供 SiteIntro 复用 |
 | `EpubPreview` | EPUB 书籍预览：按 OPF 阅读顺序逐章请求 `/epub/chapter`，正文排进「列宽=页宽、容器高=页高」的多列容器，靠断列分页——段落/标题/列表项/图片按不可分割单元整块留在同一页，单块超页时按行续排、大图等比缩到一页内；页宽/页高取内容框实测值（ResizeObserver + 图片解码 + 字体就绪后重新标定），一页一屏、无内部滚动条（内容框 `overflow: hidden` + 整块 `translateX(-页码×页宽)`）；正文排版由 `index.css` 的 `.epub-flow` 作用域样式接管（书内 `<style>`/`style`/`class` 已被后端剥离，字体沿用站点正文字体）；滚轮沿用 `useWheelPaging`（一次手势一页），本章末页继续翻即加载下一章第一页，翻上一页则停到上一章末页，首页/末页按章节表两端定位，翻页栏常驻显示「第 x / y 页 · 第 i / n 章 + 章节标题」；注入的 HTML 是后端白名单净化结果，图片经 `data-epub-path` 换成 `/epub/resource` 直链 |
+| `PdfPreview` | PDF 书籍预览：请求 `/pdf` 取书名与页数，按内容框实测宽度（×设备像素比，夹在 320–1600 px）请求 `/pdf/page`，图片 contain 居中、一页一屏、内容框 `overflow: hidden`，不产生内部滚动条与横向滚动；滚轮沿用 `useWheelPaging`（一次手势一页），翻页栏与 EPUB / Hex 同构（首页/上一页/下一页/末页 + 居中「第 x / y 页」），相邻页预取避免闪白；加载态与错误态共用同一张固定高度卡片，切换 Tab 与翻页都不改变卡片高度、不移动页面其他区域 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
-| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
 | `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
@@ -220,6 +233,7 @@ FileDropZone ──(file_id)──→ MainPage
   ├── 选择编码 ──→ /text?encoding=xxx&start=1（只取首页）+ /stats 后台重算 ──→ TextPreview
   ├── preview=image ──→ /exif ──→ FileProperties（XMP/ICC/MakerNote 的 detail 随之返回）；/raw ──→ ImageViewer
   ├── preview=epub ──→ /epub（章节表）──→ /epub/chapter?index=n（逐章）──→ EpubPreview；图片 ──→ /epub/resource
+  ├── preview=pdf ──→ /pdf（书名与页数）──→ /pdf/page?index=n&width=（逐页 PNG）──→ PdfPreview
   ├── structure_available ──→ /structure ──→ StructureView
   └── bytes 结构 ──→ /hex ──→ HexViewer
 ```
@@ -231,6 +245,7 @@ FileDropZone ──(file_id)──→ MainPage
 
 tabs = []
 preview == "epub"         → 预览（书籍分页预览，置首并作为默认选中的标签页）
+preview == "pdf"          → 预览（书籍逐页预览，置首并作为默认选中的标签页）
 structure_available       → 结构
 preview == "markdown"     → 预览
 structure_kind == "list"  → 源文
@@ -242,6 +257,7 @@ JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构。
 JPEG / TIFF / PNG / GIF：结构 + 预览 + Hex，默认停在结构。
 ZIP：结构 + Hex，默认停在结构（压缩包不做文本解码）。
 EPUB：预览 + 结构 + Hex，默认停在预览（与 Markdown 的预览同样置首）。
+PDF：预览 + 结构 + Hex，默认停在预览（书籍类格式与 EPUB 同一规则）。
 Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保持原样。
 
 内容检测为 `application/octet-stream` 时，注册表在匹配扩展名之前直接返回
@@ -760,6 +776,78 @@ EPUB（adapters/epub.py）:
      `.screenshots/epub-pages/<视口>/` 与排版样张 `epub-typography-1/2.png` 供人工复核。
 ```
 
+### 3.14 PDF 惰性结构（手写容错解析，对象/页面树按需展开）
+
+```
+PDF（adapters/pdf.py，与 EPUB/ZIP 共用 path/offset/limit/value 契约与 80ms 预算）:
+  1. 识别：文件头前 1024 字节内出现 %PDF（规范允许少量前导字节）；扩展名 .pdf 但
+     内容不是 %PDF 时，路由由签名校验直接关掉结构能力与书籍预览，不进入解析；
+  2. 交叉引用表：从文件尾 4 KB 内找 startxref → 经典 xref 表（按子节读表项）或
+     xref 流（/W 位宽 + /Index 分段，Flate 解压）→ 沿 /Prev 链向上合并（≤32 层，
+     偏移环检测）；xref 缺失/损坏/偏移越界时降级为可读说明，并按 `N G obj` 正则
+     扫描对象头兜底（≤2 万对象 / 独立 1.2 秒预算），后出现的定义覆盖先前的；
+  3. 根层固定顺序：Signature / 交叉引用表 / Trailer / 对象 / 对象流 / 页面树 /
+     加密 / 文件尾，每层只返回直接子项，一页默认 100 项，超出按 offset/limit 分页；
+  4. 对象：按对象号排序，值是字典就展开为字段（间接引用可继续跳到被引用对象）、
+     数组就逐项展开；流对象额外给「流数据」数据节点，只保留文件偏移与大小，
+     打 tree_data（`{name, encrypted, pdf_stream:{start,end,filters,decode,mime,declared}}`），
+     内容由节点框按需读取（预览 / 解压结构 / Hex），树里不内联 hexdump 也不整段解压；
+     流名按 /Subtype、/Type 与过滤器推断（image.jpg / metadata.xml / objstm.bin /
+     xref.bin / content.txt），供节点框判断预览与结构格式；
+  5. 对象流：按 xref 的 type-2 条目收集 /ObjStm，解压（≤2 MB、≤5000 个内部对象）后
+     按 /N 与 /First 的头部索引列出内部对象；压缩对象在页面树等引用处同样可解析
+     （按对象流缓存解压结果，单次请求内只解一次）；
+  6. 页面树：/Root → /Pages → /Kids 递归（深度 ≤32、页数 ≤5000、单层 ≤2000），
+     页面继承父节点的 MediaBox 并给出 pt 尺寸；页数优先取 /Pages /Count，缺失时才
+     遍历（受页数上限约束）；
+  7. 体积与预算：字典 ≤200 字段、数组 ≤500 项、xref ≤2 万条、扫描 ≤1.2 秒、
+     对象流解压 ≤2 MB、流解码输入 ≤8 MB；首屏只解析根层（页数取 /Count），
+     不遍历全部对象，大文件（5000+ 对象）首屏仍在秒级内；
+  8. 容错：截断、xref 缺失/损坏/越界、/Prev 成环、对象头无效、流过滤器不支持、
+     加密（只展示对象与加密字典，流一律标 encrypted 且不解码）、非 PDF / 空文件都
+     降级为 truncated 节点或可读说明；非 PDF 与空文件抛 PdfStructureError
+     （继承 LazyStructureError），路由转 400；
+  9. 数据节点：node_view 新增 pdf_stream 分支——Flate 流按需解压、图片过滤器
+     （DCTDecode / JPXDecode）按原始字节直出；可解码流按名字/内容嗅探给预览与
+     解压结构（XMP 元数据按 XML 解析，内容流按文本，加密/不支持过滤器给可读说明）；
+     ZIP 条目的既有路径完全不变。
+```
+
+### 3.15 PDF 书籍预览（按页渲染，逐页翻页）
+
+```
+背景：PDF 的结构 Tab 回答「由哪些对象与页面组成」，阅读层面需要按页查看。
+预览不复用 EPUB 的 HTML 分页（PDF 页面是排版好的页面），改用 PDFium 渲染成图片，
+只新增「按页取图」一件事，翻页栏、滚轮与布局约定全部沿用现有实现。
+
+后端（app/structure/pdf_book.py + 路由）:
+  1. `/pdf`：书名取本地容错解析的 trailer /Info /Title（UTF-16BE/LE、UTF-8、
+     Latin-1 依次尝试），没有时退回 PDFium 元数据；页数取 PDFium；加密标记取
+     trailer /Encrypt；加密或损坏时给可读 400，不把原生异常透出；
+  2. `/pdf/page?index=&width=`：页宽夹在 120–1600 px（默认 800），按原页宽等比
+     缩放渲染，输出 PNG；只渲染当前页，不整本转换、不落盘缓存；
+  3. PDFium 不是线程安全的，所有打开/渲染/关闭在进程内串行化；Windows 下删除
+     临时文件前必须先 close 文档与页面，资源在 finally 里释放；
+  4. 非 PDF（注册表判定不是 pdf）、页码越界、页面尺寸异常、渲染组件缺失都降级为
+     可读 400，前端在预览卡片里原样展示原因。
+
+前端（MainPage + PdfPreview）:
+  1. 标签栏：PDF 出现「预览 + 结构 + Hex」，预览置首并默认选中（与 EPUB 同一规则）；
+  2. 版心：内容框尺寸沿用现有推导，预览卡片与结构框、Hex 框同高；页宽取内容框
+     实测 clientWidth × 设备像素比（夹在 320–1600），页高由图片等比 contain 决定；
+  3. 翻页：滚轮复用 lib/wheel-paging.ts（一次连续手势只翻一页），翻页栏为
+     首页/上一页/下一页/末页 + 居中「第 x / y 页 + 书名 + 提示」，首末页对应按钮禁用；
+     相邻页预取（-1/+1）避免翻页闪白；内容框 overflow: hidden，一页一屏，无内部
+     滚动条与横向滚动；
+  4. 布局稳定：加载态、错误态与内容态共用同一张固定高度卡片，翻页只替换图片、
+     切 Tab 只隐藏/显示，不改变卡片高度、不移动页脚与页面其他区域；
+  5. 端到端断言（frontend/e2e/pdf-preview.mjs）：真实 3 页 PDF 上验证 Tab 顺序与
+     默认选中、首屏页码、页面图片按内容框实测尺寸等比展示且不出框、预览与结构卡片
+     同高、下一页/上一页不位移页脚与卡片、滚轮一次一页且同手势不连翻、首页/末页与
+     首末页禁用、结构树根层 8 个节点并逐层展开页面树到 MediaBox、切 Tab 与切回
+     预览均无横向滚动。
+```
+
 ---
 
 ## 四、项目结构
@@ -775,6 +863,7 @@ FileLancetWeb/
 │   │   │   ├── TextPreview.tsx      # 文本源文预览区域
 │   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染（MarkdownBody 共用）
 │   │   │   ├── EpubPreview.tsx      # EPUB 书籍预览（按内容框高度整页分页，滚轮翻页，逐章加载）
+│   │   │   ├── PdfPreview.tsx       # PDF 书籍预览（后端逐页渲染 PNG，翻页栏与 EPUB/Hex 同构）
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
@@ -824,9 +913,11 @@ FileLancetWeb/
 │   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
 │   │   │       ├── css_tree.py     # CSS 惰性结构
 │   │   │       ├── zip_tree.py     # ZIP 惰性结构（中央目录条目表 / 本地头 / 按需解压）
-│   │   │       └── epub.py         # EPUB 惰性结构（复用 ZIP 容器 + container.xml/OPF/导航）
+│   │   │       ├── epub.py         # EPUB 惰性结构（复用 ZIP 容器 + container.xml/OPF/导航）
+│   │   │       └── pdf.py          # PDF 惰性结构（xref/xref 流、对象、对象流、页面树、容错）
 │   │   ├── node_view.py            # 数据节点视图：按节点读 Hex / 预览 / 解压后结构
 │   │   ├── epub_book.py            # EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析
+│   │   ├── pdf_book.py             # PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
 │   ├── tests/                   # 后端单元测试（unittest）
