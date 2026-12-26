@@ -107,7 +107,7 @@
 | `adapters/bmp.py` | BMP → tree（惰性）：文件头、DIB 头（12/16/40/52/56/64/108/124 各版本字段）、位域掩码、调色板颜色项、像素数据（1/4/8/16/24/32 位与 RLE/位域压缩描述、BI_RGB 行对齐换算）；偏移越界、截断、非法头给可读降级 |
 | `adapters/psd.py` | PSD / PSB → tree（惰性）：文件头、颜色模式数据（索引色调色板）、图像资源（逐块 `8BIM` + 资源 ID 中文说明，缩略图/ICC 等大块走 `tree_data`）、图层与蒙版（Layer Info → 图层记录 → 边界/混合模式/通道数据/附加信息，Global Layer Mask，附加信息块）、图像数据（原始 / RLE 行字节数表 + 扫描行 / ZIP）；PSB（版本 2）与 PSD 同一套层级，仅把图层与蒙版段长度、图层信息长度、图层 extra data 长度、通道数据长度、蒙版与混合范围长度、附加信息块长度按 8 字节读取，根节点类型标 `psb` |
 | `adapters/json_tree.py` | JSON → tree（惰性）：mmap 上按 JSON Pointer 定位，一次只返回一层直接子项 |
-| `adapters/lazy_common.py` | 惰性适配器共享件：分页/预览/取值上限、`/0/2/1` 序号路径、统一节点构造与描述符转换 |
+| `adapters/lazy_common.py` | 惰性适配器共享件：`build_tree_result` 统一入口（空文件/签名校验回调、路径定位、`offset/limit` 分页、取值、结果装配）、字节序整数读取、数据/字段/调色板/叶子/容器描述符、CSS/XML 的未闭合块分页、预览与取值上限、`/0/2/1` 序号路径与统一节点构造 |
 | `adapters/markup_tree.py` | XML / HTML → tree（惰性）：同名标签计数定位闭合，属性/文本/注释节点逐层展开；HTML 宽容错。`scan_children` 对外暴露一层子项扫描，供属性面板解析 XMP 片段复用 |
 | `adapters/css_tree.py` | CSS → tree（惰性）：样式表 → 规则块/@规则 → 声明，支持嵌套规则 |
 | `adapters/zip_tree.py` | ZIP → tree（惰性）：EOCD + 中央目录为条目来源（含名称/CRC/偏移，无需扫描数据区），逐条条目 → 本地文件头/数据（文本内容走节点框）；未找到 EOCD 时只给可读截断节点 |
@@ -116,6 +116,12 @@
 | `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目 / 可解码 PDF 流按需解压后复用现有结构适配器；带体积/解压预算，加密、超限、格式不支持都降级为可读错误 |
 | `epub_book.py` | EPUB 书籍预览：按 OPF spine 顺序逐章取 xhtml，白名单净化成可安全注入的 HTML（禁脚本/样式/事件/链接），图片解析成 `data-epub-path` 包内路径交前端换资源地址；书内无 h1~h6 时把 class 块按「书内 CSS 字号分档 → 类名语义」换成 h2~h5、图注类换 `p.epub-caption`、整段加粗短段落升 h4（不执行也不写回书内样式）；单章解压 ≤1 MB、输出 HTML ≤1 MB、图片 ≤8 MB、spine 声明总量 >64 MB 只提示「按需读取当前章节」；非 EPUB、缺 container/OPF/spine、章节损坏都降级为可读说明 |
 | `pdf_book.py` | PDF 书籍预览：用 pypdfium2（PDFium 绑定）按页渲染 PNG，页宽由前端内容框实测宽度决定（夹在 120–1600 px）、按原页宽等比缩放；只渲染当前页、不整本转换、不落盘缓存；PDFium 非线程安全，渲染串行化；加密 / 损坏 / 页码越界 / 组件缺失都降级为可读说明 |
+
+除 JSON（子项跳过语义特殊）外，二进制 / 文档适配器都经 `lazy_common.build_tree_result`
+装配：适配器只提供签名校验、子项枚举与可选的根摘要 / 取值实现，空文件判定、路径
+定位、`offset/limit` 分页、取值与结果字段由共享入口统一处理。CSS / XML 的「未闭合
+块即停」分页走 `page_markup_nodes`；字节序整数读取与数据 / 字段 / 调色板 / 叶子 /
+容器描述符也集中在同一模块，各格式不再重复实现分页和边界逻辑。
 
 XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码可切换），同时提供
 `paged_builder`，因此前端会出现「结构 + 源文 + Hex」三个标签页；结构结果本身
@@ -222,8 +228,13 @@ App
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
-| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
 | `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
+| `Pager` | 四键翻页栏（首页 / 上一页 / 下一页 / 末页 + 居中状态文本），Hex、节点框、PDF、EPUB 共用；状态文本排版与 `title` 由调用方给出 |
+| `HexDumpRows` | Hex 行渲染：按固定行数输出后端 `dump`，不足用不换行空格补齐，Hex 视图与节点框 Hex 共用 |
+| `PanelNotice` | 内容区整块提示卡（加载中 / 失败 / 空内容），结构框与 Markdown 预览共用，错误态统一 `text-destructive` |
+| `PreviewState` | 书籍预览的空态覆盖层，PDF / EPUB 共用 |
+| `lib/format` | `formatOffset`（`0x` + 8 位小写十六进制）与 `formatSize`（B/KB/MB，未知长度为「—」），结构树与节点框共用 |
 | `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
 
 #### 2.2.3 数据流
@@ -920,11 +931,18 @@ FileLancetWeb/
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
 │   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
 │   │   │   ├── NodeViewPanel.tsx    # 数据节点框（Hex / 预览 / 解压结构，布局高度稳定）
+│   │   │   ├── Pager.tsx            # 四键翻页栏（Hex / 节点框 / PDF / EPUB 共用）
+│   │   │   ├── HexDumpRows.tsx      # Hex 行渲染与占位行（Hex 视图 / 节点框共用）
+│   │   │   ├── PanelNotice.tsx      # 内容区整块提示卡（结构框 / Markdown 预览共用）
+│   │   │   ├── PreviewState.tsx     # 书籍预览空态覆盖层（PDF / EPUB 共用）
 │   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
 │   │   ├── pages/
 │   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
 │   │   ├── services/
 │   │   │   └── api.ts               # API 调用封装
+│   │   ├── lib/
+│   │   │   ├── format.ts            # 地址 / 大小列格式化（结构树与节点框共用）
+│   │   │   └── wheel-paging.ts      # 滚轮翻页（Hex / PDF / EPUB 共用）
 │   │   ├── types/
 │   │   │   └── index.ts             # TypeScript 类型定义
 │   │   ├── App.tsx
@@ -962,15 +980,15 @@ FileLancetWeb/
 │   │   │       ├── bmp.py          # BMP 惰性结构（文件头/DIB 头/掩码/调色板/像素数据）
 │   │   │       ├── psd.py          # PSD / PSB 惰性结构（文件头/颜色模式/图像资源/图层与蒙版/图像数据，长度字段按版本取宽）
 │   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
-│   │   │       ├── lazy_common.py  # 惰性适配器共享件（路径/预览/取值上限）
+│   │   │       ├── lazy_common.py  # 惰性适配器共享件（统一结果入口/字节读取/描述符/分页/预览与取值上限）
 │   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
 │   │   │       ├── css_tree.py     # CSS 惰性结构
 │   │   │       ├── zip_tree.py     # ZIP 惰性结构（中央目录条目表 / 本地头 / 按需解压）
 │   │   │       ├── epub.py         # EPUB 惰性结构（复用 ZIP 容器 + container.xml/OPF/导航）
-│   │   │       └── pdf.py          # PDF 惰性结构（xref/xref 流、对象、对象流、页面树、容错）
-│   │   ├── node_view.py            # 数据节点视图：按节点读 Hex / 预览 / 解压后结构
-│   │   ├── epub_book.py            # EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析
-│   │   ├── pdf_book.py             # PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级
+│   │   │   └── pdf.py          # PDF 惰性结构（xref/xref 流、对象、对象流、页面树、容错）
+│   │   ├── node_view.py        # 数据节点视图：按节点读 Hex / 预览 / 解压后结构
+│   │   ├── epub_book.py        # EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析
+│   │   ├── pdf_book.py         # PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级
 │   │   └── models/
 │   │       └── schemas.py       # Pydantic 请求/响应模型
 │   ├── tests/                   # 后端单元测试（unittest）
@@ -980,5 +998,6 @@ FileLancetWeb/
     ├── agents.md                    # 项目规范
     └── documents/
         ├── requirements.md          # 需求文档
-        └── design.md                # 设计文档
+        ├── design.md                # 设计文档
+        └── deployment.md            # 生产部署与验证记录
 ```
