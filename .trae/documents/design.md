@@ -20,7 +20,7 @@
 | GET | `/filelancet/api/file/{id}/node/hex` | `?path=&offset=0&length=256` | `{ "offset", "absolute_offset", "total_size", "page_size", "bytes", "ascii", "dump" }` | 按节点区间分页读 Hex：`offset` 相对节点起点，地址列取文件绝对偏移（每页 16 行） |
 | GET | `/filelancet/api/file/{id}/node/preview` | `?path=` | 图片：原始字节 + `image/*`；文本/HTML：`{ "kind", "mime", "text", "truncated", "note" }` | 节点预览：图片按 image/* 返回可显示内容；HTML 按书籍预览同一套白名单净化，包内图片改写为 `data-node-path`、缺失/超限/外链换成可读占位 |
 | GET | `/filelancet/api/file/{id}/node/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*`（`Cache-Control: private, max-age=600`） | 节点框 HTML 预览里的包内图片：按包内路径按需解压，只服务图片类型，缺失/非图片/超限给可读 400 |
-| GET | `/filelancet/api/file/{id}/node/structure` | `?path=&inner=&offset=0&limit=100&value=0` | 同 `/structure`（`path` 定位节点，`inner` 定位解压内容里的子项） | 压缩条目 / 可解码 PDF 流按需解压后复用现有结构适配器生成结构树，支持分页与取值 |
+| GET | `/filelancet/api/file/{id}/node/structure` | `?path=&inner=&offset=0&limit=100&value=0` | 同 `/structure`（`path` 定位节点，`inner` 定位解压内容里的子项） | 压缩条目 / 可解码 PDF 流 / CDR `cmpr` 列表按需解压后生成结构树，支持分页与取值 |
 | GET | `/filelancet/api/file/{id}/epub` | — | `{ "title", "chapters": [{ "index", "title", "href" }], "chapter_count", "declared_bytes", "note" }` | EPUB 书籍目录：按 OPF spine 串起的章节表（`linear="no"` 跳过），标题取自 toc.ncx / nav.xhtml |
 | GET | `/filelancet/api/file/{id}/epub/chapter` | `?index=0` | `{ "index", "title", "html", "chapter_count", "truncated", "note" }` | EPUB 单章内容：白名单净化后的 HTML（禁脚本），图片为 `data-epub-path` 占位 |
 | GET | `/filelancet/api/file/{id}/epub/resource` | `?path=OEBPS/images/cover.jpg` | 图片原始字节 + `image/*` | 章节内嵌图片按包内路径按需解压，只服务图片类型 |
@@ -113,7 +113,8 @@
 | `adapters/zip_tree.py` | ZIP → tree（惰性）：EOCD + 中央目录为条目来源（含名称/CRC/偏移，无需扫描数据区），逐条条目 → 本地文件头/数据（文本内容走节点框）；未找到 EOCD 时只给可读截断节点 |
 | `adapters/epub.py` | EPUB → tree（惰性）：容器层复用 `zip_tree`，语义层解析 `META-INF/container.xml` → OPF 的元数据/清单/阅读顺序/指南 + toc.ncx 或 nav.xhtml 的章节层级 |
 | `adapters/pdf.py` | PDF → tree（惰性）：手写容错解析 `%PDF` 签名 → startxref → 经典 xref 表 / xref 流（沿 `/Prev` 链，深度与环检测）→ trailer → 间接对象 → 对象流（Flate 解压）→ `/Root → /Pages → /Kids` 页面树；xref 不可用时按 `N G obj` 扫描兜底（≤2 万对象 / 1.2 秒）；流数据只给偏移与大小（`tree_data`），内容走节点框 |
-| `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目 / 可解码 PDF 流按需解压后复用现有结构适配器；带体积/解压预算，加密、超限、格式不支持都降级为可读错误 |
+| `adapters/cdr.py` | CDR → tree（惰性）：RIFF 容器 + 表单类型/版本（vrsn / fver），LIST 记录惰性展开；`cmpr` 压缩列表按 libcdr 的 zlib + 块长度表结构，在节点框里按需解压并复用记录扫描逻辑，带声明长度/单条流/总量三重解压上限 |
+| `node_view.py` | 数据节点视图（所有格式共用）：按节点区间分页读 Hex、生成预览、压缩条目 / 可解码 PDF 流 / CDR `cmpr` 列表按需解压后生成结构；带体积/解压预算，加密、超限、格式不支持都降级为可读错误或可读说明 |
 | `epub_book.py` | EPUB 书籍预览：按 OPF spine 顺序逐章取 xhtml，白名单净化成可安全注入的 HTML（禁脚本/样式/事件/链接），图片解析成 `data-epub-path` 包内路径交前端换资源地址；书内无 h1~h6 时把 class 块按「书内 CSS 字号分档 → 类名语义」换成 h2~h5、图注类换 `p.epub-caption`、整段加粗短段落升 h4（不执行也不写回书内样式）；单章解压 ≤1 MB、输出 HTML ≤1 MB、图片 ≤8 MB、spine 声明总量 >64 MB 只提示「按需读取当前章节」；非 EPUB、缺 container/OPF/spine、章节损坏都降级为可读说明 |
 | `pdf_book.py` | PDF 书籍预览：用 pypdfium2（PDFium 绑定）按页渲染 PNG，页宽由前端内容框实测宽度决定（夹在 120–1600 px）、按原页宽等比缩放；只渲染当前页、不整本转换、不落盘缓存；PDFium 非线程安全，渲染串行化；加密 / 损坏 / 页码越界 / 组件缺失都降级为可读说明 |
 
@@ -690,11 +691,12 @@ EPUB（adapters/epub.py）:
      `[node.offset, node.offset + min(node.length, 上限))`，`node.length` 是硬边界；
      包内图片由 `/node/resource` 按需解压提供：只服务图片扩展名、单图上限 8 MB、
      `Cache-Control: private, max-age=600`，路径同样解析到包内条目，外链直接拒绝；
-  5. `/node/structure`：仅压缩条目数据可用。解压输出上限 4 MB（声明大小超限直接
-     拒绝，不先解压），格式按条目名匹配注册表，未知扩展名按 XML 内容兜底；
-     解压结果落到 .tmp 临时文件后用现有适配器解析，用完即删；path/inner/offset/
-     limit/value 契约与 /structure 一致，异常一律降级为可读 400（加密、损坏、
-     超出预算、格式不支持、签名不符）；
+  5. `/node/structure`：压缩条目数据、可解码的 PDF 流与 CDR `cmpr` 压缩列表可用。
+     解压输出上限 4 MB（声明大小超限直接拒绝，不先解压），格式按条目名匹配注册表，
+     未知扩展名按 XML 内容兜底；CDR `cmpr` 不套用文件格式适配器，而是解压出
+     CDR 记录流后按记录惰性展开；解压结果落到 .tmp 临时文件后用现有适配器解析，
+     用完即删；path/inner/offset/limit/value 契约与 /structure 一致，异常一律降级为
+     可读 400（加密、损坏、超出预算、格式不支持、签名不符）；
   6. 预算常量：预览图片 8 MB、预览文本 256 KB、解压结构 4 MB、解压输入沿用
      zip_tree 的 8 MB；所有读取都夹在节点区间内，不越界、不整包解压；
   7. 书籍结构里的文档节点在能解析到包内条目时一律接到该条目的数据区（带
@@ -706,8 +708,8 @@ EPUB（adapters/epub.py）:
      取自条目名（xhtml → HTML、xml/opf/ncx → 文本），不做内容嗅探；
   8. 解压结构的偏移地址：返回前把解压内容里的相对偏移统一换算成「节点数据在文件中的
      起始偏移 + 相对偏移」的参照地址（展示为 8 位小写十六进制，与 Hex 地址列同口径）。
-     deflate 条目解压后的字节在文件里并不连续，这个地址只用于和 Hex 的基准对齐展示，
-     界面不提供跳转；stored 条目的地址就是字节的真实位置。
+     deflate 条目与 CDR `cmpr` 列表解压后的字节在文件里并不连续，这个地址只用于和
+     Hex 的基准对齐展示，界面不提供跳转；stored 条目的地址就是字节的真实位置。
   9. 结构树不内联文本：ZIP/EPUB 条目只给「本地文件头 + 数据」两个子节点，原先只为
      树内展示准备的「解压文本」节点（连同列条目时的解压调用、200 字符预览与
      value=1 全文）整体删除，文本/HTML/XML 内容一律通过节点框的预览、解压结构与
@@ -917,6 +919,41 @@ PDF（adapters/pdf.py，与 EPUB/ZIP 共用 path/offset/limit/value 契约与 80
      同高、下一页/上一页不位移页脚与卡片、滚轮一次一页且同手势不连翻、首页/末页与
      首末页禁用、结构树根层 8 个节点并逐层展开页面树到 MediaBox、切 Tab 与切回
      预览均无横向滚动。
+```
+
+---
+
+### 3.16 CDR（CorelDRAW）惰性结构（RIFF 容器 + cmpr 压缩列表）
+
+```
+CDR（adapters/cdr.py，与其它惰性适配器同一套 path/offset/limit/value 契约）：
+  1. RIFF 容器：RIFF + 声明长度 + 表单类型（CDR9 / CDRB / CDRE …；X6 起改为 ZIP，
+     由注册表按压缩包识别，不在本适配器范围）；偏移 12 起逐条记录（4 字节标识 +
+     小端长度 + 数据），记录间 0 字节对齐按 libcdr 跳过；
+  2. 层级：根 → File Header（签名 / 声明长度 / 表单类型与版本）+ 顶层记录；
+     LIST → 列表类型说明 + 内部记录（惰性展开，单层 ≤ 2000 条、深度 ≤ 24）；
+     版本块 vrsn（2 字节，主版本 × 100 + 次版本）与 fver（16 字节，第 14/15 字节）；
+  3. 其余记录（doc / page / obj / bmp / fill / outl / font / stlt …）给中文含义，
+     作为数据节点只保留偏移与大小，内容由节点框按需读 Hex；
+  4. cmpr 压缩列表（以 libcdr CDRParser 的实现为准，CDR 5–15 同一套结构，不按
+     版本分叉；旧版本样本里通常不出现该列表）：
+     - 列表内容依次是 4 字节压缩长度、12 字节保留、CPng 四字符、u16 1、u16 4；
+     - 随后是一条带 zlib 头的 zlib 流（不是裸 deflate），压缩的是 CDR 记录块；
+     - 列表剩余字节是第二条 zlib 流，解压后为 u32 块长度表；压缩记录里的长度字段
+       是该表下标，实际长度取表项（下标越界时按 libcdr 退回原值并夹到剩余字节）；
+     - 头不符（不是 CPng/1/4）、块声明长度越界、zlib 损坏都只在结构树描述里给出
+       可读原因，不抛原生异常；
+  5. 节点框：cmpr 节点仍是数据节点（`tree_data.cmpr`），Hex 显示压缩后的字节；
+     「解压结构」按需解压记录流与长度表，再用同一套记录扫描逻辑惰性展开（内部
+     LIST 仍可继续下钻），解压内容偏移按「节点起点 + 相对偏移」换算参照地址，
+     与 Hex 基准一致（不提供跳转）；
+  6. 解压炸弹防护（按块声明长度 + 实际解压量双重限制）：
+     - 声明侧：cmprsize 必须落在 LIST 块内，越界直接降级；输入另限 8 MB；
+     - 单条流：记录流 4 MB、块长度表 1 MB、表项 ≤ 10 万；
+     - 总计：一次解码（记录流 + 长度表）共享 4 MB 上限；
+     - 超限或损坏时返回只含「压缩列表 + 原因」的说明节点（truncated），
+       节点框照常打开，不报 500、不抛原生异常；
+  7. 前端类型列沿用「CDR / 头部 / 块 / 字段」等中文标签；本次未改前端。
 ```
 
 ---

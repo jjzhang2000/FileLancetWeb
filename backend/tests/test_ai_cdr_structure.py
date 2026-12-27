@@ -8,6 +8,7 @@ import re
 import struct
 import sys
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -89,6 +90,65 @@ def sample_cdr(version_chunk: bytes | None = None) -> bytes:
     obj = riff_chunk(b"obj ", b"\x02\x00\x00\x00" + bytes(range(8)))
     body = vrsn + doc + riff_chunk(b"LIST", b"page" + obj)
     return b"RIFF" + struct.pack("<I", len(body)) + b"CDR9" + body
+
+
+def cmpr_chunk(
+    records: bytes,
+    table: list[int],
+    *,
+    magic: bytes = b"CPng",
+    version: tuple[int, int] = (1, 4),
+    declared_extra: int = 0,
+) -> bytes:
+    """cmpr 压缩列表：28 字节头 + zlib 记录流 + zlib 块长度表。"""
+    compressed = zlib.compress(records)
+    table_raw = b"".join(struct.pack("<I", item) for item in table)
+    table_compressed = zlib.compress(table_raw) if table_raw else b""
+    payload = (
+        b"cmpr"
+        + struct.pack("<I", len(compressed) + declared_extra)
+        + b"\x00" * 12
+        + magic
+        + struct.pack("<HH", *version)
+        + compressed
+        + table_compressed
+    )
+    return b"LIST" + struct.pack("<I", len(payload)) + payload
+
+
+def cdr_with_chunk(chunk: bytes) -> bytes:
+    """CDR9 容器：vrsn + doc + 指定记录（cmpr 列表固定是第 3 个子项 /3）。"""
+    vrsn = riff_chunk(b"vrsn", struct.pack("<H", 900))
+    doc = riff_chunk(b"doc ", b"\x01\x00\x00\x00" + b"\x00" * 8)
+    body = vrsn + doc + chunk
+    return b"RIFF" + struct.pack("<I", len(body)) + b"CDR9" + body
+
+
+def sample_cmpr(
+    *, magic: bytes = b"CPng", declared_extra: int = 0
+) -> bytes:
+    """压缩列表：LIST bmpt → 两个 bmp 记录，长度字段是块长度表下标。"""
+    bmp1 = b"bmp " + struct.pack("<I", 1) + b"A" * 16
+    bmp2 = b"bmp " + struct.pack("<I", 2) + b"B" * 32
+    inner = b"bmpt" + bmp1 + bmp2
+    root = b"LIST" + struct.pack("<I", 0) + inner
+    return cdr_with_chunk(
+        cmpr_chunk(
+            root,
+            [len(inner), 16, 32],
+            magic=magic,
+            declared_extra=declared_extra,
+        )
+    )
+
+
+def sample_cmpr_no_table() -> bytes:
+    """没有块长度表：记录长度字段就是真实长度（libcdr 的空表分支）。"""
+    bmp1 = b"bmp " + struct.pack("<I", 16) + b"A" * 16
+    bmp2 = b"bmp " + struct.pack("<I", 32) + b"B" * 32
+    inner = b"bmpt" + bmp1 + bmp2
+    root = b"LIST" + struct.pack("<I", len(inner)) + inner
+    return cdr_with_chunk(cmpr_chunk(root, []))
 
 
 class _TempCase(unittest.TestCase):
@@ -302,6 +362,111 @@ class CdrStructureTest(_TempCase):
         wave = b"RIFF" + struct.pack("<I", 4) + b"WAVE" + b"fmt " + b"\x00" * 4
         with self.assertRaises(LazyStructureError):
             self.build(wave)
+
+
+class CdrCmprTest(_TempCase):
+    """cmpr 压缩列表：按 libcdr 的 zlib + 块长度表解压，节点框按需展开。"""
+
+    def build(self, content: bytes, **kwargs):
+        path = self.write(content, "compressed.cdr")
+        return path, cdr.build_result(path, **kwargs)
+
+    def node_path(self, tree) -> tuple[int, object]:
+        for index, node in enumerate(tree.root.children):
+            if "cmpr" in (node.extra.get("tree_data") or {}):
+                return index, node
+        self.fail("没有找到带 cmpr 标记的压缩列表")
+
+    def test_node_box_decompresses_records(self):
+        path, tree = self.build(sample_cmpr())
+        index, node = self.node_path(tree)
+        self.assertEqual(node.label, "LIST cmpr")
+        self.assertIn("zlib（CPng）", node.description)
+        self.assertIn("节点框可解压查看记录", node.description)
+        meta = node.extra["tree_data"]["cmpr"]
+        self.assertEqual(meta["start"], node.offset + 28)
+
+        pointer = f"/{index}"
+        info = node_view.node_info(cdr.build_result, path, pointer)
+        self.assertIsNone(info["preview"])
+        self.assertEqual(info["structure"]["format"], "cdr")
+        self.assertIn("Hex 显示压缩后的字节", info["note"])
+
+        listing = node_view.node_structure(cdr.build_result, path, pointer)
+        self.assertEqual(self.labels(listing.root.children), ["LIST bmpt"])
+        self.assertEqual(listing.root.children[0].offset, node.offset)
+
+        records = node_view.node_structure(
+            cdr.build_result, path, pointer, inner="/0"
+        )
+        self.assertEqual(self.labels(records.root.children), ["bmp", "bmp"])
+        # 数据节点从记录数据区开始：记录起点 12 + 8 字节头
+        self.assertEqual(records.root.children[0].offset, node.offset + 20)
+        self.assertEqual(records.root.children[1].offset, node.offset + 44)
+        self.assertIn("16 B", records.root.children[0].description)
+
+    def test_node_box_hex_shows_compressed_bytes(self):
+        path, tree = self.build(sample_cmpr())
+        index, node = self.node_path(tree)
+        page = node_view.node_hex(cdr.build_result, path, f"/{index}", 0, 8)
+        self.assertEqual(page["absolute_offset"], node.offset)
+        self.assertTrue(page["ascii"].startswith("cmpr"))
+
+    def test_cmpr_without_length_table(self):
+        path, tree = self.build(sample_cmpr_no_table())
+        index, _node = self.node_path(tree)
+        listing = node_view.node_structure(
+            cdr.build_result, path, f"/{index}"
+        )
+        self.assertEqual(self.labels(listing.root.children), ["LIST bmpt"])
+        records = node_view.node_structure(
+            cdr.build_result, path, f"/{index}", inner="/0"
+        )
+        self.assertEqual(self.labels(records.root.children), ["bmp", "bmp"])
+        self.assertEqual(records.root.children[0].length, 16)
+
+    def test_invalid_header_degrades_in_tree(self):
+        path, tree = self.build(sample_cmpr(magic=b"XXXX"))
+        node = tree.root.children[3]
+        self.assertIn("无法解压", node.description)
+        self.assertNotIn("cmpr", node.extra.get("tree_data") or {})
+        info = node_view.node_info(cdr.build_result, path, "/3")
+        self.assertIsNone(info["structure"])
+
+    def test_declared_length_overrun_degrades(self):
+        path, tree = self.build(sample_cmpr(declared_extra=64))
+        node = tree.root.children[3]
+        self.assertIn("压缩长度越界", node.description)
+        self.assertTrue(node.extra["tree_truncated"])
+        self.assertNotIn("cmpr", node.extra.get("tree_data") or {})
+        self.assertIsNone(
+            node_view.node_info(cdr.build_result, path, "/3")["structure"]
+        )
+
+    def test_inflate_limit_degrades_to_notice(self):
+        records = b"\x00" * (cdr.CMPR_MAX_OUTPUT + 1)
+        path, tree = self.build(
+            cdr_with_chunk(cmpr_chunk(records, []))
+        )
+        index, _node = self.node_path(tree)
+        result = node_view.node_structure(
+            cdr.build_result, path, f"/{index}"
+        )
+        self.assertEqual(self.labels(result.root.children), ["压缩列表"])
+        self.assertIn("超过上限", result.root.children[0].description)
+        self.assertTrue(result.root.children[0].extra["tree_truncated"])
+
+    def test_total_limit_degrades_to_notice(self):
+        records = b"\x00" * cdr.CMPR_MAX_OUTPUT
+        path, tree = self.build(
+            cdr_with_chunk(cmpr_chunk(records, [1]))
+        )
+        index, _node = self.node_path(tree)
+        result = node_view.node_structure(
+            cdr.build_result, path, f"/{index}"
+        )
+        self.assertEqual(self.labels(result.root.children), ["压缩列表"])
+        self.assertIn("总量上限", result.root.children[0].description)
 
 
 class AiCdrRegistryTest(_TempCase):

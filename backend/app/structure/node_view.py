@@ -11,11 +11,14 @@ Tag/Value/条带/瓦片、GIF 子块 …）不再在树里内联 hexdump，只�
   解码后返回文本，HTML 由前端放进无脚本的沙箱 iframe 渲染；超长内容截断并提示；
 - 解压结构：压缩条目按需解压（绝不整包解压），再用现有结构适配器
   （XML / HTML / JSON / CSS / JPEG / PNG / GIF …）生成结构树，path / offset /
-  limit / value 契约与文件结构完全一致。
+  limit / value 契约与文件结构完全一致；CDR 的 ``cmpr`` 压缩列表按 libcdr
+  的 zlib 结构解压后直接解析 CDR 记录（不再套用文件格式适配器），偏移按
+  「节点起点 + 解压内容相对偏移」换算参照地址。
 
 预算与容错：解压输入沿用 ``zip_tree`` 的 8 MB 上限，预览图片 ≤ 8 MB、
-预览文本 ≤ 256 KB、解压结构 ≤ 4 MB；加密条目、超限、格式不支持都降级为可读
-错误（``NodeViewError``），不抛原生异常，也不越界读取节点区间之外的字节。
+预览文本 ≤ 256 KB、解压结构 ≤ 4 MB；CDR ``cmpr`` 另有单条流、块长度表与单次
+请求总解压量三重上限；加密条目、超限、格式不支持都降级为可读错误
+（``NodeViewError``），不抛原生异常，也不越界读取节点区间之外的字节。
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from pathlib import Path
 from app.config import HEX_PAGE_SIZE, TEMP_DIR
 from app.services import bytes_view
 from app.structure import registry
-from app.structure.adapters import epub, lazy_common, zip_tree
+from app.structure.adapters import cdr, epub, lazy_common, zip_tree
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -115,7 +118,11 @@ def _head_bytes(data, node, meta) -> tuple[bytes, str]:
 
     普通字节节点直接切片；压缩条目只解压前 64 KB 输入 / 8 KB 输出；
     PDF 流同样只取前 64 KB 输入（Flate）或前 8 KB（未压缩 / 图片）用于嗅探。
+    CDR ``cmpr`` 不解压、也没有预览，头字节留空。
     """
+    if _cmpr(meta) is not None:
+        return b"", ""
+
     inflate = meta.get("inflate")
     if isinstance(inflate, dict):
         if meta.get("encrypted"):
@@ -158,6 +165,12 @@ def _pdf_stream(meta: dict) -> dict | None:
     """PDF 流数据元信息（由 PDF 适配器写入 ``tree_data``）。"""
     stream = meta.get("pdf_stream")
     return stream if isinstance(stream, dict) else None
+
+
+def _cmpr(meta: dict) -> dict | None:
+    """CDR ``cmpr`` 压缩列表元信息（由 CDR 适配器写入 ``tree_data``）。"""
+    cmpr = meta.get("cmpr")
+    return cmpr if isinstance(cmpr, dict) else None
 
 
 def _pdf_payload(
@@ -251,7 +264,13 @@ def _preview_capability(name: str, meta: dict, head: bytes) -> dict | None:
 
 
 def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
-    """解压结构能力：压缩条目数据、或可解码的 PDF 流（如 XMP 元数据）。"""
+    """解压结构能力：压缩条目数据、可解码的 PDF 流或 CDR cmpr 压缩列表。"""
+    if _cmpr(meta) is not None:
+        return {
+            "format": "cdr",
+            "label": "CDR 记录（解压）",
+            "page_size": DEFAULT_PAGE_SIZE,
+        }
     stream = _pdf_stream(meta)
     if stream is not None:
         if stream.get("encrypted") or (stream.get("decode") or "none") not in ("flate", "none"):
@@ -280,6 +299,8 @@ def node_info(builder, path: Path, pointer: str) -> dict:
     structure = None if error else _structure_capability(name, meta, head)
     if meta.get("encrypted") and not note:
         note = "条目已加密，无法解压预览（仅显示压缩后的字节）"
+    if _cmpr(meta) is not None and not note:
+        note = "解压结构为 zlib 压缩的 CDR 记录，Hex 显示压缩后的字节"
     return {
         "path": pointer,
         "name": name,
@@ -421,6 +442,51 @@ def _write_temp(raw: bytes, name: str) -> Path:
     return Path(tmp)
 
 
+def _cmpr_structure(
+    path: Path,
+    node,
+    inner: str,
+    offset: int,
+    limit: int,
+    want_value: bool,
+) -> StructureResult:
+    """CDR ``cmpr`` 列表：解压记录流与块长度表，再按 CDR 记录惰性展开。
+
+    解压上限由 ``cdr.decode_cmpr`` 统一把关；超限或损坏时返回只含说明节点的
+    结果，不抛异常（解压结构 Tab 仍可看到可读原因）。偏移按「节点起点 +
+    解压内容相对偏移」换算参照地址。
+    """
+    total = max(0, node.length)
+    with bytes_view.mapped(path) as data:
+        end = min(node.offset + total, len(data))
+        records, lengths, note = cdr.decode_cmpr(
+            data, node.offset, end, limit=MAX_STRUCTURE_BYTES
+        )
+    if note:
+        result = cdr.build_cmpr_notice(note, total)
+        _rebase_offsets(result.root, node.offset)
+        return result
+    if not records:
+        result = cdr.build_cmpr_notice("解压结果为空，无法解析 CDR 记录", total)
+        _rebase_offsets(result.root, node.offset)
+        return result
+
+    tmp = _write_temp(records, "records.cdr")
+    try:
+        result = cdr.build_records_result(
+            tmp,
+            lengths,
+            inner,
+            max(0, offset),
+            min(max(1, limit), MAX_PAGE_SIZE),
+            want_value,
+        )
+    finally:
+        tmp.unlink(missing_ok=True)
+    _rebase_offsets(result.root, node.offset)
+    return result
+
+
 def node_structure(
     builder,
     path: Path,
@@ -430,14 +496,18 @@ def node_structure(
     limit: int = DEFAULT_PAGE_SIZE,
     want_value: bool = False,
 ) -> StructureResult:
-    """压缩条目 / PDF 流按需解码后，用现有结构适配器生成结构树。"""
+    """压缩条目 / PDF 流 / CDR cmpr 列表按需解码后生成结构树。"""
     node, meta = _resolve(builder, path, pointer)
     inflate = meta.get("inflate")
     stream = _pdf_stream(meta)
-    if not isinstance(inflate, dict) and stream is None:
+    cmpr = _cmpr(meta)
+    if not isinstance(inflate, dict) and stream is None and cmpr is None:
         raise NodeViewError("该节点不是压缩条目数据，无法生成解压结构")
     if meta.get("encrypted"):
         raise NodeViewError("条目已加密，无法解压")
+
+    if cmpr is not None:
+        return _cmpr_structure(path, node, inner, offset, limit, want_value)
 
     name = str(meta.get("name") or node.label)
     with bytes_view.mapped(path) as data:

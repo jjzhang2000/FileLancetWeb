@@ -16,7 +16,19 @@ X6 及以后的 .cdr 改为 ZIP 容器（内嵌 content/root.dat），按 ZIP �
 - ``LIST`` 记录 → 列表类型说明 + 内部记录块（按需展开，深度与数量有上限）；
 - 其余记录（``vrsn`` / ``doc `` / ``ppdt`` / ``page`` / ``obj `` / ``bmp `` / ``fill`` /
   ``outl`` / ``font`` / ``stlt`` …）给出中文含义，作为数据节点只保留偏移与大小，
-  内容由节点框按需读取 Hex；``cmpr`` 压缩列表不解压，给出可读说明。
+  内容由节点框按需读取 Hex。
+
+``cmpr`` 压缩列表按 libcdr 的 ``CDRParser`` 处理（CDR 5–15 同一套结构，自
+``CDR_FOURCC_cmpr`` 引入起未按版本分叉；旧版本样本里通常不出现该列表）：
+
+- 列表内容依次是 4 字节压缩数据长度、12 字节保留、``CPng``、版本 1、类型 4；
+- 紧跟一条 zlib 流（带 zlib 头，不是裸 deflate）压缩的记录块；
+- 列表剩余字节是第二条 zlib 流，解压后是 u32 块长度表：压缩记录里的长度字段是
+  该表的下标，实际长度取表项（下标越界时按 libcdr 退回原值并夹到剩余字节）。
+
+解压在节点框里按需进行（结构树只给偏移、大小与 ``tree_data.cmpr`` 标记），偏移
+沿用「节点数据在文件中的起始偏移 + 解压内容相对偏移」的参照地址；解压上限按块
+声明长度、单条流与一次请求的总量三重限制，超限或数据损坏都降级为可读说明。
 
 容错：RIFF 或表单类型不符时抛 ``CdrStructureError``；记录长度越界、标签不是可读
 ASCII（说明后面是压缩数据或已损坏）、嵌套过深都产出可读说明并标截断，不抛原生
@@ -25,6 +37,7 @@ ASCII（说明后面是压缩数据或已损坏）、嵌套过深都产出可读
 
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
 
 from app.structure.adapters import lazy_common
@@ -38,7 +51,7 @@ from app.structure.adapters.lazy_common import (
     u16le as _read_u16,
     u32le as _read_u32,
 )
-from app.structure.model import StructureReference, StructureResult
+from app.structure.model import NodeKind, StructureReference, StructureResult
 
 CDR_REFERENCES = (
     StructureReference(
@@ -61,6 +74,22 @@ VERSION_OFFSET = 12
 MAX_CHUNKS = 2000
 MAX_DEPTH = 24
 MAX_ZERO_FILL = 4096
+
+# cmpr 压缩列表：LIST 头 28 字节（列表类型 + 压缩长度 + 12 字节保留 + CPng + 1 + 4）
+CMPR_MAGIC = b"CPng"
+CMPR_HEADER_SIZE = 28
+
+# 解压上限（双重限制：先看块声明长度，再看实际解压量）
+# - 单条流：记录流 4 MB（与节点框结构分析上限一致）、块长度表 1 MB；
+# - 一次请求的总解压量 4 MB（记录流与长度表共享），防多条流叠加。
+# 输入侧另设上限：deflate 的 stored 块只会略微放大，因此输入超过
+# 「输出上限 + 64 KB」时输出必然已经超限，直接降级而不整段读入内存。
+CMPR_MAX_INPUT = 8 * 1024 * 1024
+CMPR_MAX_OUTPUT = 4 * 1024 * 1024
+CMPR_MAX_TABLE_OUTPUT = 1024 * 1024
+CMPR_MAX_TOTAL = 4 * 1024 * 1024
+CMPR_MAX_ENTRIES = 100_000
+CMPR_INPUT_SLACK = 64 * 1024
 
 # 记录 / 列表类型的中文含义（取自 libcdr 的四字符标识；未列出的按原样显示）
 _CHUNK_NAMES: dict[bytes, str] = {
@@ -201,8 +230,177 @@ def _printable_tag(tag: bytes) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# cmpr 压缩列表：解压、块长度表与解压上限
+# ---------------------------------------------------------------------------
+
+
+class _CmprBudget:
+    """一次解码的累计上限：记录流与块长度表共享。"""
+
+    def __init__(self, total: int) -> None:
+        self.left = max(0, total)
+
+    def take(self, limit: int) -> int:
+        return max(0, min(limit, self.left))
+
+    def spend(self, size: int) -> None:
+        self.left = max(0, self.left - size)
+
+
+def _cmpr_header(data, start: int, end: int) -> dict | None:
+    """解析 cmpr 列表头；不是 ``cmpr`` + ``CPng``/1/4 时返回 None。"""
+    if end - start < CMPR_HEADER_SIZE:
+        return None
+    if bytes(data[start:start + 4]) != b"cmpr":
+        return None
+    if bytes(data[start + 20:start + 24]) != CMPR_MAGIC:
+        return None
+    if _read_u16(data, start + 24) != 1 or _read_u16(data, start + 26) != 4:
+        return None
+    size = _read_u32(data, start + 4)
+    stream_start = start + CMPR_HEADER_SIZE
+    declared_end = stream_start + size
+    return {
+        "size": size,
+        "start": stream_start,
+        "end": min(declared_end, end),
+        "table_start": min(declared_end, end),
+        "table_end": end,
+        "overrun": declared_end > end,
+    }
+
+
+def _inflate_zlib(
+    data, start: int, end: int, limit: int, budget: _CmprBudget, what: str
+) -> tuple[bytes, str]:
+    """解压一条 zlib 流：输出不超过 limit，并与预算共享总上限。
+
+    返回 ``(字节, 说明)``；说明非空表示降级原因（损坏、不完整或超限）。
+    """
+    if end <= start:
+        return b"", ""
+    cap = budget.take(limit)
+    if cap <= 0:
+        return b"", (
+            f"{what}超过解压总量上限（{CMPR_MAX_TOTAL // (1024 * 1024)} MB）"
+        )
+    span = min(end - start, cap + CMPR_INPUT_SLACK)
+    try:
+        stream = zlib.decompressobj()
+        raw = stream.decompress(bytes(data[start:start + span]), cap + 1)
+    except zlib.error:
+        return b"", f"{what}压缩数据损坏，无法解压"
+    if len(raw) > cap:
+        if cap < limit:
+            return b"", (
+                f"{what}超过解压总量上限（{CMPR_MAX_TOTAL // (1024 * 1024)} MB）"
+            )
+        return b"", (
+            f"{what}解压超过上限（{limit // (1024 * 1024)} MB），已降级"
+        )
+    if not stream.eof:
+        return b"", f"{what}压缩数据不完整或长度越界，无法解压"
+    budget.spend(len(raw))
+    return raw, ""
+
+
+def decode_cmpr(
+    data,
+    start: int,
+    end: int,
+    limit: int = CMPR_MAX_OUTPUT,
+    total: int = CMPR_MAX_TOTAL,
+) -> tuple[bytes, list[int], str]:
+    """解压 cmpr 列表，返回 ``(记录流, 块长度表, 说明)``。
+
+    ``[start, end)`` 是文件里的 cmpr 列表内容（列表类型到块末尾）。说明非空表示
+    头不符、长度越界、zlib 损坏或超过上限，调用方应展示说明并停止展开；此时前
+    两项为空，不抛原生异常。
+    """
+    header = _cmpr_header(data, start, end)
+    if header is None:
+        return b"", [], "压缩列表头不是 cmpr / CPng / 1 / 4，无法解压"
+    if header["overrun"]:
+        return b"", [], (
+            f"压缩长度 {header['size']:,} B 超出列表范围（块声明长度越界）"
+        )
+    if header["size"] > CMPR_MAX_INPUT:
+        return b"", [], (
+            f"压缩数据 {header['size']:,} B 超过解压输入上限"
+            f"（{CMPR_MAX_INPUT // (1024 * 1024)} MB）"
+        )
+    budget = _CmprBudget(total)
+    records, note = _inflate_zlib(
+        data, header["start"], header["end"], limit, budget, "记录流"
+    )
+    if note:
+        return b"", [], note
+    table_raw, note = _inflate_zlib(
+        data,
+        header["table_start"],
+        header["table_end"],
+        CMPR_MAX_TABLE_OUTPUT,
+        budget,
+        "块长度表",
+    )
+    if note:
+        return b"", [], note
+    if len(table_raw) % 4:
+        return b"", [], "块长度表长度不是 4 的倍数，无法解析记录边界"
+    count = len(table_raw) // 4
+    if count > CMPR_MAX_ENTRIES:
+        return b"", [], (
+            f"块长度表 {count:,} 项超过上限（{CMPR_MAX_ENTRIES:,}）"
+        )
+    lengths = [_read_u32(table_raw, index * 4) for index in range(count)]
+    return records, lengths, ""
+
+
+def build_cmpr_notice(note: str, total_size: int) -> StructureResult:
+    """解压失败或超限时的可读降级：只给一个说明节点，不抛异常。"""
+    child = lazy_common.make_node(
+        node_type="chunk",
+        label="压缩列表",
+        path="/0",
+        offset=0,
+        length=0,
+        description=note,
+        truncated=True,
+    )
+    root = lazy_common.make_node(
+        node_type="cdr",
+        label="CDR 压缩列表",
+        path="",
+        offset=0,
+        length=max(0, total_size),
+        description=note,
+        container=True,
+        has_children=True,
+    )
+    root.children = [child]
+    return StructureResult(
+        format="cdr",
+        kind=NodeKind.TREE,
+        total_size=max(0, total_size),
+        root=root,
+        references=list(CDR_REFERENCES),
+    )
+
+
+# ---------------------------------------------------------------------------
 # 记录扫描与节点构造
 # ---------------------------------------------------------------------------
+
+
+def _record_length(ctx: dict, raw: int, available: int) -> tuple[int, bool]:
+    """记录的实际长度与是否越界。
+
+    压缩列表里的长度字段是块长度表下标（与 libcdr 一致），表项有效时取表项；
+    没有长度表或下标越界时退回原值，再夹到剩余字节。
+    """
+    lengths = ctx.get("lengths")
+    length = lengths[raw] if lengths is not None and raw < len(lengths) else raw
+    return min(length, available), length > available
 
 
 def _scan_records(
@@ -233,11 +431,10 @@ def _scan_records(
         if not _printable_tag(tag):
             cut = True
             break
-        declared = _read_u32(data, pos + 4)
         data_start = pos + 8
         available = limit - data_start
-        end = data_start + min(declared, available)
-        overrun = declared > available
+        declared, overrun = _record_length(ctx, _read_u32(data, pos + 4), available)
+        end = data_start + declared
         records.append(
             {
                 "tag": tag,
@@ -256,11 +453,11 @@ def _scan_records(
 
 
 def _top_records(ctx: dict) -> tuple[list[dict], int, bool]:
-    """顶层记录块（偏移 12 起）：根层摘要与子项共用一次扫描结果。"""
+    """顶层记录块（普通文件从偏移 12 起，解压内容从 0 起）。"""
     cached = ctx.get("top")
     if cached is not None:
         return cached
-    result = _scan_records(ctx, VERSION_OFFSET, ctx["size"])
+    result = _scan_records(ctx, ctx["start"], ctx["size"])
     ctx["top"] = result
     return result
 
@@ -278,6 +475,41 @@ def _version_record_descriptor(ctx: dict, rec: dict) -> dict:
         ),
         "truncated": rec["truncated"],
     }
+
+
+def _cmpr_descriptor(ctx: dict, rec: dict, label: str, description: str) -> dict:
+    """cmpr 压缩列表：数据节点 + ``tree_data.cmpr`` 标记，由节点框按需解压。
+
+    解压后记录流里的偏移没有对应的真实文件位置；结构树这里只保留压缩后的字节
+    区间，节点框解压后再按「节点起点 + 相对偏移」换算参照地址。
+    """
+    header = _cmpr_header(ctx["data"], rec["data_start"], rec["end"])
+    if header is None:
+        node = _data_descriptor(
+            label,
+            rec["data_start"],
+            rec["end"],
+            description + " · 压缩列表头不是 cmpr / CPng / 1 / 4，无法解压",
+            "chunk",
+        )
+        node["truncated"] = True
+        return node
+    parts = [description, f"zlib（CPng）· 压缩 {header['size']:,} B"]
+    if header["overrun"]:
+        parts.append("压缩长度越界（已截断）")
+    elif not ctx.get("bare"):
+        parts.append("节点框可解压查看记录")
+    node = _data_descriptor(
+        label, rec["data_start"], rec["end"], _join(*parts), "chunk"
+    )
+    if not ctx.get("bare") and not header["overrun"] and not rec["truncated"]:
+        node["data"]["cmpr"] = {
+            "start": header["start"],
+            "end": header["end"],
+        }
+    if rec["truncated"] or header["overrun"]:
+        node["truncated"] = True
+    return node
 
 
 def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
@@ -305,12 +537,7 @@ def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
         "长度越界（已截断）" if rec["truncated"] else "",
     )
     if list_type == b"cmpr":
-        node = _data_descriptor(
-            label, rec["data_start"], rec["end"], description + " · 压缩列表暂不支持解压",
-            "chunk",
-        )
-        node["truncated"] = True
-        return node
+        return _cmpr_descriptor(ctx, rec, label, description)
     if depth + 1 > MAX_DEPTH:
         return {
             "type": "chunk",
@@ -337,7 +564,7 @@ def _record_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
     tag = rec["tag"]
     if tag in (b"RIFF", b"LIST"):
         return _list_descriptor(ctx, rec, depth)
-    if tag in (b"vrsn", b"fver"):
+    if tag in (b"vrsn", b"fver") and not ctx.get("bare"):
         return _version_record_descriptor(ctx, rec)
     tag_text = _form_text(tag)
     name = _CHUNK_NAMES.get(tag, "")
@@ -390,7 +617,8 @@ def _header_descriptor(ctx: dict) -> dict:
 
 
 def _root_children(ctx: dict):
-    yield _header_descriptor(ctx)
+    if not ctx.get("bare"):
+        yield _header_descriptor(ctx)
     records, stop, cut = _top_records(ctx)
     for rec in records:
         yield _record_descriptor(ctx, rec, 0)
@@ -443,7 +671,42 @@ def _context(data, size: int, deadline: ProbeDeadline) -> dict:
             f"RIFF 表单类型 {_form_text(form)} 不是 CDR，"
             "仅支持 RIFF 容器的 CorelDRAW 文件"
         )
-    return {"data": data, "size": size, "deadline": deadline}
+    return {
+        "data": data,
+        "size": size,
+        "deadline": deadline,
+        "start": VERSION_OFFSET,
+    }
+
+
+def _records_context(
+    data, size: int, deadline: ProbeDeadline, lengths: list[int]
+) -> dict:
+    """解压后的裸记录流：从 0 开始扫描，长度字段按块长度表换算。"""
+    return {
+        "data": data,
+        "size": size,
+        "deadline": deadline,
+        "start": 0,
+        "bare": True,
+        "lengths": lengths,
+    }
+
+
+def _records_root_descriptor(ctx: dict, size: int) -> dict:
+    records, _stop, cut = _top_records(ctx)
+    count = f"{len(records)} 个记录块"
+    if cut:
+        count += "（未扫描完）"
+    return {
+        "type": "cdr",
+        "label": "CDR 压缩列表",
+        "start": 0,
+        "end": size,
+        "description": _join("解压后的 CDR 记录", count, "按需展开"),
+        "container": True,
+        "has_children": True,
+    }
 
 
 def _root_descriptor(ctx: dict, size: int) -> dict:
@@ -484,5 +747,37 @@ def build_result(
         ctx_factory=_context,
         children=_children,
         root_factory=_root_descriptor,
+        value_supported=False,
+    )
+
+
+def build_records_result(
+    path: Path,
+    lengths: list[int],
+    pointer: str = "",
+    offset: int = 0,
+    limit: int = DEFAULT_PAGE_SIZE,
+    want_value: bool = False,
+) -> StructureResult:
+    """解析解压后的 CDR 记录流（节点框的「解压结构」）。
+
+    ``lengths`` 是 cmpr 列表里的块长度表；记录的长度字段按下标取表项。返回的
+    偏移是解压内容里的相对值，由调用方按「节点起点 + 相对偏移」换算。
+    """
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=CdrStructureError,
+        format="cdr",
+        references=CDR_REFERENCES,
+        empty_message="解压结果为空，无法解析 CDR 记录",
+        ctx_factory=lambda data, size, deadline: _records_context(
+            data, size, deadline, lengths
+        ),
+        children=_children,
+        root_factory=_records_root_descriptor,
         value_supported=False,
     )
