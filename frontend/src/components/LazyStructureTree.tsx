@@ -126,6 +126,12 @@ const TYPE_LABELS: Record<string, string> = {
   page: "页面",
   encryption: "加密",
   eof: "文件尾",
+  ai: "AI",
+  "ai-private": "AI 私有数据",
+  dsc: "DSC",
+  "dsc-comment": "DSC 注释",
+  "ps-pages": "页面",
+  cdr: "CDR",
 };
 
 function indentFor(depth: number): number {
@@ -149,7 +155,7 @@ function nodeMeta(node: StructureNode): NodeMeta {
 
 /**
  * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / BMP / PSD /
- * ZIP / EPUB 共用。
+ * AI / CDR / ZIP / EPUB / PDF 共用。
  * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
  * 数据类节点只显示偏移与大小，点击后在结构框下方的节点框里按需查看
  * Hex / 预览 / 解压结构。

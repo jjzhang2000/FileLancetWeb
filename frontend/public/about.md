@@ -4,6 +4,9 @@
 - JPG / JPEG / PNG / GIF / BMP
 - TIFF / PSD / PSB
 
+### 矢量图
+- AI / CDR
+
 ### 压缩文件
 - ZIP
 

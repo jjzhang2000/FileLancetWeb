@@ -1,0 +1,536 @@
+"""AI（Adobe Illustrator）结构适配器：PDF 兼容容器与 PostScript 版本两种形态。
+
+Illustrator 9 起保存的 .ai 默认带「创建 PDF 兼容文件」，文件本身是一份完整 PDF
+（文件头 ``%PDF``），Illustrator 的私有（PGF）数据以 ``/AIPrivateData`` 标记流嵌在
+PDF 对象里；更早的版本（或关闭 PDF 兼容时）直接是 PostScript/EPS 文本（文件头
+``%!PS-Adobe-3.x``）。
+
+两种形态共用同一套惰性契约（``build_result(path, pointer, offset, limit, value)``，
+每次只返回目标节点的一层直接子项）：
+
+- PDF 兼容：Signature → AI 私有数据 → 文档信息（/Info）→ 完整的 PDF 结构
+  （交叉引用表 / trailer / 对象 / 对象流 / 页面树 / 加密 / 文件尾）。PDF 部分直接
+  复用 ``adapters.pdf`` 的解析与节点描述（xref、对象、流数据、页面树都走同一实现），
+  不在本适配器里重写一套 PDF 解析器；PDF 自己的 Signature 节点被跳过，避免重复。
+- PostScript 版：Signature → DSC 头注释（``%%Creator`` / ``%%BoundingBox`` /
+  ``%%Pages`` …）→ 页面标记（``%%Page``）→ PostScript 数据（文本数据节点，内容由
+  节点框按需预览 / Hex）→ 文件尾。
+
+与 PDF 的区分：注册表在扩展名为 ``.ai`` 且内容检测为 PDF 时优先按 AI 解析，由本
+适配器判定容器形态并把 AI 私有数据的位置写进结构；``.pdf`` 仍走 PDF 适配器，
+两边不会互相误判（把普通 PDF 改名成 .ai 时，AI 私有数据节点会给出可读说明）。
+
+容错：文件头既不是 ``%PDF``（前 1024 字节内，规范允许少量前导字节）也不是 ``%!``
+时抛 ``AiStructureError``；私有数据标记只在有限窗口内检索，找不到时给出可读说明
+而不是失败；PostScript 的 DSC 注释与页面标记同样有数量 / 字节上限，超出即标
+截断，不抛原生异常。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.services import bytes_view
+from app.structure.adapters import lazy_common, pdf
+from app.structure.adapters.lazy_common import (
+    DEFAULT_PAGE_SIZE,
+    LazyStructureError,
+    ProbeDeadline,
+    data_descriptor as _data_descriptor,
+    join_text as _join,
+    leaf as _leaf,
+)
+from app.structure.model import StructureReference, StructureResult
+
+AI_REFERENCES = (
+    StructureReference(
+        label="PRONOM fmt/558（Adobe Illustrator 9.0）",
+        url="https://pronom.nationalarchives.gov.uk/fmt/558",
+    ),
+    *pdf.PDF_REFERENCES,
+)
+
+# PDF 兼容版本的签名：规范允许文件头出现在前 1024 字节内（前面可能有少量垃圾字节）
+SIGNATURE_PDF = b"%PDF"
+PDF_WINDOW = 1024
+# PostScript 版本的签名（EPS 同样是 %! 开头，AI 的 PostScript 版以 %!PS-Adobe- 起）
+SIGNATURE_PS = b"%!"
+
+# AI 私有数据标记：只做定位与说明，不解码（PGF 是未公开的私有格式）
+AI_MARKERS = (b"AIPrivateData", b"Adobe Illustrator")
+MARKER_SCAN_BYTES = 4 * 1024 * 1024
+MAX_AI_MARKERS = 50
+
+# DSC 头注释：只读文件开头有限字节，条数与字节数都有上限
+MAX_DSC_COMMENTS = 200
+DSC_SCAN_BYTES = 256 * 1024
+# %%Page 标记的扫描窗口与条数上限
+PAGE_SCAN_BYTES = 4 * 1024 * 1024
+MAX_PS_PAGES = 500
+# 文件尾扫描窗口
+EOF_WINDOW = 2048
+
+# 文档信息字典的字段上限
+MAX_INFO_FIELDS = 40
+
+
+class AiStructureError(LazyStructureError):
+    """AI 结构无法解析（不是 AI、文件为空或节点路径不存在）。"""
+
+
+def _container_kind(data, size: int) -> str | None:
+    """容器形态：pdf（PDF 兼容） / postscript（老版本） / None（不是 AI）。"""
+    if size >= len(SIGNATURE_PDF):
+        if SIGNATURE_PDF in bytes(data[: min(size, PDF_WINDOW)]):
+            return "pdf"
+    if size >= len(SIGNATURE_PS) and bytes(data[: len(SIGNATURE_PS)]) == SIGNATURE_PS:
+        return "postscript"
+    return None
+
+
+def is_pdf_compatible(path: Path) -> bool:
+    """文件是否是 PDF 兼容的 AI（供分析服务判断 PDF 预览能力与 /pdf 路由）。"""
+    try:
+        head = bytes_view.read_range(path, 0, PDF_WINDOW)
+    except OSError:
+        return False
+    return SIGNATURE_PDF in head
+
+
+# ---------------------------------------------------------------------------
+# PDF 兼容版本：私有数据、文档信息与公共签名
+# ---------------------------------------------------------------------------
+
+
+def _marker_hits(ctx: dict) -> tuple[list[tuple[int, bytes]], bool]:
+    """AI 私有数据标记：返回 ([(偏移, 标记)], 是否因窗口上限未扫完)。"""
+    cached = ctx.get("markers")
+    if cached is not None:
+        return cached
+    data, size = ctx["data"], ctx["size"]
+    window = min(size, MARKER_SCAN_BYTES)
+    head = bytes(data[:window])
+    hits: list[tuple[int, bytes]] = []
+    for marker in AI_MARKERS:
+        start = 0
+        while len(hits) < MAX_AI_MARKERS:
+            index = head.find(marker, start)
+            if index < 0:
+                break
+            hits.append((index, marker))
+            start = index + 1
+    hits.sort()
+    result = (hits, window < size)
+    ctx["markers"] = result
+    return result
+
+
+def _private_descriptor(ctx: dict) -> dict:
+    """AI 私有数据：只给标记位置与可读说明，内容不公开也无需解码。"""
+    hits, clipped = _marker_hits(ctx)
+    scope = (
+        f"仅在文件前 {MARKER_SCAN_BYTES // (1024 * 1024)} MB 内检索"
+        if clipped
+        else ""
+    )
+    if not hits:
+        return _leaf(
+            "ai-private",
+            "AI 私有数据",
+            _join(
+                "未找到 /AIPrivateData 标记",
+                "可能是未勾选「创建 PDF 兼容文件」的旧版本，或由其他程序转出的 PDF",
+                scope,
+            ),
+        )
+    first = hits[0][0]
+    count = (
+        f"至少 {len(hits)} 处"
+        if len(hits) >= MAX_AI_MARKERS
+        else f"{len(hits)} 处"
+    )
+    return {
+        "type": "ai-private",
+        "label": "AI 私有数据",
+        "start": first,
+        "end": first,
+        "description": _join(
+            f"已定位 {count} /AIPrivateData 标记（首个偏移 {first:,}）",
+            "Illustrator 私有（PGF）数据，内容不公开，暂不解码",
+            scope,
+        ),
+    }
+
+
+def _info_text(value) -> str:
+    """Info 字典里的字符串值转可读文本（复用 PDF 适配器的解码规则）。"""
+    if isinstance(value, bytes):
+        return pdf._decode_text_string(value)
+    if value is None:
+        return ""
+    return str(value)[:200]
+
+
+def _info_descriptor(ctx: dict) -> dict:
+    """文档信息（/Info）：Creator / Producer 是判定「是否 Illustrator」的关键字段。"""
+    doc = ctx["pdf"]["doc"]
+    info = doc.value(doc.trailer.get("Info"))
+    if not isinstance(info, dict) or not info:
+        return _leaf(
+            "metadata", "文档信息", "trailer 没有 /Info，无法读取标题与生成程序"
+        )
+    fields = pdf._dict_descriptors(doc, info, MAX_INFO_FIELDS)
+    creator = _info_text(doc.value(info.get("Creator")))
+    producer = _info_text(doc.value(info.get("Producer")))
+    illustrator = "Illustrator" in creator or "Illustrator" in producer
+    return {
+        "type": "metadata",
+        "label": "文档信息",
+        "start": 0,
+        "end": 0,
+        "description": _join(
+            f"/Creator {creator}" if creator else "",
+            f"/Producer {producer}" if producer else "",
+            "确认由 Illustrator 生成" if illustrator else "未在 /Creator 与 /Producer 里发现 Illustrator",
+            f"{len(fields)} 个字段",
+        ),
+        "container": bool(fields),
+        "has_children": bool(fields),
+        "child": ("list", fields) if fields else None,
+    }
+
+
+def _pdf_signature_descriptor(ctx: dict) -> dict:
+    """PDF 兼容版本的签名节点：文件头 + 说明它是 AI 而不是普通 PDF。"""
+    # 只取第一行：PDF 第二行常是二进制标记，直接解码会带出不可读字符
+    header = (
+        bytes(ctx["data"][:16]).split(b"\n", 1)[0].decode("latin-1", "replace").strip()
+    )
+    return {
+        "type": "signature",
+        "label": "Signature",
+        "start": 0,
+        "end": min(8, ctx["size"]),
+        "description": _join(header, "PDF 兼容的 Illustrator 文件（%PDF 文件头）"),
+    }
+
+
+def _pdf_root_children(ctx: dict):
+    """AI 专属子项 + PDF 适配器的根子项（跳过它自己的 Signature）。"""
+    yield _pdf_signature_descriptor(ctx)
+    yield _private_descriptor(ctx)
+    yield _info_descriptor(ctx)
+    for index, desc in enumerate(pdf._children(ctx["pdf"], None)):
+        if index == 0:
+            # PDF 的 Signature 已由 AI 版签名节点替代
+            continue
+        yield desc
+
+
+# ---------------------------------------------------------------------------
+# PostScript 版本：DSC 头注释、页面标记、数据段与文件尾
+# ---------------------------------------------------------------------------
+
+
+def _dsc_lines(ctx: dict) -> tuple[list[tuple[int, int, str]], bool]:
+    """DSC 头注释：返回 ([(偏移, 长度, 文本)], 是否因上限停止)。
+
+    头注释是从文件开头连续以 ``%`` 起始的行，遇到 ``%%EndComments`` 或第一条
+    非注释行（正文开始）即停；只在有限字节与条数内扫描。
+    """
+    cached = ctx.get("dsc")
+    if cached is not None:
+        return cached
+    data, size = ctx["data"], ctx["size"]
+    window = min(size, DSC_SCAN_BYTES)
+    head = bytes(data[:window])
+    lines: list[tuple[int, int, str]] = []
+    pos = 0
+    cut = False
+    while pos < len(head):
+        end = head.find(b"\n", pos)
+        if end < 0:
+            end = len(head)
+        raw = head[pos:end].rstrip(b"\r")
+        if not raw.startswith(b"%"):
+            break
+        if len(lines) >= MAX_DSC_COMMENTS:
+            cut = True
+            break
+        text = raw.decode("latin-1", "replace")
+        lines.append((pos, len(raw), text))
+        pos = end + 1
+        if text.startswith("%%EndComments"):
+            break
+    result = (lines, cut)
+    ctx["dsc"] = result
+    return result
+
+
+def _dsc_comment_descriptor(offset: int, length: int, text: str) -> dict:
+    """一条 DSC 注释：标签取冒号前的关键字，值取整行（截断到 200 字符）。"""
+    key = text.partition(":")[0]
+    label = "文件头" if text.startswith("%!") else (key.strip().lstrip("%") or "注释")
+    description = " ".join(text.split())
+    if len(description) > 200:
+        description = description[:200] + "…"
+    return {
+        "type": "dsc-comment",
+        "label": label[:40],
+        "start": offset,
+        "end": offset + length,
+        "description": description,
+    }
+
+
+def _dsc_descriptor(ctx: dict) -> dict:
+    lines, cut = _dsc_lines(ctx)
+    if not lines:
+        return _leaf("dsc", "DSC 注释", "没有可读的 DSC 头注释")
+    items = [_dsc_comment_descriptor(*line) for line in lines]
+    start = lines[0][0]
+    last_offset, last_length, _text = lines[-1]
+    description = f"{len(items)} 条头注释（%%Creator · %%BoundingBox · %%Pages …）"
+    if cut:
+        description += f" · 超过 {MAX_DSC_COMMENTS} 条，已截断"
+    return {
+        "type": "dsc",
+        "label": "DSC 注释",
+        "start": start,
+        "end": last_offset + last_length,
+        "description": description,
+        "container": True,
+        "has_children": True,
+        "truncated": cut,
+        "child": ("list", items),
+    }
+
+
+def _page_hits(ctx: dict) -> tuple[list[tuple[int, int, str]], bool]:
+    """``%%Page`` 标记：返回 ([(行起点, 行终点, 行文本)], 是否因窗口上限未扫完)。"""
+    cached = ctx.get("pages")
+    if cached is not None:
+        return cached
+    data, size = ctx["data"], ctx["size"]
+    window = min(size, PAGE_SCAN_BYTES)
+    head = bytes(data[:window])
+    needle = b"%%Page:"
+    hits: list[tuple[int, int, str]] = []
+    start = 0
+    while len(hits) < MAX_PS_PAGES:
+        index = head.find(needle, start)
+        if index < 0:
+            break
+        end = head.find(b"\n", index)
+        if end < 0:
+            end = window
+        text = head[index:end].decode("latin-1", "replace").rstrip()
+        hits.append((index, end, text))
+        start = end + 1
+    result = (hits, window < size)
+    ctx["pages"] = result
+    return result
+
+
+def _ps_page_descriptor(index: int, offset: int, end: int, text: str) -> dict:
+    description = " ".join(text.split())
+    if len(description) > 200:
+        description = description[:200] + "…"
+    return {
+        "type": "page",
+        "label": f"Page {index + 1}",
+        "start": offset,
+        "end": end,
+        "description": description,
+    }
+
+
+def _ps_pages_descriptor(ctx: dict) -> dict:
+    hits, clipped = _page_hits(ctx)
+    if not hits:
+        return _leaf("ps-pages", "页面标记", "没有找到 %%Page 标记（可能是单页结构）")
+    return {
+        "type": "ps-pages",
+        "label": "页面标记",
+        "start": hits[0][0],
+        "end": hits[-1][1],
+        "description": _join(
+            f"{len(hits)} 个 %%Page 标记",
+            "按文档顺序排列" if not clipped else "仅扫描文件前 4 MB，可能有遗漏",
+        ),
+        "container": True,
+        "has_children": True,
+        "child": ("ps-pages",),
+    }
+
+
+def _body_start(ctx: dict) -> int:
+    """PostScript 数据段起点：DSC 头注释结束后的第一行。"""
+    lines, _cut = _dsc_lines(ctx)
+    if not lines:
+        return 0
+    offset, length, _text = lines[-1]
+    return min(offset + length + 1, ctx["size"])
+
+
+def _body_descriptor(ctx: dict) -> dict:
+    """PostScript 指令数据：文本可直接预览，字节交给节点框按需读取。"""
+    start = _body_start(ctx)
+    end = ctx["size"]
+    if start >= end:
+        return _leaf("data", "PostScript 数据", "没有可读的正文数据")
+    return _data_descriptor(
+        "PostScript 数据",
+        start,
+        end,
+        "PostScript 指令（按需预览 / Hex）",
+        "data",
+        preview="text",
+        mime="application/postscript",
+    )
+
+
+def _ps_eof_descriptor(ctx: dict) -> dict:
+    data, size = ctx["data"], ctx["size"]
+    window = min(size, EOF_WINDOW)
+    tail = bytes(data[size - window: size])
+    index = tail.rfind(b"%%EOF")
+    if index < 0:
+        return _leaf("eof", "文件尾", "未找到 %%EOF（文件可能被截断）")
+    offset = size - window + index
+    return _leaf(
+        "eof", "文件尾", f"%%EOF 位于 {offset:,}", offset, min(offset + 5, size)
+    )
+
+
+def _ps_signature_descriptor(ctx: dict) -> dict:
+    header = bytes(ctx["data"][:16]).decode("latin-1", "replace").strip()
+    return {
+        "type": "signature",
+        "label": "Signature",
+        "start": 0,
+        "end": min(16, ctx["size"]),
+        "description": _join(header, "PostScript 版 Illustrator 文件"),
+    }
+
+
+def _ps_root_children(ctx: dict):
+    yield _ps_signature_descriptor(ctx)
+    yield _dsc_descriptor(ctx)
+    yield _ps_pages_descriptor(ctx)
+    yield _body_descriptor(ctx)
+    yield _ps_eof_descriptor(ctx)
+
+
+# ---------------------------------------------------------------------------
+# 子项分发与对外入口
+# ---------------------------------------------------------------------------
+
+
+def _children(ctx: dict, desc: dict | None):
+    if desc is None:
+        return _pdf_root_children(ctx) if ctx["kind"] == "pdf" else _ps_root_children(ctx)
+    child = desc.get("child")
+    if not child:
+        return iter(())
+    if ctx["kind"] == "pdf":
+        # PDF 部分（xref / 对象 / 对象流 / 页面树 / 文档信息字段）全部交给 PDF 适配器
+        return pdf._children(ctx["pdf"], desc)
+    kind = child[0]
+    if kind == "list":
+        return iter(child[1])
+    if kind == "ps-pages":
+        hits, _clipped = _page_hits(ctx)
+        return iter(
+            _ps_page_descriptor(index, offset, end, text)
+            for index, (offset, end, text) in enumerate(hits)
+        )
+    return iter(())
+
+
+def _context(data, size: int, deadline: ProbeDeadline) -> dict:
+    kind = _container_kind(data, size)
+    if kind is None:
+        raise AiStructureError(
+            "不是有效的 Illustrator 文件（文件头既不是 %PDF 也不是 PostScript）"
+        )
+    ctx = {"data": data, "size": size, "deadline": deadline, "kind": kind}
+    if kind == "pdf":
+        ctx["pdf"] = pdf._context(data, size, deadline)
+    return ctx
+
+
+def _pdf_root_descriptor(ctx: dict, size: int) -> dict:
+    doc = ctx["pdf"]["doc"]
+    header = bytes(ctx["data"][:8]).decode("latin-1", "replace").strip()
+    pages = doc.page_count()
+    return {
+        "type": "ai",
+        "label": "AI",
+        "start": 0,
+        "end": size,
+        "description": _join(
+            f"PDF 兼容 · {header}",
+            f"共 {pages:,} 页" if pages else "",
+            "AI 私有数据与 PDF 结构按需展开",
+        ),
+        "container": True,
+        "has_children": True,
+    }
+
+
+def _ps_root_descriptor(ctx: dict, size: int) -> dict:
+    lines, _cut = _dsc_lines(ctx)
+    creator = ""
+    declared_pages = ""
+    for _offset, _length, text in lines:
+        if text.startswith("%%Creator:"):
+            creator = text.partition(":")[2].strip()
+        elif text.startswith("%%Pages:"):
+            declared_pages = text.partition(":")[2].strip()
+    hits, _clipped = _page_hits(ctx)
+    page_text = f"{len(hits)} 页" if hits else (
+        f"声明 {declared_pages} 页" if declared_pages else ""
+    )
+    return {
+        "type": "ai",
+        "label": "AI",
+        "start": 0,
+        "end": size,
+        "description": _join(
+            "PostScript 版", creator, page_text, "DSC 注释与 PostScript 数据按需展开"
+        ),
+        "container": True,
+        "has_children": True,
+    }
+
+
+def _root_descriptor(ctx: dict, size: int) -> dict:
+    if ctx["kind"] == "pdf":
+        return _pdf_root_descriptor(ctx, size)
+    return _ps_root_descriptor(ctx, size)
+
+
+def build_result(
+    path: Path,
+    pointer: str = "",
+    offset: int = 0,
+    limit: int = DEFAULT_PAGE_SIZE,
+    want_value: bool = False,
+) -> StructureResult:
+    """构建（或按路径展开）AI 结构：每次只返回目标节点的一层子项。"""
+    return lazy_common.build_tree_result(
+        path=path,
+        pointer=pointer,
+        offset=offset,
+        limit=limit,
+        want_value=want_value,
+        error_cls=AiStructureError,
+        format="ai",
+        references=AI_REFERENCES,
+        empty_message="文件为空，无法解析 AI 结构",
+        ctx_factory=_context,
+        children=_children,
+        root_factory=_root_descriptor,
+        value_supported=False,
+    )

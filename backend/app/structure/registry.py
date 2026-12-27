@@ -11,7 +11,9 @@ from typing import Callable
 
 from app.services.file_service import mime_family
 from app.structure.adapters import (
+    ai,
     bmp,
+    cdr,
     css_tree,
     epub,
     gif,
@@ -204,6 +206,39 @@ PDF_FORMAT = FormatSpec(
     references=pdf.PDF_REFERENCES,
 )
 
+# AI 与 PDF 共用 %PDF 文件头（Illustrator 9 起的 PDF 兼容版本），老版本则是
+# PostScript（%!PS）。这里不登记 detected_mimes，避免把普通 PDF / EPS 误判成 AI；
+# 扩展名 .ai 的内容优先规则见 match()。PDF 预览由 analysis_service 按容器形态放行。
+AI_FORMAT = FormatSpec(
+    id="ai",
+    label="AI 矢量图",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"ai"}),
+    mimes=frozenset({
+        "application/illustrator", "application/x-illustrator",
+        "application/vnd.adobe.illustrator",
+    }),
+    pdf_book_preview=True,
+    paged_builder=ai.build_result,
+    references=ai.AI_REFERENCES,
+)
+
+# CDR：CorelDRAW 3.0–X5 的 RIFF 容器（RIFF + 表单类型 CDR9/CDRE …）。
+# 表单类型（偏移 8）由适配器校验；签名只做 RIFF 前缀的粗筛。
+CDR_FORMAT = FormatSpec(
+    id="cdr",
+    label="CDR 矢量图",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"cdr"}),
+    mimes=frozenset({
+        "image/vnd.corel-draw", "application/x-cdr", "application/cdr",
+        "application/coreldraw",
+    }),
+    signatures=(cdr.SIGNATURE,),
+    paged_builder=cdr.build_result,
+    references=cdr.CDR_REFERENCES,
+)
+
 MARKDOWN_FORMAT = FormatSpec(
     id="markdown",
     label="Markdown 文本",
@@ -288,6 +323,8 @@ FORMATS: tuple[FormatSpec, ...] = (
     BMP_FORMAT,
     PSD_FORMAT,
     EPUB_FORMAT,
+    CDR_FORMAT,
+    AI_FORMAT,
     PDF_FORMAT,
     ZIP_FORMAT,
     IMAGE_FORMAT,
@@ -318,7 +355,20 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     PDF 同样内容优先：内容检测为 application/pdf 时按 PDF 解析，与扩展名无关。
     扩展名为 .pdf 而内容是文本族时跳过 PDF，让文本格式命中——把文本文件改名成
     .pdf 时仍能按原文阅读，而不是给出一个空结构。
+
+    AI 与 PDF 共用 %PDF 文件头：扩展名为 .ai 且内容检测为 PDF 时按 AI 解析
+    （由 AI 适配器区分 PDF 兼容容器与 PostScript 版本并给出 AI 私有数据位置），
+    避免 PDF 兼容的 .ai 被当成普通 PDF；.pdf 仍按 PDF 解析，两者互不误判。
     """
+    ext = Path(filename).suffix.lower().lstrip(".")
+
+    if (
+        ext == "ai"
+        and mime_detected is not None
+        and mime_detected in PDF_FORMAT.detected_mimes
+    ):
+        return AI_FORMAT
+
     if mime_detected is not None and mime_detected in PDF_FORMAT.detected_mimes:
         return PDF_FORMAT
 
@@ -346,7 +396,6 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
         # 已知是图片但不是有结构解析的格式（PNG / WebP / HEIC 等）
         return IMAGE_FORMAT
 
-    ext = Path(filename).suffix.lower().lstrip(".")
     # 文本内容被改名成 .pdf：跳过 PDF，让文本格式命中（可读降级）
     pdf_is_text = (
         ext == "pdf"

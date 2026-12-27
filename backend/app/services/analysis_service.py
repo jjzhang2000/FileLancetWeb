@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app.services import bytes_view, text_service
 from app.structure import registry
+from app.structure.adapters import ai
 from app.structure.adapters.lazy_common import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.structure.model import Analysis, NodeKind, StructureResult
 
@@ -34,6 +35,7 @@ def analyze(
     if spec.kind is NodeKind.LIST:
         encoding = text_service.detect_encoding(path)["encoding"]
 
+    preview = None
     if spec.image_preview:
         preview = "image"
     elif spec.markdown_preview:
@@ -42,10 +44,11 @@ def analyze(
         # EPUB 的整体预览：按阅读顺序逐章渲染，与结构能力共用同一份签名校验
         preview = "epub"
     elif spec.pdf_book_preview and structure_available:
-        # PDF 的整体预览：按页渲染，与结构能力共用同一份签名校验
-        preview = "pdf"
-    else:
-        preview = None
+        # PDF 的整体预览：按页渲染，与结构能力共用同一份签名校验。
+        # AI 只在 PDF 兼容版本（%PDF 文件头）下复用 PDF 的按页渲染；PostScript 版
+        # 没有可用的渲染组件，不给出预览标签页。
+        if spec.id != "ai" or ai.is_pdf_compatible(path):
+            preview = "pdf"
 
     return Analysis(
         structure_kind=spec.kind,

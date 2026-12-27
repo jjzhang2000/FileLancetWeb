@@ -33,6 +33,7 @@ from app.services import (
     text_service,
 )
 from app.structure import LazyStructureError, epub_book, node_view, pdf_book, registry
+from app.structure.adapters import ai
 
 router = APIRouter(tags=["file"])
 
@@ -352,12 +353,20 @@ def get_epub_resource(file_id: str, path: str = ""):
 
 
 def _pdf_path(file_id: str):
-    """PDF 预览的入口校验：非 PDF 直接给可读原因，不进入渲染组件。"""
+    """PDF 预览的入口校验：非 PDF 直接给可读原因，不进入渲染组件。
+
+    PDF 兼容的 AI（Illustrator 9 起的 .ai 本身就是 PDF）同样可以按页渲染；
+    PostScript 版 AI 没有渲染能力，直接给可读原因。
+    """
     info = file_service.get_file_info(file_id)
     path = file_service.get_file_path(file_id)
     spec = registry.match_path(
         path, info["filename"], info["mime_type"], info["mime_type_detected"]
     )
+    if spec.id == "ai":
+        if not ai.is_pdf_compatible(path):
+            raise pdf_book.PdfBookError("该 AI 文件不是 PDF 兼容格式，无法按页预览")
+        return path
     if spec.id != "pdf":
         raise pdf_book.PdfBookError(f"{spec.label}不是 PDF，无法按书籍预览")
     return path
