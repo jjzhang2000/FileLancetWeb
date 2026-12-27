@@ -14,6 +14,8 @@ from app.structure.adapters import (
     ai,
     bmp,
     cdr,
+    cr2,
+    crw,
     css_tree,
     epub,
     gif,
@@ -61,6 +63,9 @@ class FormatSpec:
     pdf_book_preview: bool = False
     # 惰性构建：结构很大、需要按节点分页展开时使用（JSON / XML / JPEG 等）
     paged_builder: PagedStructureBuilder | None = None
+    # 图片预览数据提供器：浏览器不能直接解码的容器（CR2 / CRW）从内嵌 JPEG 取图；
+    # 返回 (原始字节, MIME)，找不到可用图片时抛 LazyStructureError
+    image_preview_provider: Callable[[Path], tuple[bytes, str]] | None = None
     references: tuple[StructureReference, ...] = ()
 
 
@@ -68,7 +73,7 @@ class FormatSpec:
 IMAGE_EXTS = frozenset({
     "jpg", "jpeg", "tiff", "tif", "webp", "heic", "heif", "png", "gif",
     "bmp", "psd", "psb",
-    "cr2", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
+    "cr2", "crw", "nef", "arw", "dng", "orf", "rw2", "raf", "pef",
 })
 
 
@@ -93,11 +98,49 @@ TIFF_FORMAT = FormatSpec(
     kind=NodeKind.TREE,
     extensions=frozenset({"tif", "tiff"}),
     mimes=frozenset({"image/tiff"}),
-    detected_mimes=frozenset({"image/tiff"}),
+    # filetype 对 CR2 内容会给出 image/x-canon-cr2；按 TIFF 容器记录即可，
+    # .cr2 扩展名在 match() 里优先走 CR2（含私有 IFD）
+    detected_mimes=frozenset({"image/tiff", "image/x-canon-cr2"}),
     signatures=(b"II*\x00", b"MM\x00*"),
     image_preview=True,
     paged_builder=tiff.build_result,
     references=tiff.TIFF_REFERENCES,
+)
+
+# CR2 是 TIFF 变体：签名包含 TIFF 头 + CR2 版本标记（偏移 8）。
+# 不登记 detected_mimes，避免把普通 TIFF 抢成 CR2；扩展名 .cr2 且内容检测为
+# TIFF / Canon CR2 时的优先规则见 match()。
+CR2_FORMAT = FormatSpec(
+    id="cr2",
+    label="CR2 图片",
+    label_en="CR2 image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"cr2"}),
+    mimes=frozenset({"image/cr2", "image/x-canon-cr2"}),
+    signatures=(
+        b"II*\x00\x10\x00\x00\x00CR\x02",
+        b"MM\x00*\x00\x00\x00\x10CR\x02",
+    ),
+    image_preview=True,
+    paged_builder=cr2.build_result,
+    image_preview_provider=cr2.preview_jpeg,
+    references=cr2.CR2_REFERENCES,
+)
+
+# CRW 是佳能 CIFF 容器：II + 头长度 26 + HEAPCCDR 标记（HEAPJPGM 是 CIFF 的
+# JPEG 变体）。签名足够具体，不会与 TIFF / JPEG 互相认领。
+CRW_FORMAT = FormatSpec(
+    id="crw",
+    label="CRW 图片",
+    label_en="CRW image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"crw"}),
+    mimes=frozenset({"image/crw", "image/x-canon-crw"}),
+    signatures=crw.SIGNATURES,
+    image_preview=True,
+    paged_builder=crw.build_result,
+    image_preview_provider=crw.preview_jpeg,
+    references=crw.CRW_REFERENCES,
 )
 
 PNG_FORMAT = FormatSpec(
@@ -339,6 +382,8 @@ BINARY_FORMAT = FormatSpec(
 FORMATS: tuple[FormatSpec, ...] = (
     JPEG_FORMAT,
     TIFF_FORMAT,
+    CR2_FORMAT,
+    CRW_FORMAT,
     PNG_FORMAT,
     GIF_FORMAT,
     BMP_FORMAT,
@@ -380,8 +425,25 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     AI 与 PDF 共用 %PDF 文件头：扩展名为 .ai 且内容检测为 PDF 时按 AI 解析
     （由 AI 适配器区分 PDF 兼容容器与 PostScript 版本并给出 AI 私有数据位置），
     避免 PDF 兼容的 .ai 被当成普通 PDF；.pdf 仍按 PDF 解析，两者互不误判。
+
+    CR2 与 TIFF 同样共用一个文件头：扩展名为 .cr2 且内容检测为 TIFF / Canon
+    CR2 时按 CR2 解析（TIFF 适配器 + CR2 私有 IFD）；.tif/.tiff 仍按 TIFF
+    解析，避免两者互相误判。CRW 是独立的 CIFF 容器，按扩展名或内容签名命中，
+    不会被 TIFF / JPEG 认领。
     """
     ext = Path(filename).suffix.lower().lstrip(".")
+
+    # CR2 是 TIFF 变体：只有扩展名为 .cr2 且内容检测为 TIFF / Canon CR2 时
+    # 才优先按 CR2 解析；.tif/.tiff 仍走 TIFF，两者不互相误判
+    if (
+        ext == "cr2"
+        and mime_detected is not None
+        and (
+            mime_detected in TIFF_FORMAT.detected_mimes
+            or mime_detected in {"image/cr2", "image/x-canon-cr2"}
+        )
+    ):
+        return CR2_FORMAT
 
     if (
         ext == "ai"

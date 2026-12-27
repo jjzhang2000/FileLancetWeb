@@ -2,7 +2,7 @@
 
 ### Images
 - JPG / JPEG / PNG / GIF / BMP
-- TIFF / PSD / PSB
+- TIFF / PSD / PSB / CR2 / CRW
 
 ### Vector graphics
 - AI / CDR

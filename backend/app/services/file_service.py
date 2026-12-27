@@ -359,6 +359,15 @@ def mime_family(mime: str) -> str:
     return "other"
 
 
+def _image_type_key(mime: str) -> str:
+    """图片 MIME 归一化：大小写与 x-canon- 厂商前缀不影响「是否同类」判断。
+
+    同一格式在不同来源会给出不同写法（扩展名推导 image/CR2、内容检测
+    image/x-canon-cr2），统一成小写 image/cr2 后再比较，避免误报类型不符。
+    """
+    return mime.lower().replace("image/x-canon-", "image/")
+
+
 def _is_mime_mismatch(
     mime_type: str, mime_detected: str | None, size: int = 0
 ) -> bool:
@@ -384,6 +393,6 @@ def _is_mime_mismatch(
         ext_family == "binary"
         and mime_type.startswith("image/")
         and detected.startswith("image/")
-        and mime_type != detected
+        and _image_type_key(mime_type) != _image_type_key(detected)
     )
 

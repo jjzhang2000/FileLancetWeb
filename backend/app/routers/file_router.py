@@ -53,6 +53,7 @@ _M = i18n.Catalog({
         "This file is not an archive; bundled resources cannot be read"
     ),
     "无法读取该图片资源": "Unable to read the image resource",
+    "无法生成图片预览": "Unable to generate the image preview",
     "无法生成该节点的解压结构": (
         "Unable to build the extracted structure of this node"
     ),
@@ -708,3 +709,43 @@ def get_raw(file_id: str):
         )
     except FileNotFoundError as e:
         raise _not_found(e)
+
+
+@router.get("/file/{file_id}/image-preview")
+def get_image_preview(file_id: str):
+    """图片预览：浏览器不能直接解码的 RAW（CR2 / CRW）取内嵌 JPEG。
+
+    普通图片仍按原始字节下发（与 ``/raw`` 一致，但不带下载文件名）；RAW 容器
+    直接下发会让 ``<img>`` 断链，因此由注册表的 ``image_preview_provider`` 按
+    真实偏移/长度取出完整内嵌 JPEG，并声明正确的 ``image/jpeg``。
+    """
+    try:
+        info = file_service.get_file_info(file_id)
+        path = file_service.get_file_path(file_id)
+        spec = registry.match(
+            info["filename"], info["mime_type"], info["mime_type_detected"]
+        )
+        provider = spec.image_preview_provider if spec.image_preview else None
+        if provider is None:
+            return FileResponse(
+                path,
+                media_type=info.get("mime_type") or "application/octet-stream",
+            )
+        raw, mime = provider(path)
+        return Response(
+            content=raw,
+            media_type=mime,
+            headers={"Cache-Control": "no-store"},
+        )
+    except FileNotFoundError as e:
+        raise _not_found(e)
+    except LazyStructureError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=_error_detail(e, "IMAGE_PREVIEW_ERROR"),
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法生成图片预览"), "IMAGE_PREVIEW_ERROR"),
+        )

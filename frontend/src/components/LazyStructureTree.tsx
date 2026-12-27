@@ -68,6 +68,8 @@ const TYPE_LABEL_KEYS: Record<string, MessageKey> = {
   table: "tree.type.table",
   header: "tree.type.header",
   tiff: "tree.type.tiff",
+  cr2: "tree.type.cr2",
+  crw: "tree.type.crw",
   ifd: "tree.type.ifd",
   entry: "tree.type.entry",
   data: "tree.type.data",

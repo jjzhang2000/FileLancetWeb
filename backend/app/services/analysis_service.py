@@ -13,8 +13,8 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import Analysis, NodeKind, StructureResult
 
-# 内容签名只读文件头，够 8 字节即可覆盖 JPEG/TIFF 的签名
-_SNIFF_BYTES = 8
+# 内容签名只读文件头：16 字节可覆盖 CR2 / CRW 的头部签名（12 / 14 字节）
+_SNIFF_BYTES = 16
 
 
 def _content_matches(spec: registry.FormatSpec, path: Path) -> bool:

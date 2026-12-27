@@ -2,7 +2,7 @@
 
 ### 图片
 - JPG / JPEG / PNG / GIF / BMP
-- TIFF / PSD / PSB
+- TIFF / PSD / PSB / CR2 / CRW
 
 ### 矢量图
 - AI / CDR

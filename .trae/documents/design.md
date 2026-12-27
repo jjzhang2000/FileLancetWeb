@@ -17,7 +17,7 @@
 | GET | `/filelancet/api/file/{id}/stats` | `?encoding=utf-8` | `{ "lines", "chars", "words" }` | 获取文本统计 |
 | POST | `/filelancet/api/file/{id}/search` | `{ "query", "regex" }` | `{ "matches": [{ "line", "col", "text" }] }` | 正则搜索文本 |
 | GET | `/filelancet/api/file/{id}/analysis` | — | `{ "structure_kind": "tree/list/bytes", "format", "format_label", "preview", "encoding", "structure_available" }` | 判定结构种类与可用能力（`preview` 取 `image` / `markdown` / `epub` / `pdf` / `null`） |
-| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / BMP / PSD / ZIP / EPUB / PDF 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
+| GET | `/filelancet/api/file/{id}/structure` | `?path=&offset=0&limit=100&value=0` | `{ "format", "kind", "total_size", "root", "references", "path", "has_more", "next_offset", "value", "value_truncated" }` | 获取统一节点模型的结构树；JSON / XML / HTML / CSS / JPEG / TIFF / CR2 / CRW / PNG / GIF / BMP / PSD / ZIP / EPUB / PDF 统一按节点路径定位、子项分页与按需取完整值。数据类节点只给偏移与大小（`extra.tree_data`） |
 | GET | `/filelancet/api/file/{id}/node` | `?path=/2/4/1` | `{ "path", "name", "offset", "length", "page_size", "preview", "structure", "note" }` | 数据节点信息：字节区间与节点框可用的 Hex / 预览 / 解压结构能力 |
 | GET | `/filelancet/api/file/{id}/node/hex` | `?path=&offset=0&length=256` | `{ "offset", "absolute_offset", "total_size", "page_size", "bytes", "ascii", "dump" }` | 按节点区间分页读 Hex：`offset` 相对节点起点，地址列取文件绝对偏移（每页 16 行） |
 | GET | `/filelancet/api/file/{id}/node/preview` | `?path=` | 图片：原始字节 + `image/*`；文本/HTML：`{ "kind", "mime", "text", "truncated", "note" }` | 节点预览：图片按 image/* 返回可显示内容；HTML 按书籍预览同一套白名单净化，包内图片改写为 `data-node-path`、缺失/超限/外链换成可读占位 |
@@ -30,6 +30,7 @@
 | GET | `/filelancet/api/file/{id}/pdf/page` | `?index=0&width=800` | PNG 原始字节 + `image/png` | PDF 单页渲染：按前端实测页宽（夹在 120–1600 px）等比缩放；页码越界、加密、损坏都给可读 400 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd", "detail?" }] }` | 提取图片 EXIF 属性；XMP / ICC / MakerNote 这类大段字节附带 `detail` 展开树 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
+| GET | `/filelancet/api/file/{id}/image-preview` | — | 可直接渲染的图片字节流 | 图片预览 Tab：普通图片回原始字节；CR2 / CRW 返回内嵌 JPEG（`image/jpeg`），浏览器无法解码 RAW 容器时不再断链 |
 
 ### 文件生命周期
 
@@ -104,6 +105,8 @@
 | `registry.py` | 格式注册表：以结构种类（tree/list/bytes）描述各格式的分析与展示能力；`paged_builder` 表示按节点路径分页构建的惰性适配器；`signatures` 提供结构格式的文件头签名（扩展名与内容不符时不给结构能力）；图片族内容检测优先于扩展名 |
 | `adapters/jpeg.py` | JPEG → tree（惰性）：段/扫描 → 头部与压缩数据，EXIF 段复用 TIFF 适配器 |
 | `adapters/tiff.py` | TIFF/IFD → tree（惰性）：IFD、条目、Tag/Value 字节节点；被 JPEG 的 APP1 复用，也独立服务 `.tif/.tiff` |
+| `adapters/cr2.py` | CR2 → tree（惰性）：复用 TIFF 的 IFD 链与条目解析，补 `CR2 Header`（CR 版本标记 + RAW IFD 偏移）与 `CR2 Private IFD`（RAW 条带总量、内嵌 JPEG 缩略图/原图信息、图像尺寸等） |
+| `adapters/crw.py` | CRW → tree（惰性）：佳能 CIFF 容器（`II` + 头长度 + `HEAPCCDR`），堆区末尾目录 → 记录/子目录逐层展开；ImageInfo / ImageFormat / WhiteSample / ColorBalance / ShotInfo / ExposureInfo / FlashInfo 等记录按 ExifTool 定义拆成字段，内联值与堆区记录共用解析，内嵌 JPEG 预览、损坏/越界降级 |
 | `adapters/png.py` | PNG → tree（惰性）：签名 + 块表，IHDR 字段、PLTE 颜色项、连续 IDAT 聚合、tEXt/zTXt/iTXt 文本取值 |
 | `adapters/gif.py` | GIF → tree（惰性）：文件头、逻辑屏幕、全局/局部调色板、逐块图像与图像数据子块、扩展（含 NETSCAPE 循环次数） |
 | `adapters/bmp.py` | BMP → tree（惰性）：文件头、DIB 头（12/16/40/52/56/64/108/124 各版本字段）、位域掩码、调色板颜色项、像素数据（1/4/8/16/24/32 位与 RLE/位域压缩描述、BI_RGB 行对齐换算）；偏移越界、截断、非法头给可读降级 |
@@ -133,11 +136,13 @@ XML / HTML / CSS 在注册表里同样是 `list`（源文按行分页、编码�
 JSON 在注册表里仍是 `list`（源文按行分页、编码可切换），同时提供 `paged_builder`，
 因此前端会同时出现「源文」与「结构」两个标签页；结构结果本身 `kind=tree`。
 
-JPEG / TIFF / PNG / GIF / BMP / PSD 是二进制格式，注册表里是 `tree` + `paged_builder`
-（不被当作源文解码），只出现「结构 + 预览 + Hex」；各格式的 `signatures` 用于内容
-校验，`.jpg` 里装 PNG 时不会亮出结构标签页，而是回退到图片字节视图。图片族的
-内容检测优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，JPEG 内容命名成
-`.png` / `.gif` 时按 JPEG 解析，BMP（`BM`）与 PSD（`8BPS`）同理。
+JPEG / TIFF / CR2 / CRW / PNG / GIF / BMP / PSD 是二进制格式，注册表里是 `tree` +
+`paged_builder`（不被当作源文解码），只出现「结构 + 预览 + Hex」；各格式的
+`signatures` 用于内容校验，`.jpg` 里装 PNG 时不会亮出结构标签页，而是回退到图片
+字节视图。图片族的内容检测优先于扩展名：GIF 内容命名成 `.png` 时按 GIF 解析，
+JPEG 内容命名成 `.png` / `.gif` 时按 JPEG 解析，BMP（`BM`）与 PSD（`8BPS`）同理。
+CR2 与 TIFF 共用文件头：仅当扩展名是 `.cr2` 且内容检测为 TIFF / Canon CR2 时按
+CR2 解析，`.tif/.tiff` 仍走 TIFF；CRW 是独立的 CIFF 容器，不会被 TIFF / JPEG 认领。
 
 ZIP 是 `tree` + `paged_builder`，只出现「结构 + Hex」；EPUB 同样是 `tree` +
 `paged_builder`，另带 `epub_book_preview`，出现「预览 + 结构 + Hex」，默认停在预览。
@@ -229,7 +234,7 @@ App
 | `EpubPreview` | EPUB 书籍预览：按 OPF 阅读顺序逐章请求 `/epub/chapter`，正文排进「列宽=页宽、容器高=页高」的多列容器，靠断列分页——段落/标题/列表项/图片按不可分割单元整块留在同一页，单块超页时按行续排、大图等比缩到一页内；页宽/页高取内容框实测值（ResizeObserver + 图片解码 + 字体就绪后重新标定），一页一屏、无内部滚动条（内容框 `overflow: hidden` + 整块 `translateX(-页码×页宽)`）；正文排版由 `index.css` 的 `.epub-flow` 作用域样式接管（书内 `<style>`/`style`/`class` 已被后端剥离，字体沿用站点正文字体）；滚轮沿用 `useWheelPaging`（一次手势一页），本章末页继续翻即加载下一章第一页，翻上一页则停到上一章末页，首页/末页按章节表两端定位，翻页栏常驻显示「第 x / y 页 · 第 i / n 章 + 章节标题」；注入的 HTML 是后端白名单净化结果，图片经 `data-epub-path` 换成 `/epub/resource` 直链 |
 | `PdfPreview` | PDF 书籍预览：请求 `/pdf` 取书名与页数，按内容框实测宽度（×设备像素比，夹在 320–1600 px）请求 `/pdf/page`，图片 contain 居中、一页一屏、内容框 `overflow: hidden`，不产生内部滚动条与横向滚动；滚轮沿用 `useWheelPaging`（一次手势一页），翻页栏与 EPUB / Hex 同构（首页/上一页/下一页/末页 + 居中「第 x / y 页」），相邻页预取避免闪白；加载态与错误态共用同一张固定高度卡片，切换 Tab 与翻页都不改变卡片高度、不移动页面其他区域 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
-| `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
+| `ImageViewer` | 仅负责图片预览（自适应缩放），取 `/image-preview`（RAW 由后端取内嵌 JPEG）；结构展示交给 StructureView |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
 | `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按当前界面语言展示（英文用短词，保证 64px 类型列不被截断） |
 | `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
@@ -247,7 +252,7 @@ FileDropZone ──(file_id)──→ MainPage
   ├── /meta + /analysis 并行 ──→ FileMetaInfo / tab 组合 / EncodingSelector
   ├── list 结构 ──→ /text 首页 ──→ TextPreview；/stats 后台加载 ──→ FileMetaInfo
   ├── 选择编码 ──→ /text?encoding=xxx&start=1（只取首页）+ /stats 后台重算 ──→ TextPreview
-  ├── preview=image ──→ /exif ──→ FileProperties（XMP/ICC/MakerNote 的 detail 随之返回）；/raw ──→ ImageViewer
+  ├── preview=image ──→ /exif ──→ FileProperties（XMP/ICC/MakerNote 的 detail 随之返回）；/image-preview ──→ ImageViewer
   ├── preview=epub ──→ /epub（章节表）──→ /epub/chapter?index=n（逐章）──→ EpubPreview；图片 ──→ /epub/resource
   ├── preview=pdf ──→ /pdf（书名与页数）──→ /pdf/page?index=n&width=（逐页 PNG）──→ PdfPreview
   ├── structure_available ──→ /structure ──→ StructureView
@@ -270,7 +275,7 @@ Hex（bytes）              → 对所有文件常驻，固定最后作为兜底
 
 单 tab 时不渲染标签栏（如纯二进制文件直接显示 Hex）。
 JSON / XML / HTML / CSS：结构 + 源文 + Hex，默认停在结构。
-JPEG / TIFF / PNG / GIF / BMP / PSD：结构 + 预览 + Hex，默认停在结构。
+JPEG / TIFF / CR2 / CRW / PNG / GIF / BMP / PSD：结构 + 预览 + Hex，默认停在结构。
 ZIP：结构 + Hex，默认停在结构（压缩包不做文本解码）。
 EPUB：预览 + 结构 + Hex，默认停在预览（与 Markdown 的预览同样置首）。
 PDF：预览 + 结构 + Hex，默认停在预览（书籍类格式与 EPUB 同一规则）。
@@ -282,7 +287,9 @@ Markdown（无结构能力）：预览 + 源文 + Hex，默认仍为预览，保
 
 图片族（内容检测为 `image/*`）里内容优先于扩展名：PNG 内容命名 `.jpg` 时按
 `image`（bytes + 图片预览）处理，TIFF 内容命名 `.jpg` 时按 `tiff` 解析，
-BMP（`image/bmp`）与 PSD（`image/vnd.adobe.photoshop`）同理。
+BMP（`image/bmp`）与 PSD（`image/vnd.adobe.photoshop`）同理。CR2 内容是 TIFF
+变体（内容检测为 `image/x-canon-cr2` 或 `image/tiff`），只在扩展名 `.cr2` 时优先
+按 `cr2` 解析；`.tif/.tiff` 仍按 TIFF，两者互不误判。
 结构格式还有文件头签名兜底：`.jpg` 里是无法识别的乱码时 `structure_available=false`，
 不渲染结构标签页，直接回退 Hex。
 
@@ -983,6 +990,79 @@ CDR（adapters/cdr.py，与其它惰性适配器同一套 path/offset/limit/valu
   7. 前端类型列沿用「CDR / 头部 / 块 / 字段」等中文标签；本次未改前端。
 ```
 
+### 3.17 CR2 / CRW（佳能 RAW）惰性结构
+
+```
+CR2（adapters/cr2.py，TIFF 适配器的扩展，同一套 path/offset/limit/value 契约）:
+  1. 复用 tiff.context 校验字节序与魔数 42，再要求偏移 8 处为 CR + 主/次版本
+     （CR2 2.0），偏移 12 处读出 CR2 私有 IFD（RAW 数据）的绝对偏移；
+  2. 根层：CR2 Header（小端/大端、CR2 版本、IFD0 与 RAW IFD 位置）→
+     TIFF IFD 链（IFD0 / IFD1 …，含 Exif/GPS/Interop 子 IFD）→ CR2 私有 IFD；
+  3. IFD 链与条目、Tag/Value、条带/瓦片全部复用 tiff.iter_ifd_nodes /
+     tiff.iter_entries，CR2 只在摘要层补信息：RAW IFD 改名为「CR2 私有 IFD」，
+     描述里给出 RAW 条带字节总量与内嵌 JPEG 原图；其余 IFD 带内嵌 JPEG 缩略图
+     （0x0201/0x0202）时补长度说明，图像尺寸由 IFD 摘要给出；
+  4. RAW IFD 不在主链上时单独补一个「CR2 私有 IFD」节点，仍可逐层展开条目；
+     偏移 0x0 / 越界 / 头截断都只给可读说明或 truncated 节点；
+  5. 注册表：仅当扩展名 `.cr2` 且内容检测为 TIFF / Canon CR2 时按 CR2 解析，
+     `.tif/.tiff` 仍按 TIFF；扩展名与内容不符时签名校验关闭结构能力，回退 Hex。
+
+CRW（adapters/crw.py，CIFF 容器）:
+  1. 文件头 26 字节：`II` + 头长度 u32（26）+ `HEAPCCDR`（`HEAPJPGM` 视为
+     CIFF 的 JPEG 变体）；头长度不合理或签名不符抛 LazyStructureError；
+  2. 堆区末尾 4 字节给出根目录偏移（相对堆起点），目录为 2 字节条目数 +
+     每条 10 字节（标签 u16 / 长度 u32 / 偏移 u32，偏移相对堆起点）；
+  3. 标签位：0x8000 损坏条目、0x4000 值内联在目录条目里、类型位 0x28/0x30
+     且非内联为子目录；子目录本身也是「记录体 + 末尾目录」的堆块，可递归展开；
+  4. 层级：CRW Header（签名/头长度/根目录位置）→ 记录 / 子目录 →（子目录内）
+     记录；标签名、值类型、偏移与大小都在描述里给出中英两份，数据记录只给
+     字节区间，内嵌 JPEG（0x2007 / 0x2008）声明图片预览；
+  5. 防护：所有偏移夹在当前堆块内，越界/截断/损坏只产出可读说明或 truncated
+     节点；单层记录 ≤ 2000、嵌套深度 ≤ 8，探测预算沿用 lazy_common 的 80ms
+     单子项与 1.2s 单次请求；
+  6. 前端类型列补 CR2 / CRW 两个短标签（各 2 个字符），其余沿用「头部 / IFD /
+     条目 / 记录 / 目录 / 字段」。
+
+CRW 记录字段级解析（参照 ExifTool CanonRaw / Canon 标签定义）:
+  已知二进制记录不再只给 Hex，而是作为可展开的容器节点，逐项产出「字段」子节点
+  （类型列「字段」，名称与值均中英成对；值直接显示在结构树描述里）：
+
+  - 图像：0x1803 ImageFormat（FileFormat / TargetCompressionRatio）、
+    0x1810 ImageInfo（宽 / 高 / 像素宽高比 / 旋转 / 组件位深 / 色彩位深 /
+    ColorBW）、0x1817 FileNumber、0x1834 ModelID（常见 CRW 机型名映射）、
+    0x1814 MeasuredEV；
+  - 时间/名称：0x180E TimeStamp（UTC 时间 / 时区）、0x080A MakeModel、
+    0x0805/0x080B/0x080C/0x080D/0x0810/0x0815/0x0816/0x0817 等字符串记录；
+  - 曝光/闪光：0x102A CanonShotInfo（AutoISO / BaseISO / MeasuredEV /
+    TargetAperture / TargetExposureTime / ExposureCompensation / WhiteBalance /
+    FlashGuideNumber / FlashExposureComp，CanonEv 换算与 ExifTool 一致）、
+    0x1818 ExposureInfo（Compensation / ShutterSpeedValue / ApertureValue）、
+    0x1813 FlashInfo（GuideNumber / Threshold）、0x101C BaseISO、
+    0x100A/0x1010/0x1011 等枚举；
+  - 色彩/白平衡：0x1030 WhiteSample（采样宽高 / 边框 / 位深 / BlackLevels）、
+    0x10A9 ColorBalance（9 组 RGGB 白平衡系数 + 黑电平）、0x10AA MeasuredColor、
+    0x102C ColorInfo2（ExifTool 注释已明确的快门半按 / 拍摄耗时 / 自定义白平衡）、
+    0x10AE ColorTemperature、0x10B4 ColorSpace；
+  - 其他：0x1835 DecoderTable、0x10B5 RawJpgInfo、0x1028 CanonFlashInfo
+    （4 个厂商参数）、0x1804/0x1806/0x1807/0x180B/0x183B 等；
+  - 内联值与堆区记录走同一套解析：0x4000 内联值的 8 字节就是字段数据，
+    堆区记录按「堆起点 + 偏移」取记录体；字段只在完整落在记录区间内时生成，
+    截断/未知记录保留 Hex 并标注类型，不硬编造含义；
+  - 描述里的记录名、字段名、单位与枚举值均通过 `Catalog`/`Msg` 给出中英两份，
+    前端沿用「记录 / 字段 / 目录」等短类型标签。
+
+图片预览（CR2 / CRW）:
+  `image_preview=True` 只表示「有图片预览」，`ImageViewer` 不再直接取 `/raw`
+  （RAW 容器浏览器解不开，会显示断链图），而是取 `/file/{id}/image-preview`：
+
+  - CRW：递归目录记录，取 0x2007（原图）/ 0x2008（缩略图）中最大的完整 JPEG；
+  - CR2：扫描 IFD 链，取 0x0201/0x0202 内嵌 JPEG 或 Compression=6 的 JPEG 条带，
+    跳过 CR2 私有 IFD（其条带是无损 JPEG/原始传感器数据）；
+  - 候选统一经 `lazy_common.jpeg_bytes` 校验 SOI/EOI 与 SOF0/1/2 帧标记，按最后
+    一个 EOI 截掉尾部填充；找不到可用 JPEG 返回可读 400，不输出断链图；
+  - 普通图片（JPEG/PNG/GIF/BMP…）仍按原始字节流下发，行为不变。
+```
+
 ---
 
 ## 四、项目结构
@@ -1002,7 +1082,7 @@ FileLancetWeb/
 │   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
 │   │   │   ├── ImageViewer.tsx      # 图片预览
 │   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
-│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
+│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/CR2/CRW/PNG/GIF/BMP/PSD/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
 │   │   │   ├── NodeViewPanel.tsx    # 数据节点框（Hex / 预览 / 解压结构，布局高度稳定）
 │   │   │   ├── Pager.tsx            # 四键翻页栏（Hex / 节点框 / PDF / EPUB 共用）
 │   │   │   ├── HexDumpRows.tsx      # Hex 行渲染与占位行（Hex 视图 / 节点框共用）
@@ -1049,6 +1129,8 @@ FileLancetWeb/
 │   │   │   └── adapters/
 │   │   │       ├── jpeg.py         # JPEG 段/扫描惰性结构（含 EXIF 段）
 │   │   │       ├── tiff.py         # TIFF/IFD 惰性结构（也被 JPEG 的 APP1 复用）
+│   │   │       ├── cr2.py          # CR2 惰性结构（TIFF IFD 链 + CR2 Header / CR2 私有 IFD）
+│   │   │       ├── crw.py          # CRW 惰性结构（CIFF 目录/子目录/记录与堆区）
 │   │   │       ├── png.py          # PNG 块表惰性结构（IHDR/PLTE/IDAT 聚合/文本块）
 │   │   │       ├── gif.py          # GIF 块惰性结构（调色板/图像子块/扩展）
 │   │   │       ├── bmp.py          # BMP 惰性结构（文件头/DIB 头/掩码/调色板/像素数据）

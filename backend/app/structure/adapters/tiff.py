@@ -427,22 +427,9 @@ def _broken_ifd(
     }
 
 
-def iter_children(ctx: dict):
-    """枚举 TIFF 一层子项：Header + IFD 链（含子 IFD），全部夹在段边界内。"""
+def iter_ifd_nodes(ctx: dict):
+    """枚举 IFD 链（含子 IFD），不含文件头；CR2 适配器复用这一层。"""
     base, limit = ctx["base"], ctx["limit"]
-    little = ctx["little"]
-    header_end = min(base + 8, limit)
-    yield {
-        "type": "header",
-        "label": "TIFF Header",
-        "start": base,
-        "end": header_end,
-        "description": (
-            (_M("小端") if little else _M("大端"))
-            + _M(" · TIFF 6.0，IFD0 @ 0x{:X}", ctx["ifd0"])
-        ),
-        "value": ("hex", base, header_end),
-    }
 
     # 队列项：(名称, 位置, 是否主链上的下一页)
     queue: list[tuple[str, int, bool]] = [("IFD0", ctx["ifd0"], True)]
@@ -495,6 +482,25 @@ def iter_children(ctx: dict):
                 queue.append((f"IFD{page}", base + next_ifd, True))
             else:
                 queue.append((f"{name} (next)", base + next_ifd, False))
+
+
+def iter_children(ctx: dict):
+    """枚举 TIFF 一层子项：Header + IFD 链（含子 IFD），全部夹在段边界内。"""
+    base, limit = ctx["base"], ctx["limit"]
+    little = ctx["little"]
+    header_end = min(base + 8, limit)
+    yield {
+        "type": "header",
+        "label": "TIFF Header",
+        "start": base,
+        "end": header_end,
+        "description": (
+            (_M("小端") if little else _M("大端"))
+            + _M(" · TIFF 6.0，IFD0 @ 0x{:X}", ctx["ifd0"])
+        ),
+        "value": ("hex", base, header_end),
+    }
+    yield from iter_ifd_nodes(ctx)
 
 
 def iter_entries(ctx: dict, pos: int, count: int, ifd_label: str):

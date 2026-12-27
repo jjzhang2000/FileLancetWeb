@@ -14,7 +14,8 @@ export function ImageViewer({ fileId }: ImageViewerProps) {
   useEffect(() => {
     let url = "";
     setObjectUrl("");
-    fetch(`${API_BASE_URL}/file/${fileId}/raw`)
+    // RAW（CR2 / CRW）由后端取内嵌 JPEG；普通图片仍返回原始字节
+    fetch(`${API_BASE_URL}/file/${fileId}/image-preview`)
       .then(async (res) => {
         if (res.ok) {
           const blob = await res.blob();

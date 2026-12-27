@@ -58,6 +58,8 @@ export const en: Messages = {
   "tree.type.table": "Table",
   "tree.type.header": "Header",
   "tree.type.tiff": "TIFF",
+  "tree.type.cr2": "CR2",
+  "tree.type.crw": "CRW",
   "tree.type.ifd": "IFD",
   "tree.type.entry": "Entry",
   "tree.type.data": "Data",

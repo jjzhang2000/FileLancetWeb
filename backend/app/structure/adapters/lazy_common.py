@@ -494,6 +494,65 @@ def data_descriptor(
     }
 
 
+def _jpeg_has_frame(raw: bytes) -> bool:
+    """轻量校验 JPEG 标记链：SOI 之后、SOS 之前必须出现 SOF0/1/2（可解码）。
+
+    CR2 私有 IFD 的条带也可能以 SOI 开头并以 EOI 结尾，但那是无损 JPEG
+    （SOF3）或原始传感器数据，浏览器/Pillow 解不开；据此排除，避免把 RAW
+    条带当成预览图。
+    """
+    index = 2
+    frame = False
+    while index + 1 < len(raw):
+        if raw[index] != 0xFF:
+            return False
+        marker = raw[index + 1]
+        if marker == 0xFF:  # 填充字节
+            index += 1
+            continue
+        if marker == 0xD9:  # 还没到 SOS 就遇到 EOI
+            return False
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+            index += 2
+            continue
+        if index + 4 > len(raw):
+            return False
+        length = (raw[index + 2] << 8) | raw[index + 3]
+        if length < 2 or index + 2 + length > len(raw):
+            return False
+        if marker in (0xC0, 0xC1, 0xC2):  # baseline / extended / progressive
+            frame = True
+        if marker == 0xDA:  # SOS
+            return frame
+        index += 2 + length
+    return False
+
+
+def jpeg_bytes(
+    data, start: int, end: int, limit: int = 32 * 1024 * 1024
+) -> bytes | None:
+    """取区间内的完整 JPEG：校验 SOI/EOI 与帧标记，去掉 EOI 之后的填充字节。
+
+    RAW 容器（CR2 / CRW）的原图/缩略图记录偶有尾部填充，直接按记录长度下发
+    会把填充也塞进 ``<img>``；这里以最后一个 EOI 截断。没有 SOI/EOI、不是
+    可解码的 SOF0/1/2 JPEG、或区间超过 ``limit`` 时返回 None，调用方据此跳过
+    该候选，避免出现断链图片。
+    """
+    size = len(data)
+    start = max(0, start)
+    end = min(end, size)
+    if end - start < 4 or end - start > limit:
+        return None
+    raw = bytes(data[start:end])
+    if not raw.startswith(b"\xff\xd8"):
+        return None
+    eoi = raw.rfind(b"\xff\xd9")
+    if eoi < 2:
+        return None
+    raw = raw[:eoi + 2]
+    return raw if _jpeg_has_frame(raw) else None
+
+
 def field_descriptor(data, label: str, pos: int, length: int, text: str) -> dict:
     """头部字段节点：区间夹在文件内，值按需 hexdump。"""
     end = min(pos + length, len(data))

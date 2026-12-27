@@ -60,6 +60,8 @@ export const zh = {
   "tree.type.table": "表",
   "tree.type.header": "头部",
   "tree.type.tiff": "TIFF",
+  "tree.type.cr2": "CR2",
+  "tree.type.crw": "CRW",
   "tree.type.ifd": "IFD",
   "tree.type.entry": "条目",
   "tree.type.data": "数据",
