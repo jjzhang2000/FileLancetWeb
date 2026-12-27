@@ -59,12 +59,14 @@ class NodePreviewCapability(BaseModel):
     kind: str
     mime: str = ""
     note: str = ""
+    note_en: str = ""
 
 
 class NodeStructureCapability(BaseModel):
     """压缩条目解压后可用于结构分析的格式。"""
     format: str
     label: str
+    label_en: str = ""
     page_size: int = 100
 
 
@@ -78,6 +80,7 @@ class NodeInfo(BaseModel):
     preview: NodePreviewCapability | None = None
     structure: NodeStructureCapability | None = None
     note: str = ""
+    note_en: str = ""
 
 
 class NodeHexData(BaseModel):
@@ -98,6 +101,7 @@ class NodeTextPreview(BaseModel):
     text: str = ""
     truncated: bool = False
     note: str = ""
+    note_en: str = ""
 
 
 class EpubChapterRef(BaseModel):
@@ -114,6 +118,7 @@ class EpubOutline(BaseModel):
     chapter_count: int = 0
     declared_bytes: int = 0
     note: str = ""
+    note_en: str = ""
 
 
 class EpubChapter(BaseModel):
@@ -124,6 +129,7 @@ class EpubChapter(BaseModel):
     chapter_count: int = 0
     truncated: bool = False
     note: str = ""
+    note_en: str = ""
 
 
 class PdfOutline(BaseModel):
@@ -132,6 +138,7 @@ class PdfOutline(BaseModel):
     page_count: int = 0
     encrypted: bool = False
     note: str = ""
+    note_en: str = ""
 
 
 class TextStats(BaseModel):
@@ -159,7 +166,9 @@ class SearchResult(BaseModel):
 class ExifDetailNode(BaseModel):
     """大段字节属性展开后的一层节点：标签 + 值，可继续带子节点。"""
     label: str
+    label_en: str = ""
     value: str = ""
+    value_en: str = ""
     children: list["ExifDetailNode"] = []
 
 
@@ -167,6 +176,7 @@ class ExifDetail(BaseModel):
     """属性展开详情：XMP 树、ICC 头部 + tag 表、MakerNote 的 IFD。"""
     kind: str
     note: str = ""
+    note_en: str = ""
     nodes: list[ExifDetailNode] = []
 
 
@@ -174,6 +184,7 @@ class ExifEntry(BaseModel):
     tag_id: int
     tag_name: str
     value: str
+    value_en: str = ""
     ifd: str
     detail: ExifDetail | None = None
 

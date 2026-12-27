@@ -4,6 +4,7 @@ import type { FileStructure } from "@/types";
 import { LazyStructureTree } from "@/components/LazyStructureTree";
 import { PanelNotice } from "@/components/PanelNotice";
 import type { DataNodeTarget } from "@/types";
+import { useLocale } from "@/i18n";
 
 interface StructureViewProps {
   fileId: string;
@@ -20,6 +21,7 @@ export function StructureView({
 }: StructureViewProps) {
   const [structure, setStructure] = useState<FileStructure | null>(null);
   const [failed, setFailed] = useState(false);
+  const { t, pick } = useLocale();
 
   useEffect(() => {
     let cancelled = false;
@@ -51,18 +53,18 @@ export function StructureView({
   );
 
   if (failed) {
-    return <PanelNotice>无法解析文件结构</PanelNotice>;
+    return <PanelNotice>{t("structure.failed")}</PanelNotice>;
   }
 
   if (!structure) {
-    return <PanelNotice>正在解析结构...</PanelNotice>;
+    return <PanelNotice>{t("structure.loading")}</PanelNotice>;
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-panel p-2 text-xs font-mono">
       {structure.references.length > 0 && (
         <div className="mb-2 text-muted-foreground shrink-0">
-          规范定义：
+          {t("structure.references")}
           {structure.references.map((ref, i) => (
             <span key={ref.url}>
               {i > 0 && " | "}
@@ -72,7 +74,7 @@ export function StructureView({
                 rel="noopener noreferrer"
                 className="text-primary hover:underline"
               >
-                {ref.label}
+                {pick(ref.label, ref.label_en)}
               </a>
             </span>
           ))}

@@ -1,3 +1,5 @@
+import { useT } from "@/i18n";
+
 interface EncodingSelectorProps {
   detectedEncoding: string;
   currentEncoding: string;
@@ -23,6 +25,7 @@ export function EncodingSelector({
   currentEncoding,
   onEncodingChange,
 }: EncodingSelectorProps) {
+  const t = useT();
   // 检测结果可能是 ASCII 等未预置的编码，动态补入选项，避免下拉框显示错位
   const detected = detectedEncoding.toLowerCase();
   const options =
@@ -33,18 +36,18 @@ export function EncodingSelector({
   return (
     <div className="flex shrink-0 items-center gap-1.5 text-xs">
       <span className="hidden sm:inline whitespace-nowrap text-xs text-muted-foreground">
-        编码:
+        {t("encoding.label")}
       </span>
       <select
         className="min-w-0 max-w-[11rem] px-1.5 py-0.5 border border-border rounded-md bg-secondary text-xs"
         value={currentEncoding.toLowerCase()}
         onChange={(e) => onEncodingChange(e.target.value)}
-        title={`当前编码: ${currentEncoding.toLowerCase()}`}
+        title={t("encoding.current", currentEncoding.toLowerCase())}
       >
         {options.map((enc) => (
           <option key={enc} value={enc}>
             {enc}
-            {enc === detected ? " (检测)" : ""}
+            {enc === detected ? t("encoding.detected") : ""}
           </option>
         ))}
       </select>

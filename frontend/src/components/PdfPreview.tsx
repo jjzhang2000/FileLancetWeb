@@ -4,6 +4,7 @@ import { Pager } from "@/components/Pager";
 import { PreviewState } from "@/components/PreviewState";
 import { getPdfOutline, pdfPageURL } from "@/services/api";
 import type { PdfOutline } from "@/types";
+import { useLocale } from "@/i18n";
 
 interface PdfPreviewProps {
   fileId: string;
@@ -25,6 +26,7 @@ const MIN_RENDER_WIDTH = 320;
  * - 加密、损坏、页码越界都显示后端给出的可读说明，整页不报错。
  */
 export function PdfPreview({ fileId }: PdfPreviewProps) {
+  const { t, pick } = useLocale();
   const [outline, setOutline] = useState<PdfOutline | null>(null);
   const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -49,11 +51,13 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
         if (cancelled) return;
         setOutline(data);
         if (data.page_count <= 0) {
-          setError(data.note || "该 PDF 没有可显示的页面");
+          setError(pick(data.note, data.note_en) || t("pdf.noPages"));
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "页信息加载失败");
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : t("pdf.outlineFailed"));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -61,7 +65,7 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
     return () => {
       cancelled = true;
     };
-  }, [fileId]);
+  }, [fileId, t, pick]);
 
   // 内容框尺寸：窗口缩放、切 Tab、字体变化都重新标定（rAF 合并连续变化）
   useEffect(() => {
@@ -142,14 +146,14 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
   );
 
   const hint = loading
-    ? "读取页信息..."
-    : imageError || outline?.note || error || "";
+    ? t("pdf.readingOutline")
+    : imageError || pick(outline?.note ?? "", outline?.note_en) || error || "";
   const emptyMessage = error
     ? error
     : loading
-      ? "正在读取 PDF 页信息..."
+      ? t("pdf.readingPages")
       : !src
-        ? "正在测量内容框..."
+        ? t("pdf.measuring")
         : "";
 
   return (
@@ -168,7 +172,7 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
               <img
                 key={src}
                 src={src}
-                alt={`第 ${page + 1} 页`}
+                alt={t("pdf.pageAlt", page + 1)}
                 className="max-h-full max-w-full object-contain"
                 onLoad={() => {
                   setImageLoading(false);
@@ -176,14 +180,14 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
                 }}
                 onError={() => {
                   setImageLoading(false);
-                  setImageError(`第 ${page + 1} 页渲染失败`);
+                  setImageError(t("pdf.pageFailed", page + 1));
                 }}
               />
             </div>
           )}
           {src && !error && imageLoading && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-              正在渲染第 {page + 1} 页...
+              {t("pdf.rendering", page + 1)}
             </div>
           )}
         </div>
@@ -197,7 +201,7 @@ export function PdfPreview({ fileId }: PdfPreviewProps) {
         onLast={goLast}
         title={[outline?.title, hint].filter(Boolean).join(" · ")}
       >
-        {`第 ${pageCount > 0 ? page + 1 : 0} / ${pageCount} 页${
+        {`${t("pdf.position", pageCount > 0 ? page + 1 : 0, pageCount)}${
           outline?.title ? `　${outline.title}` : ""
         }${hint ? `　${hint}` : ""}`}
       </Pager>

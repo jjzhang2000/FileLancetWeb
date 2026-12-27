@@ -1,6 +1,7 @@
 import Markdown from "react-markdown";
 import type { Components } from "react-markdown";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 interface MarkdownPreviewProps {
   content: string;
@@ -88,10 +89,11 @@ export function MarkdownBody({ content, className }: { content: string; classNam
 }
 
 export function MarkdownPreview({ content }: MarkdownPreviewProps) {
+  const t = useT();
   if (!content) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground p-8">
-        暂无内容
+        {t("markdown.empty")}
       </div>
     );
   }

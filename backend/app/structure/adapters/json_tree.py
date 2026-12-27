@@ -1,4 +1,4 @@
-﻿"""JSON 结构适配器：按 JSON Pointer 惰性展开，不整文件解析。
+"""JSON 结构适配器：按 JSON Pointer 惰性展开，不整文件解析。
 
 大 JSON 不能在请求里整篇 ``json.loads``，也不能一次把整棵树传给前端。这里在
 mmap 上做字节级扫描：每次只定位目标节点并解析它的一层直接子项，子项只带名称/
@@ -14,6 +14,7 @@ import json
 import time
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters.lazy_common import (
     BOM,
@@ -33,6 +34,28 @@ from app.structure.model import (
     StructureReference,
     StructureResult,
 )
+
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "JSON 字符串未闭合": "Unterminated JSON string",
+    "JSON 意外结束": "Unexpected end of JSON",
+    "JSON 缺少键值分隔符": "JSON lacks the colon between key and value",
+    "JSON 存在无效值": "JSON contains an invalid value",
+    "JSON 结构不匹配": "JSON structure does not match",
+    "节点不是对象或数组": "Node is not an object or array",
+    "非法的节点路径": "Invalid node path",
+    "节点路径不存在": "Node path does not exist",
+    "文件为空，无法解析 JSON 结构": (
+        "File is empty; JSON structure cannot be parsed"
+    ),
+    "文件内容为空，无法解析 JSON 结构": (
+        "File content is empty; JSON structure cannot be parsed"
+    ),
+    "数值区间过大，无法一次性返回完整值": (
+        "Value range is too large to return in one response"
+    ),
+    "对象或数组没有内联值": "Objects and arrays have no inline value",
+})
 
 JSON_REFERENCES = (
     StructureReference(
@@ -89,7 +112,7 @@ def _scan_string(data, i: int) -> int:
     while True:
         q = data.find(b'"', j)
         if q == -1:
-            raise JsonStructureError("JSON 字符串未闭合")
+            raise JsonStructureError(_M("JSON 字符串未闭合"))
         # 统计引号前连续反斜杠数量：奇数说明该引号被转义
         backslashes = 0
         k = q - 1
@@ -116,7 +139,7 @@ def _skip_value(data, i: int, deadline: float | None = None) -> int:
                 raise _SkipTimeout
         if need_value:
             if i >= size:
-                raise JsonStructureError("JSON 意外结束")
+                raise JsonStructureError(_M("JSON 意外结束"))
             c = data[i]
             if c == 0x7B or c == 0x5B:  # { [
                 close = 0x7D if c == 0x7B else 0x5D
@@ -129,7 +152,7 @@ def _skip_value(data, i: int, deadline: float | None = None) -> int:
                 if close == 0x7D:  # 对象：先读键与冒号，再解析值
                     i = _skip_ws(data, _scan_string(data, i))
                     if i >= size or data[i] != 0x3A:
-                        raise JsonStructureError("JSON 缺少键值分隔符")
+                        raise JsonStructureError(_M("JSON 缺少键值分隔符"))
                     i += 1
                 need_value = True
                 continue
@@ -140,7 +163,7 @@ def _skip_value(data, i: int, deadline: float | None = None) -> int:
                 while i < size and data[i] not in b",]} \t\r\n":
                     i += 1
                 if i == start:
-                    raise JsonStructureError("JSON 存在无效值")
+                    raise JsonStructureError(_M("JSON 存在无效值"))
             need_value = False
             continue
 
@@ -148,14 +171,14 @@ def _skip_value(data, i: int, deadline: float | None = None) -> int:
         if not stack:
             return i
         if i >= size:
-            raise JsonStructureError("JSON 意外结束")
+            raise JsonStructureError(_M("JSON 意外结束"))
         c = data[i]
         if c == 0x2C:  # 逗号：对象还需要读下一个键
             i = _skip_ws(data, i + 1)
             if stack[-1] == 0x7D:
                 i = _skip_ws(data, _scan_string(data, i))
                 if i >= size or data[i] != 0x3A:
-                    raise JsonStructureError("JSON 缺少键值分隔符")
+                    raise JsonStructureError(_M("JSON 缺少键值分隔符"))
                 i += 1
             need_value = True
             continue
@@ -163,7 +186,7 @@ def _skip_value(data, i: int, deadline: float | None = None) -> int:
             i += 1
             stack.pop()
             continue
-        raise JsonStructureError("JSON 结构不匹配")
+        raise JsonStructureError(_M("JSON 结构不匹配"))
 
 
 class _ChildCursor:
@@ -173,7 +196,7 @@ class _ChildCursor:
         self.data = data
         self.open = data[start]
         if self.open not in (0x7B, 0x5B):
-            raise JsonStructureError("节点不是对象或数组")
+            raise JsonStructureError(_M("节点不是对象或数组"))
         self.close = 0x7D if self.open == 0x7B else 0x5D
         self.index = 0
         self.pos = _skip_ws(data, start + 1)
@@ -190,7 +213,7 @@ class _ChildCursor:
             key = _decode_string(bytes(data[key_start:pos]))
             pos = _skip_ws(data, pos)
             if pos >= len(data) or data[pos] != 0x3A:
-                raise JsonStructureError("JSON 缺少键值分隔符")
+                raise JsonStructureError(_M("JSON 缺少键值分隔符"))
             self.pos = _skip_ws(data, pos + 1)
         else:
             key = str(self.index)
@@ -271,7 +294,7 @@ def parse_pointer(pointer: str) -> list[str]:
     if not pointer:
         return []
     if not pointer.startswith("/"):
-        raise JsonStructureError("非法的节点路径")
+        raise JsonStructureError(_M("非法的节点路径"))
     return [
         token.replace("~1", "/").replace("~0", "~")
         for token in pointer[1:].split("/")
@@ -397,7 +420,7 @@ def build_result(
     """构建（或按路径展开）JSON 结构：每次只返回目标节点的一层子项。"""
     total_size = path.stat().st_size
     if total_size == 0:
-        raise JsonStructureError("文件为空，无法解析 JSON 结构")
+        raise JsonStructureError(_M("文件为空，无法解析 JSON 结构"))
 
     offset = max(0, offset)
     limit = min(max(1, limit), MAX_PAGE_SIZE)
@@ -406,7 +429,7 @@ def build_result(
     with bytes_view.mapped(path) as data:
         value_start = _root_offset(data, total_size)
         if value_start >= total_size:
-            raise JsonStructureError("文件内容为空，无法解析 JSON 结构")
+            raise JsonStructureError(_M("文件内容为空，无法解析 JSON 结构"))
 
         name = "JSON"
         is_root = True
@@ -425,7 +448,7 @@ def build_result(
                     break
                 cursor.advance()
             if matched is None:
-                raise JsonStructureError("节点路径不存在")
+                raise JsonStructureError(_M("节点路径不存在"))
             value_start = matched
             name = token
 
@@ -501,14 +524,14 @@ def build_result(
         if want_value:
             if value_type == "string":
                 if value_end is None:
-                    raise JsonStructureError("数值区间过大，无法一次性返回完整值")
+                    raise JsonStructureError(_M("数值区间过大，无法一次性返回完整值"))
                 value, value_truncated = _full_string_value(data, value_start, value_end)
             elif not is_container:
                 if value_end is None:
-                    raise JsonStructureError("数值区间过大，无法一次性返回完整值")
+                    raise JsonStructureError(_M("数值区间过大，无法一次性返回完整值"))
                 value = bytes(data[value_start:value_end]).decode("utf-8", "replace")
             else:
-                raise JsonStructureError("对象或数组没有内联值")
+                raise JsonStructureError(_M("对象或数组没有内联值"))
 
         root = StructureNode(
             kind=NodeKind.TREE,

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters import lazy_common, pdf
 from app.structure.adapters.lazy_common import (
@@ -42,9 +43,86 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "PRONOM fmt/558（Adobe Illustrator 9.0）": (
+        "PRONOM fmt/558 (Adobe Illustrator 9.0)"
+    ),
+    "AI 私有数据": "AI private data",
+    "仅在文件前 {} MB 内检索": "Searched only the first {} MB of the file",
+    "未找到 /AIPrivateData 标记": "/AIPrivateData marker not found",
+    "可能是未勾选「创建 PDF 兼容文件」的旧版本，或由其他程序转出的 PDF": (
+        "Possibly an older version saved without \"Create PDF Compatible File\", "
+        "or a PDF written by another program"
+    ),
+    "已定位至少 {} 处 /AIPrivateData 标记（首个偏移 {:,}）": (
+        "At least {} /AIPrivateData markers, first at offset {:,}"
+    ),
+    "已定位 {} 处 /AIPrivateData 标记（首个偏移 {:,}）": (
+        "{} /AIPrivateData markers, first at offset {:,}"
+    ),
+    "Illustrator 私有（PGF）数据，内容不公开，暂不解码": (
+        "Illustrator private (PGF) data; the format is undocumented, so it is not decoded"
+    ),
+    "文档信息": "Document info",
+    "trailer 没有 /Info，无法读取标题与生成程序": (
+        "Trailer has no /Info; title and producer are unavailable"
+    ),
+    "确认由 Illustrator 生成": "Produced by Illustrator",
+    "未在 /Creator 与 /Producer 里发现 Illustrator": (
+        "No Illustrator in /Creator or /Producer"
+    ),
+    "{} 个字段": "{} fields",
+    "PDF 兼容的 Illustrator 文件（%PDF 文件头）": (
+        "PDF-compatible Illustrator file (%PDF header)"
+    ),
+    "文件头": "Header",
+    "注释": "Comment",
+    "DSC 注释": "DSC comments",
+    "没有可读的 DSC 头注释": "No readable DSC header comments",
+    "{} 条头注释（%%Creator · %%BoundingBox · %%Pages …）": (
+        "{} header comments (%%Creator · %%BoundingBox · %%Pages …)"
+    ),
+    " · 超过 {} 条，已截断": " · More than {} comments, truncated",
+    "页面标记": "Page marks",
+    "没有找到 %%Page 标记（可能是单页结构）": (
+        "No %%Page marker found (possibly a single-page document)"
+    ),
+    "{} 个 %%Page 标记": "{} %%Page markers",
+    "按文档顺序排列": "In document order",
+    "仅扫描文件前 4 MB，可能有遗漏": (
+        "Only the first 4 MB was scanned; entries may be missing"
+    ),
+    "PostScript 数据": "PostScript data",
+    "没有可读的正文数据": "No readable body data",
+    "PostScript 指令（按需预览 / Hex）": (
+        "PostScript instructions (preview / hex on demand)"
+    ),
+    "文件尾": "End of file",
+    "未找到 %%EOF（文件可能被截断）": "%%EOF not found (file may be truncated)",
+    "%%EOF 位于 {:,}": "%%EOF at {:,}",
+    "PostScript 版 Illustrator 文件": "PostScript Illustrator file",
+    "不是有效的 Illustrator 文件（文件头既不是 %PDF 也不是 PostScript）": (
+        "Not a valid Illustrator file (header is neither %PDF nor PostScript)"
+    ),
+    "PDF 兼容 · {}": "PDF-compatible · {}",
+    "共 {:,} 页": "{:,} pages in total",
+    "AI 私有数据与 PDF 结构按需展开": (
+        "AI private data and PDF structure expand on demand"
+    ),
+    "PostScript 版": "PostScript version",
+    "{} 页": "{} pages",
+    "声明 {} 页": "{} pages declared",
+    "DSC 注释与 PostScript 数据按需展开": (
+        "DSC comments and PostScript data expand on demand"
+    ),
+    "文件为空，无法解析 AI 结构": "File is empty; AI structure cannot be parsed",
+})
+
 AI_REFERENCES = (
     StructureReference(
         label="PRONOM fmt/558（Adobe Illustrator 9.0）",
+        label_en="PRONOM fmt/558 (Adobe Illustrator 9.0)",
         url="https://pronom.nationalarchives.gov.uk/fmt/558",
     ),
     *pdf.PDF_REFERENCES,
@@ -129,34 +207,36 @@ def _private_descriptor(ctx: dict) -> dict:
     """AI 私有数据：只给标记位置与可读说明，内容不公开也无需解码。"""
     hits, clipped = _marker_hits(ctx)
     scope = (
-        f"仅在文件前 {MARKER_SCAN_BYTES // (1024 * 1024)} MB 内检索"
+        _M("仅在文件前 {} MB 内检索", MARKER_SCAN_BYTES // (1024 * 1024))
         if clipped
         else ""
     )
     if not hits:
         return _leaf(
             "ai-private",
-            "AI 私有数据",
+            _M("AI 私有数据"),
             _join(
-                "未找到 /AIPrivateData 标记",
-                "可能是未勾选「创建 PDF 兼容文件」的旧版本，或由其他程序转出的 PDF",
+                _M("未找到 /AIPrivateData 标记"),
+                _M(
+                    "可能是未勾选「创建 PDF 兼容文件」的旧版本，或由其他程序转出的 PDF"
+                ),
                 scope,
             ),
         )
     first = hits[0][0]
-    count = (
-        f"至少 {len(hits)} 处"
+    located = (
+        _M("已定位至少 {} 处 /AIPrivateData 标记（首个偏移 {:,}）", len(hits), first)
         if len(hits) >= MAX_AI_MARKERS
-        else f"{len(hits)} 处"
+        else _M("已定位 {} 处 /AIPrivateData 标记（首个偏移 {:,}）", len(hits), first)
     )
     return {
         "type": "ai-private",
-        "label": "AI 私有数据",
+        "label": _M("AI 私有数据"),
         "start": first,
         "end": first,
         "description": _join(
-            f"已定位 {count} /AIPrivateData 标记（首个偏移 {first:,}）",
-            "Illustrator 私有（PGF）数据，内容不公开，暂不解码",
+            located,
+            _M("Illustrator 私有（PGF）数据，内容不公开，暂不解码"),
             scope,
         ),
     }
@@ -177,7 +257,9 @@ def _info_descriptor(ctx: dict) -> dict:
     info = doc.value(doc.trailer.get("Info"))
     if not isinstance(info, dict) or not info:
         return _leaf(
-            "metadata", "文档信息", "trailer 没有 /Info，无法读取标题与生成程序"
+            "metadata",
+            _M("文档信息"),
+            _M("trailer 没有 /Info，无法读取标题与生成程序"),
         )
     fields = pdf._dict_descriptors(doc, info, MAX_INFO_FIELDS)
     creator = _info_text(doc.value(info.get("Creator")))
@@ -185,14 +267,16 @@ def _info_descriptor(ctx: dict) -> dict:
     illustrator = "Illustrator" in creator or "Illustrator" in producer
     return {
         "type": "metadata",
-        "label": "文档信息",
+        "label": _M("文档信息"),
         "start": 0,
         "end": 0,
         "description": _join(
             f"/Creator {creator}" if creator else "",
             f"/Producer {producer}" if producer else "",
-            "确认由 Illustrator 生成" if illustrator else "未在 /Creator 与 /Producer 里发现 Illustrator",
-            f"{len(fields)} 个字段",
+            _M("确认由 Illustrator 生成")
+            if illustrator
+            else _M("未在 /Creator 与 /Producer 里发现 Illustrator"),
+            _M("{} 个字段", len(fields)),
         ),
         "container": bool(fields),
         "has_children": bool(fields),
@@ -211,7 +295,9 @@ def _pdf_signature_descriptor(ctx: dict) -> dict:
         "label": "Signature",
         "start": 0,
         "end": min(8, ctx["size"]),
-        "description": _join(header, "PDF 兼容的 Illustrator 文件（%PDF 文件头）"),
+        "description": _join(
+            header, _M("PDF 兼容的 Illustrator 文件（%PDF 文件头）")
+        ),
     }
 
 
@@ -270,13 +356,19 @@ def _dsc_lines(ctx: dict) -> tuple[list[tuple[int, int, str]], bool]:
 def _dsc_comment_descriptor(offset: int, length: int, text: str) -> dict:
     """一条 DSC 注释：标签取冒号前的关键字，值取整行（截断到 200 字符）。"""
     key = text.partition(":")[0]
-    label = "文件头" if text.startswith("%!") else (key.strip().lstrip("%") or "注释")
+    name = key.strip().lstrip("%")
+    if text.startswith("%!"):
+        label = _M("文件头")
+    elif name:
+        label = name[:40]
+    else:
+        label = _M("注释")
     description = " ".join(text.split())
     if len(description) > 200:
         description = description[:200] + "…"
     return {
         "type": "dsc-comment",
-        "label": label[:40],
+        "label": label,
         "start": offset,
         "end": offset + length,
         "description": description,
@@ -286,16 +378,18 @@ def _dsc_comment_descriptor(offset: int, length: int, text: str) -> dict:
 def _dsc_descriptor(ctx: dict) -> dict:
     lines, cut = _dsc_lines(ctx)
     if not lines:
-        return _leaf("dsc", "DSC 注释", "没有可读的 DSC 头注释")
+        return _leaf("dsc", _M("DSC 注释"), _M("没有可读的 DSC 头注释"))
     items = [_dsc_comment_descriptor(*line) for line in lines]
     start = lines[0][0]
     last_offset, last_length, _text = lines[-1]
-    description = f"{len(items)} 条头注释（%%Creator · %%BoundingBox · %%Pages …）"
+    description = _M(
+        "{} 条头注释（%%Creator · %%BoundingBox · %%Pages …）", len(items)
+    )
     if cut:
-        description += f" · 超过 {MAX_DSC_COMMENTS} 条，已截断"
+        description = description + _M(" · 超过 {} 条，已截断", MAX_DSC_COMMENTS)
     return {
         "type": "dsc",
-        "label": "DSC 注释",
+        "label": _M("DSC 注释"),
         "start": start,
         "end": last_offset + last_length,
         "description": description,
@@ -348,15 +442,21 @@ def _ps_page_descriptor(index: int, offset: int, end: int, text: str) -> dict:
 def _ps_pages_descriptor(ctx: dict) -> dict:
     hits, clipped = _page_hits(ctx)
     if not hits:
-        return _leaf("ps-pages", "页面标记", "没有找到 %%Page 标记（可能是单页结构）")
+        return _leaf(
+            "ps-pages",
+            _M("页面标记"),
+            _M("没有找到 %%Page 标记（可能是单页结构）"),
+        )
     return {
         "type": "ps-pages",
-        "label": "页面标记",
+        "label": _M("页面标记"),
         "start": hits[0][0],
         "end": hits[-1][1],
         "description": _join(
-            f"{len(hits)} 个 %%Page 标记",
-            "按文档顺序排列" if not clipped else "仅扫描文件前 4 MB，可能有遗漏",
+            _M("{} 个 %%Page 标记", len(hits)),
+            _M("按文档顺序排列")
+            if not clipped
+            else _M("仅扫描文件前 4 MB，可能有遗漏"),
         ),
         "container": True,
         "has_children": True,
@@ -378,16 +478,19 @@ def _body_descriptor(ctx: dict) -> dict:
     start = _body_start(ctx)
     end = ctx["size"]
     if start >= end:
-        return _leaf("data", "PostScript 数据", "没有可读的正文数据")
-    return _data_descriptor(
-        "PostScript 数据",
+        return _leaf("data", _M("PostScript 数据"), _M("没有可读的正文数据"))
+    node = _data_descriptor(
+        _M("PostScript 数据"),
         start,
         end,
-        "PostScript 指令（按需预览 / Hex）",
+        _M("PostScript 指令（按需预览 / Hex）"),
         "data",
         preview="text",
         mime="application/postscript",
     )
+    # tree_data 会随 extra 原样序列化，只放纯文本；双语由节点 label 承担
+    node["data"]["name"] = str(node["label"])
+    return node
 
 
 def _ps_eof_descriptor(ctx: dict) -> dict:
@@ -396,10 +499,14 @@ def _ps_eof_descriptor(ctx: dict) -> dict:
     tail = bytes(data[size - window: size])
     index = tail.rfind(b"%%EOF")
     if index < 0:
-        return _leaf("eof", "文件尾", "未找到 %%EOF（文件可能被截断）")
+        return _leaf("eof", _M("文件尾"), _M("未找到 %%EOF（文件可能被截断）"))
     offset = size - window + index
     return _leaf(
-        "eof", "文件尾", f"%%EOF 位于 {offset:,}", offset, min(offset + 5, size)
+        "eof",
+        _M("文件尾"),
+        _M("%%EOF 位于 {:,}", offset),
+        offset,
+        min(offset + 5, size),
     )
 
 
@@ -410,7 +517,7 @@ def _ps_signature_descriptor(ctx: dict) -> dict:
         "label": "Signature",
         "start": 0,
         "end": min(16, ctx["size"]),
-        "description": _join(header, "PostScript 版 Illustrator 文件"),
+        "description": _join(header, _M("PostScript 版 Illustrator 文件")),
     }
 
 
@@ -452,7 +559,7 @@ def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     kind = _container_kind(data, size)
     if kind is None:
         raise AiStructureError(
-            "不是有效的 Illustrator 文件（文件头既不是 %PDF 也不是 PostScript）"
+            _M("不是有效的 Illustrator 文件（文件头既不是 %PDF 也不是 PostScript）")
         )
     ctx = {"data": data, "size": size, "deadline": deadline, "kind": kind}
     if kind == "pdf":
@@ -470,9 +577,9 @@ def _pdf_root_descriptor(ctx: dict, size: int) -> dict:
         "start": 0,
         "end": size,
         "description": _join(
-            f"PDF 兼容 · {header}",
-            f"共 {pages:,} 页" if pages else "",
-            "AI 私有数据与 PDF 结构按需展开",
+            _M("PDF 兼容 · {}", header),
+            _M("共 {:,} 页", pages) if pages else "",
+            _M("AI 私有数据与 PDF 结构按需展开"),
         ),
         "container": True,
         "has_children": True,
@@ -489,8 +596,10 @@ def _ps_root_descriptor(ctx: dict, size: int) -> dict:
         elif text.startswith("%%Pages:"):
             declared_pages = text.partition(":")[2].strip()
     hits, _clipped = _page_hits(ctx)
-    page_text = f"{len(hits)} 页" if hits else (
-        f"声明 {declared_pages} 页" if declared_pages else ""
+    page_text = (
+        _M("{} 页", len(hits))
+        if hits
+        else (_M("声明 {} 页", declared_pages) if declared_pages else "")
     )
     return {
         "type": "ai",
@@ -498,7 +607,10 @@ def _ps_root_descriptor(ctx: dict, size: int) -> dict:
         "start": 0,
         "end": size,
         "description": _join(
-            "PostScript 版", creator, page_text, "DSC 注释与 PostScript 数据按需展开"
+            _M("PostScript 版"),
+            creator,
+            page_text,
+            _M("DSC 注释与 PostScript 数据按需展开"),
         ),
         "container": True,
         "has_children": True,
@@ -528,7 +640,7 @@ def build_result(
         error_cls=AiStructureError,
         format="ai",
         references=AI_REFERENCES,
-        empty_message="文件为空，无法解析 AI 结构",
+        empty_message=_M("文件为空，无法解析 AI 结构"),
         ctx_factory=_context,
         children=_children,
         root_factory=_root_descriptor,

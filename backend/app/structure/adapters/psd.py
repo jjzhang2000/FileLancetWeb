@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -44,9 +45,225 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "Photoshop 文件格式规范": "Photoshop file format specification",
+    "位图": "Bitmap",
+    "灰度": "Grayscale",
+    "索引色": "Indexed color",
+    "多通道": "Multichannel",
+    "双色调": "Duotone",
+    "灰度 16 位": "Grayscale 16-bit",
+    "模式 {}": "Mode {}",
+    "{} 位": "{} bit",
+    "{} 通道": "{} channels",
+    "透明通道": "Transparency",
+    "用户蒙版": "User mask",
+    "真实用户蒙版": "Real user mask",
+    "红 / 青": "Red / Cyan",
+    "绿 / 洋红": "Green / Magenta",
+    "蓝 / 黄": "Blue / Yellow",
+    "黑 / Alpha": "Black / Alpha",
+    "未知通道": "Unknown channel",
+    "通道 {}": "Channel {}",
+    "正常": "Normal",
+    "溶解": "Dissolve",
+    "变暗": "Darken",
+    "正片叠底": "Multiply",
+    "颜色加深": "Color burn",
+    "线性加深": "Linear burn",
+    "深色": "Darker color",
+    "变亮": "Lighten",
+    "滤色": "Screen",
+    "颜色减淡": "Color dodge",
+    "线性减淡": "Linear dodge",
+    "浅色": "Lighter color",
+    "叠加": "Overlay",
+    "柔光": "Soft light",
+    "强光": "Hard light",
+    "亮光": "Vivid light",
+    "线性光": "Linear light",
+    "点光": "Pin light",
+    "实色混合": "Hard mix",
+    "差值": "Difference",
+    "排除": "Exclusion",
+    "减去": "Subtract",
+    "划分": "Divide",
+    "色相": "Hue",
+    "饱和度": "Saturation",
+    "颜色": "Color",
+    "明度": "Luminosity",
+    "穿透": "Pass through",
+    " · 不透明度 {}%": " · opacity {}%",
+    "不透明度 {}%": "opacity {}%",
+    "剪贴图层": "Clipping layer",
+    " · 剪贴图层": " · clipping layer",
+    "原始数据": "Raw data",
+    "RLE 压缩": "RLE compressed",
+    "ZIP 压缩（无预测）": "ZIP compressed (no prediction)",
+    "ZIP 压缩（带预测）": "ZIP compressed (with prediction)",
+    "压缩方式 {}": "Compression {}",
+    "未知资源": "Unknown resource",
+    "Photoshop 2.0 图像信息（旧版）": "Photoshop 2.0 image info (obsolete)",
+    "Mac 打印管理信息": "Mac print manager info",
+    "Mac 页面格式": "Mac page format",
+    "分辨率信息": "Resolution info",
+    "Alpha 通道名称": "Alpha channel names",
+    "显示信息": "Display info",
+    "标题 / 说明": "Caption / description",
+    "背景色": "Background color",
+    "打印标志": "Print flags",
+    "打印标志信息": "Print flags info",
+    "打印缩放": "Print scale",
+    "像素纵横比": "Pixel aspect ratio",
+    "网格与参考线": "Grid and guides",
+    "缩略图（旧版）": "Thumbnail (obsolete)",
+    "版权标志": "Copyright flag",
+    "缩略图": "Thumbnail",
+    "全局光源角度": "Global angle",
+    "ICC 色彩配置文件": "ICC color profile",
+    "Photoshop 5.0 图像信息": "Photoshop 5.0 image info",
+    "IPTC-NAA 记录": "IPTC-NAA record",
+    "JPEG 缩略图（旧版）": "JPEG thumbnail (obsolete)",
+    "版权标志（旧版）": "Copyright flag (obsolete)",
+    "联系人信息": "Contact info",
+    "轮廓线信息": "Outline info",
+    "URL 列表（旧版）": "URL list (obsolete)",
+    "缩略图（Photoshop 4.0）": "Thumbnail (Photoshop 4.0)",
+    "全局光源角度信息": "Global angle info",
+    "ICC 配置文件（未嵌入）": "ICC profile (not embedded)",
+    "ICC 未标记配置文件": "ICC untagged profile",
+    "工作色彩空间": "Working color space",
+    "Unicode Alpha 通道名称": "Unicode alpha channel names",
+    "分辨率信息（16/32 位）": "Resolution info (16/32-bit)",
+    "图层组 ID 种子": "Layer group ID seed",
+    "全局光源高度": "Global altitude",
+    "切片信息": "Slices",
+    "URL 列表": "URL list",
+    "版本信息": "Version info",
+    "缩略图（新版）": "Thumbnail (new)",
+    "Alpha 标识符": "Alpha identifiers",
+    "XMP 元数据": "XMP metadata",
+    "图层选择 ID": "Layer selection IDs",
+    "版权说明": "Copyright info",
+    "像素纵横比（新版）": "Pixel aspect ratio (new)",
+    "图层组信息": "Layer group info",
+    "图层组开关": "Layer group toggle",
+    "色彩采样资源": "Color sampler resource",
+    "测量比例": "Measurement scale",
+    "时间轴信息": "Timeline info",
+    "切片信息（新版）": "Slices (new)",
+    "路径选择状态": "Path selection state",
+    "路径记录": "Path records",
+    "剪贴路径名称": "Clipping path name",
+    "剪贴路径名称（Unicode）": "Clipping path name (Unicode)",
+    "原始文档名称": "Original document name",
+    "图层名称（Unicode）": "Layer name (Unicode)",
+    "图层 ID": "Layer ID",
+    "分节分隔符（图层组）": "Section divider (layer group)",
+    "图层颜色": "Layer color",
+    "图层版本": "Layer version",
+    "图层名称（旧版）": "Layer name (obsolete)",
+    "文字引擎数据": "Text engine data",
+    "文字图层数据": "Type layer data",
+    "智能对象（放置）": "Smart object (placed)",
+    "智能对象（旧版）": "Smart object (obsolete)",
+    "图层矢量蒙版": "Layer vector mask",
+    "图层矢量蒙版（存储）": "Layer vector mask (stored)",
+    "效果参考点": "Effects reference point",
+    "图层效果": "Layer effects",
+    "图层效果（新版）": "Layer effects (new)",
+    "路径数据": "Path data",
+    "元数据块": "Metadata block",
+    "图层蒙版（16 位）": "Layer mask (16-bit)",
+    "附加信息 {}": "Additional info {}",
+    "8BPS · Photoshop 文档": "8BPS · Photoshop document",
+    "2（PSB 大文件）· 上限 300000 px / 30000 图层": (
+        "2 (PSB large document) · up to 300000 px / 30000 layers"
+    ),
+    "1（PSD）· 上限 30000 px / 8000 图层": (
+        "1 (PSD) · up to 30000 px / 8000 layers"
+    ),
+    "{}（未知版本）": "{} (unknown version)",
+    "6 B 保留区（应为 0）": "6 B reserved (should be 0)",
+    "通道数": "Channels",
+    "高度": "Height",
+    "宽度": "Width",
+    "位深": "Bit depth",
+    "颜色模式": "Color mode",
+    "文件头被截断（只有 {} B，应为 26 B）": (
+        "File header is truncated ({} B, expected 26 B)"
+    ),
+    "颜色模式数据": "Color mode data",
+    "图像资源": "Image resources",
+    "图层与蒙版信息": "Layer and mask information",
+    "长度字段被截断": " length field is truncated",
+    "声明 {:,} B，超出文件末尾": " declares {:,} B, past end of file",
+    "声明 {:,} B，超出段尾（已截断）": (
+        "Declares {:,} B, past the section end (truncated)"
+    ),
+    "{:,} B · 索引色调色板": "{:,} B · indexed-color palette",
+    "无颜色模式数据": "No color mode data",
+    "{} 个资源，共 {:,} B": "{} resources, {:,} B total",
+    "至少 {} 个资源，共 {:,} B（未扫描完）": (
+        "At least {} resources, {:,} B total (scan incomplete)"
+    ),
+    "无图像资源": "No image resources",
+    "无图层与蒙版信息": "No layer and mask information",
+    "（": " (",
+    "）": ")",
+    "26 B · PSD 文件头": "26 B · PSD file header",
+    "未命名图层": "Unnamed layer",
+    "图层 {}": "Layer {}",
+    "边界": "Bounds",
+    "混合模式": "Blend mode",
+    "记录被截断": "Record is truncated",
+    "图层计数": "Layer count",
+    "图层计数被截断": "Layer count is truncated",
+    "{} 个图层": "{} layers",
+    "图层记录无法解析（{} 个图层，已截断）": (
+        "Layer records cannot be parsed ({} layers, truncated)"
+    ),
+    "剩余图层": "Remaining layers",
+    "仅解析 {} / {} 个图层记录（已截断）": (
+        "Only {} / {} layer records parsed (truncated)"
+    ),
+    "颜色 {}": "Color {}",
+    "颜色模式数据 · 模式 {}": "Color mode data · mode {}",
+    "剩余资源": "Remaining resources",
+    "资源块无法继续解析或超过扫描上限（已截断）": (
+        "Resource blocks cannot be parsed further or exceeded the scan limit "
+        "(truncated)"
+    ),
+    "图层与蒙版信息被截断": "Layer and mask information is truncated",
+    "无图层信息": "No layer information",
+    "（图层信息被截断）": " (layer info truncated)",
+    "全局图层蒙版信息": "Global layer mask info",
+    "（已截断）": " (truncated)",
+    "剩余蒙版信息": "Remaining mask info",
+    "全局蒙版信息越界（已截断）": "Global mask info overruns the section (truncated)",
+    "剩余附加信息": "Remaining additional info",
+    "附加信息过多，已停止解析（截断）": (
+        "Too many additional blocks; parsing stopped (truncated)"
+    ),
+    "压缩方式字段被截断": "Compression field is truncated",
+    "行字节数表": "Row byte counts",
+    "扫描行数据": "Scanline data",
+    "{} 通道 × {:,} 行 × {} B": "{} channels × {:,} rows × {} B",
+    "RLE 压缩后的扫描行": "RLE-compressed scanlines",
+    "（行字节数表被截断）": " (row byte count table truncated)",
+    "通道数据越界（已截断）": "Channel data overruns (truncated)",
+    "按需展开": "Expand on demand",
+    "不是有效的 PSD 文件（文件签名不是 8BPS）": (
+        "Not a valid PSD file (signature is not 8BPS)"
+    ),
+    "文件为空，无法解析 PSD 结构": "File is empty; PSD structure cannot be parsed",
+})
+
 PSD_REFERENCES = (
     StructureReference(
         label="Photoshop 文件格式规范",
+        label_en="Photoshop file format specification",
         url="https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/",
     ),
 )
@@ -64,148 +281,148 @@ _ROOT_TYPE = "psd"
 _ROOT_LABEL = "PSD"
 
 # 颜色模式
-_COLOR_MODES: dict[int, str] = {
-    0: "位图",
-    1: "灰度",
-    2: "索引色",
+_COLOR_MODES: dict[int, object] = {
+    0: _M("位图"),
+    1: _M("灰度"),
+    2: _M("索引色"),
     3: "RGB",
     4: "CMYK",
-    5: "多通道",
-    7: "双色调",
+    5: _M("多通道"),
+    7: _M("双色调"),
     8: "Lab",
-    9: "灰度 16 位",
+    9: _M("灰度 16 位"),
 }
 
 # 通道 ID
-_CHANNEL_IDS: dict[int, str] = {
-    -1: "透明通道",
-    -2: "用户蒙版",
-    -3: "真实用户蒙版",
-    0: "红 / 青",
-    1: "绿 / 洋红",
-    2: "蓝 / 黄",
-    3: "黑 / Alpha",
+_CHANNEL_IDS: dict[int, object] = {
+    -1: _M("透明通道"),
+    -2: _M("用户蒙版"),
+    -3: _M("真实用户蒙版"),
+    0: _M("红 / 青"),
+    1: _M("绿 / 洋红"),
+    2: _M("蓝 / 黄"),
+    3: _M("黑 / Alpha"),
 }
 
 # 混合模式键
-_BLEND_KEYS: dict[bytes, str] = {
-    b"norm": "正常",
-    b"diss": "溶解",
-    b"dark": "变暗",
-    b"mul ": "正片叠底",
-    b"idiv": "颜色加深",
-    b"lbrn": "线性加深",
-    b"dkCl": "深色",
-    b"lite": "变亮",
-    b"scrn": "滤色",
-    b"div ": "颜色减淡",
-    b"lddg": "线性减淡",
-    b"lgCl": "浅色",
-    b"over": "叠加",
-    b"sLit": "柔光",
-    b"hLit": "强光",
-    b"vLit": "亮光",
-    b"lLit": "线性光",
-    b"pLit": "点光",
-    b"hMix": "实色混合",
-    b"diff": "差值",
-    b"smud": "排除",
-    b"fsub": "减去",
-    b"fdiv": "划分",
-    b"hue ": "色相",
-    b"sat ": "饱和度",
-    b"colr": "颜色",
-    b"lum ": "明度",
-    b"pass": "穿透",
+_BLEND_KEYS: dict[bytes, object] = {
+    b"norm": _M("正常"),
+    b"diss": _M("溶解"),
+    b"dark": _M("变暗"),
+    b"mul ": _M("正片叠底"),
+    b"idiv": _M("颜色加深"),
+    b"lbrn": _M("线性加深"),
+    b"dkCl": _M("深色"),
+    b"lite": _M("变亮"),
+    b"scrn": _M("滤色"),
+    b"div ": _M("颜色减淡"),
+    b"lddg": _M("线性减淡"),
+    b"lgCl": _M("浅色"),
+    b"over": _M("叠加"),
+    b"sLit": _M("柔光"),
+    b"hLit": _M("强光"),
+    b"vLit": _M("亮光"),
+    b"lLit": _M("线性光"),
+    b"pLit": _M("点光"),
+    b"hMix": _M("实色混合"),
+    b"diff": _M("差值"),
+    b"smud": _M("排除"),
+    b"fsub": _M("减去"),
+    b"fdiv": _M("划分"),
+    b"hue ": _M("色相"),
+    b"sat ": _M("饱和度"),
+    b"colr": _M("颜色"),
+    b"lum ": _M("明度"),
+    b"pass": _M("穿透"),
 }
 
 # 图像数据压缩方式
-_COMPRESSIONS: dict[int, str] = {
-    0: "原始数据",
-    1: "RLE 压缩",
-    2: "ZIP 压缩（无预测）",
-    3: "ZIP 压缩（带预测）",
+_COMPRESSIONS: dict[int, object] = {
+    0: _M("原始数据"),
+    1: _M("RLE 压缩"),
+    2: _M("ZIP 压缩（无预测）"),
+    3: _M("ZIP 压缩（带预测）"),
 }
 
 # 图像资源 ID → 中文说明（覆盖常见资源；未列出的按十六进制原样给出）
-_RESOURCE_IDS: dict[int, str] = {
-    1000: "Photoshop 2.0 图像信息（旧版）",
-    1001: "Mac 打印管理信息",
-    1002: "Mac 页面格式",
-    1005: "分辨率信息",
-    1006: "Alpha 通道名称",
-    1007: "显示信息",
-    1008: "标题 / 说明",
-    1009: "背景色",
-    1010: "打印标志",
-    1011: "打印标志信息",
-    1012: "打印缩放",
-    1013: "像素纵横比",
-    1014: "网格与参考线",
-    1015: "缩略图（旧版）",
-    1016: "版权标志",
+_RESOURCE_IDS: dict[int, object] = {
+    1000: _M("Photoshop 2.0 图像信息（旧版）"),
+    1001: _M("Mac 打印管理信息"),
+    1002: _M("Mac 页面格式"),
+    1005: _M("分辨率信息"),
+    1006: _M("Alpha 通道名称"),
+    1007: _M("显示信息"),
+    1008: _M("标题 / 说明"),
+    1009: _M("背景色"),
+    1010: _M("打印标志"),
+    1011: _M("打印标志信息"),
+    1012: _M("打印缩放"),
+    1013: _M("像素纵横比"),
+    1014: _M("网格与参考线"),
+    1015: _M("缩略图（旧版）"),
+    1016: _M("版权标志"),
     1017: "URL",
-    1018: "缩略图",
-    1019: "全局光源角度",
-    1021: "ICC 色彩配置文件",
-    1022: "Photoshop 5.0 图像信息",
-    1024: "IPTC-NAA 记录",
-    1028: "JPEG 缩略图（旧版）",
-    1029: "版权标志（旧版）",
-    1030: "联系人信息",
-    1032: "轮廓线信息",
-    1034: "URL 列表（旧版）",
-    1036: "缩略图（Photoshop 4.0）",
-    1037: "全局光源角度信息",
-    1039: "ICC 配置文件（未嵌入）",
-    1041: "ICC 未标记配置文件",
-    1042: "工作色彩空间",
-    1044: "Unicode Alpha 通道名称",
-    1045: "分辨率信息（16/32 位）",
-    1047: "图层组 ID 种子",
-    1049: "全局光源高度",
-    1050: "切片信息",
-    1054: "URL 列表",
-    1057: "版本信息",
-    1058: "缩略图（新版）",
-    1059: "Alpha 标识符",
-    1060: "XMP 元数据",
-    1061: "图层选择 ID",
-    1062: "版权说明",
-    1064: "像素纵横比（新版）",
-    1065: "图层组信息",
-    1069: "图层组开关",
-    1070: "色彩采样资源",
-    1071: "测量比例",
-    1072: "时间轴信息",
-    1073: "切片信息（新版）",
-    1075: "路径选择状态",
-    2000: "路径记录",
-    2001: "剪贴路径名称",
-    2002: "剪贴路径名称（Unicode）",
-    2999: "原始文档名称",
+    1018: _M("缩略图"),
+    1019: _M("全局光源角度"),
+    1021: _M("ICC 色彩配置文件"),
+    1022: _M("Photoshop 5.0 图像信息"),
+    1024: _M("IPTC-NAA 记录"),
+    1028: _M("JPEG 缩略图（旧版）"),
+    1029: _M("版权标志（旧版）"),
+    1030: _M("联系人信息"),
+    1032: _M("轮廓线信息"),
+    1034: _M("URL 列表（旧版）"),
+    1036: _M("缩略图（Photoshop 4.0）"),
+    1037: _M("全局光源角度信息"),
+    1039: _M("ICC 配置文件（未嵌入）"),
+    1041: _M("ICC 未标记配置文件"),
+    1042: _M("工作色彩空间"),
+    1044: _M("Unicode Alpha 通道名称"),
+    1045: _M("分辨率信息（16/32 位）"),
+    1047: _M("图层组 ID 种子"),
+    1049: _M("全局光源高度"),
+    1050: _M("切片信息"),
+    1054: _M("URL 列表"),
+    1057: _M("版本信息"),
+    1058: _M("缩略图（新版）"),
+    1059: _M("Alpha 标识符"),
+    1060: _M("XMP 元数据"),
+    1061: _M("图层选择 ID"),
+    1062: _M("版权说明"),
+    1064: _M("像素纵横比（新版）"),
+    1065: _M("图层组信息"),
+    1069: _M("图层组开关"),
+    1070: _M("色彩采样资源"),
+    1071: _M("测量比例"),
+    1072: _M("时间轴信息"),
+    1073: _M("切片信息（新版）"),
+    1075: _M("路径选择状态"),
+    2000: _M("路径记录"),
+    2001: _M("剪贴路径名称"),
+    2002: _M("剪贴路径名称（Unicode）"),
+    2999: _M("原始文档名称"),
 }
 
 # 附加图层信息（tagged block）键 → 中文说明
-_EXTRA_KEYS: dict[bytes, str] = {
-    b"luni": "图层名称（Unicode）",
-    b"lyid": "图层 ID",
-    b"lsct": "分节分隔符（图层组）",
-    b"lclr": "图层颜色",
-    b"lyvr": "图层版本",
-    b"lnsr": "图层名称（旧版）",
-    b"Txt2": "文字引擎数据",
-    b"TySh": "文字图层数据",
-    b"SoLd": "智能对象（放置）",
-    b"PlLd": "智能对象（旧版）",
-    b"vmsk": "图层矢量蒙版",
-    b"vsms": "图层矢量蒙版（存储）",
-    b"fxrp": "效果参考点",
-    b"lmfx": "图层效果",
-    b"lfx2": "图层效果（新版）",
-    b"pths": "路径数据",
-    b"shmd": "元数据块",
-    b"Mt16": "图层蒙版（16 位）",
+_EXTRA_KEYS: dict[bytes, object] = {
+    b"luni": _M("图层名称（Unicode）"),
+    b"lyid": _M("图层 ID"),
+    b"lsct": _M("分节分隔符（图层组）"),
+    b"lclr": _M("图层颜色"),
+    b"lyvr": _M("图层版本"),
+    b"lnsr": _M("图层名称（旧版）"),
+    b"Txt2": _M("文字引擎数据"),
+    b"TySh": _M("文字图层数据"),
+    b"SoLd": _M("智能对象（放置）"),
+    b"PlLd": _M("智能对象（旧版）"),
+    b"vmsk": _M("图层矢量蒙版"),
+    b"vsms": _M("图层矢量蒙版（存储）"),
+    b"fxrp": _M("效果参考点"),
+    b"lmfx": _M("图层效果"),
+    b"lfx2": _M("图层效果（新版）"),
+    b"pths": _M("路径数据"),
+    b"shmd": _M("元数据块"),
+    b"Mt16": _M("图层蒙版（16 位）"),
 }
 
 # 资源 / 图层记录的扫描上限：超出即停止并标截断，避免超大文件首屏被拖死
@@ -229,21 +446,21 @@ def _length_width(ctx: dict) -> int:
 
 
 def _section(
-    data, size: int, pos: int, label: str, width: int = 4
-) -> tuple[int, int, int, bool, str]:
+    data, size: int, pos: int, label: object, width: int = 4
+) -> tuple[int, int, int, bool, object]:
     """读段长度：返回 (数据起点, 数据终点, 下一段位置, 是否截断, 说明)。
 
     长度字段 PSD 为 4 字节、PSB 为 8 字节（由 ``width`` 指定）。长度越界时终点夹到
     文件末尾，并把下一段位置也压到末尾，避免按错误偏移继续读到无意义的内容。
     """
     if pos + width > size:
-        return size, size, size, True, f"{label}长度字段被截断"
+        return size, size, size, True, label + _M("长度字段被截断")
     declared = _read_length(data, pos, width)
     start = pos + width
     end = min(start + declared, size)
     if start + declared > size:
         # 越界：仍保留可解析的区间，但下一段从文件末尾开始，不再按错误偏移下钻
-        return start, end, size, True, f"{label}声明 {declared:,} B，超出文件末尾"
+        return start, end, size, True, label + _M("声明 {:,} B，超出文件末尾", declared)
     return start, end, end, False, ""
 
 
@@ -299,64 +516,64 @@ def _layout(ctx: dict) -> dict:
     fields: list[dict] = lay["header"]["fields"]
 
     if size >= 4:
-        fields.append(_field(data, "Signature", 0, 4, "8BPS · Photoshop 文档"))
+        fields.append(_field(data, "Signature", 0, 4, _M("8BPS · Photoshop 文档")))
     if size >= 6:
         version = _read_u16(data, 4)
         lay["version"] = version
         lay["psb"] = version == VERSION_PSB
         if version == VERSION_PSB:
             # PSB 的尺寸与图层上限比 PSD 大一个数量级，头部直接体现
-            version_text = "2（PSB 大文件）· 上限 300000 px / 30000 图层"
+            version_text = _M("2（PSB 大文件）· 上限 300000 px / 30000 图层")
         elif version == VERSION_PSD:
-            version_text = "1（PSD）· 上限 30000 px / 8000 图层"
+            version_text = _M("1（PSD）· 上限 30000 px / 8000 图层")
         else:
-            version_text = f"{version}（未知版本）"
+            version_text = _M("{}（未知版本）", version)
         fields.append(_field(data, "Version", 4, 2, version_text))
     if size >= 12:
-        fields.append(_field(data, "Reserved", 6, 6, "6 B 保留区（应为 0）"))
+        fields.append(_field(data, "Reserved", 6, 6, _M("6 B 保留区（应为 0）")))
     if size >= 14:
         lay["channels"] = _read_u16(data, 12)
-        fields.append(_field(data, "通道数", 12, 2, f"{lay['channels']}"))
+        fields.append(_field(data, _M("通道数"), 12, 2, f"{lay['channels']}"))
     if size >= 18:
         lay["height"] = _read_u32(data, 14)
-        fields.append(_field(data, "高度", 14, 4, f"{lay['height']:,} px"))
+        fields.append(_field(data, _M("高度"), 14, 4, f"{lay['height']:,} px"))
     if size >= 22:
         lay["width"] = _read_u32(data, 18)
-        fields.append(_field(data, "宽度", 18, 4, f"{lay['width']:,} px"))
+        fields.append(_field(data, _M("宽度"), 18, 4, f"{lay['width']:,} px"))
     if size >= 24:
         lay["depth"] = _read_u16(data, 22)
-        fields.append(_field(data, "位深", 22, 2, f"{lay['depth']} 位"))
+        fields.append(_field(data, _M("位深"), 22, 2, _M("{} 位", lay["depth"])))
     if size >= 26:
         lay["mode"] = _read_u16(data, 24)
         fields.append(
             _field(
-                data, "颜色模式", 24, 2,
-                _COLOR_MODES.get(lay["mode"], f"模式 {lay['mode']}"),
+                data, _M("颜色模式"), 24, 2,
+                _COLOR_MODES.get(lay["mode"], _M("模式 {}", lay["mode"])),
             )
         )
 
     if size < FILE_HEADER_SIZE:
         lay["truncated"] = True
-        lay["header"]["note"] = f"文件头被截断（只有 {size} B，应为 26 B）"
+        lay["header"]["note"] = _M("文件头被截断（只有 {} B，应为 26 B）", size)
         return lay
 
-    parts = [
+    parts: list[object] = [
         f"{lay['width']:,} × {lay['height']:,} px",
-        f"{lay['depth']} 位",
-        _COLOR_MODES.get(lay["mode"], f"模式 {lay['mode']}"),
-        f"{lay['channels']} 通道",
+        _M("{} 位", lay["depth"]),
+        _COLOR_MODES.get(lay["mode"], _M("模式 {}", lay["mode"])),
+        _M("{} 通道", lay["channels"]),
     ]
     if lay["psb"]:
         parts.append("PSB")
-    lay["summary"] = " · ".join(part for part in parts if part)
+    lay["summary"] = i18n.join(" · ", *[part for part in parts if part])
 
     pos = FILE_HEADER_SIZE
     # 长度字段宽度：PSD 4 字节；PSB 的颜色模式与图像资源段仍是 4 字节，
     # 只有「图层与蒙版信息」段长度扩到 8 字节
     for label, key, width in (
-        ("颜色模式数据", "color-mode", 4),
-        ("图像资源", "resources", 4),
-        ("图层与蒙版信息", "layer-mask", 8 if lay["psb"] else 4),
+        (_M("颜色模式数据"), "color-mode", 4),
+        (_M("图像资源"), "resources", 4),
+        (_M("图层与蒙版信息"), "layer-mask", 8 if lay["psb"] else 4),
     ):
         start, end, next_pos, cut, note = _section(data, size, pos, label, width)
         lay["sections"].append(
@@ -367,7 +584,13 @@ def _layout(ctx: dict) -> dict:
         pos = next_pos
 
     lay["sections"].append(
-        {"key": "image-data", "label": "图像数据", "start": min(pos, size), "end": size, "note": ""}
+        {
+            "key": "image-data",
+            "label": _M("图像数据"),
+            "start": min(pos, size),
+            "end": size,
+            "note": "",
+        }
     )
     return lay
 
@@ -426,14 +649,12 @@ def _resource_blocks(ctx: dict, start: int, end: int) -> tuple[list[dict], int, 
 
 
 def _resource_descriptor(block: dict) -> dict:
-    meaning = _RESOURCE_IDS.get(block["id"], "未知资源")
-    parts = [meaning]
+    meaning = _RESOURCE_IDS.get(block["id"], _M("未知资源"))
+    parts: list[object] = [meaning]
     if block["name"]:
         parts.append(f'"{block["name"]}"')
     if block["truncated"]:
-        parts.append(
-            f"声明 {block['declared']:,} B，超出段尾（已截断）"
-        )
+        parts.append(_M("声明 {:,} B，超出段尾（已截断）", block["declared"]))
     # XMP 元数据是已知的 XML 文本资源；其余资源（ICC、缩略图等）不猜类型
     preview, mime = (
         ("text", "application/xml") if block["id"] == 1060 else ("", "")
@@ -442,7 +663,7 @@ def _resource_descriptor(block: dict) -> dict:
         f"0x{block['id']:04X}",
         block["data_start"],
         block["data_end"],
-        " · ".join(parts),
+        i18n.join(" · ", *parts),
         "resource",
         preview=preview,
         mime=mime,
@@ -599,17 +820,18 @@ def _attach_channel_data(
 def _channel_descriptor(
     data, cid: int, start: int, end: int, overrun: bool
 ) -> dict:
-    label = f"通道 {cid}"
-    name = _CHANNEL_IDS.get(cid, "未知通道")
-    parts = [name]
+    label = _M("通道 {}", cid)
+    name = _CHANNEL_IDS.get(cid, _M("未知通道"))
+    parts: list[object] = [name]
     if end - start >= 2:
         compression = _read_u16(data, start)
-        parts.append(_COMPRESSIONS.get(compression, f"压缩方式 {compression}"))
+        parts.append(_COMPRESSIONS.get(compression, _M("压缩方式 {}", compression)))
     else:
-        parts.append("压缩方式字段被截断")
+        parts.append(_M("压缩方式字段被截断"))
     if overrun:
-        parts.append("通道数据越界（已截断）")
-    node = _data_descriptor(label, start, end, " · ".join(parts), "channel")
+        parts.append(_M("通道数据越界（已截断）"))
+    node = _data_descriptor(str(label), start, end, i18n.join(" · ", *parts), "channel")
+    node["label"] = label
     if overrun:
         node["truncated"] = True
     return node
@@ -620,22 +842,22 @@ def _layer_descriptor(data, record: dict) -> dict:
     width = max(0, right - left)
     height = max(0, bottom - top)
     blend = _BLEND_KEYS.get(record["blend_key"], _name_of(record["blend_key"]))
-    parts = [
-        f'"{record["name"]}"' if record["name"] else "未命名图层",
+    parts: list[object] = [
+        f'"{record["name"]}"' if record["name"] else _M("未命名图层"),
         f"{width} × {height} px",
         f"({left}, {top}) → ({right}, {bottom})",
-        f"{blend} · 不透明度 {record['opacity']}%",
+        blend + _M(" · 不透明度 {}%", record["opacity"]),
     ]
     if record["clipping"]:
-        parts.append("剪贴图层")
+        parts.append(_M("剪贴图层"))
     if record["truncated"]:
-        parts.append("记录被截断")
+        parts.append(_M("记录被截断"))
     return {
         "type": "layer",
-        "label": f"图层 {record['index']}",
+        "label": _M("图层 {}", record["index"]),
         "start": record["start"],
         "end": record["end"],
-        "description": " · ".join(parts),
+        "description": i18n.join(" · ", *parts),
         "container": True,
         "has_children": True,
         "truncated": record["truncated"],
@@ -650,7 +872,7 @@ def _layer_children(ctx: dict, record: dict):
     height = max(0, bottom - top)
     yield {
         "type": "field",
-        "label": "边界",
+        "label": _M("边界"),
         "start": record["start"],
         "end": min(record["start"] + 16, ctx["size"]),
         "description": f"({left}, {top}) → ({right}, {bottom}) · {width} × {height} px",
@@ -661,18 +883,19 @@ def _layer_children(ctx: dict, record: dict):
     blend = _BLEND_KEYS.get(record["blend_key"], _name_of(record["blend_key"]))
     yield {
         "type": "field",
-        "label": "混合模式",
+        "label": _M("混合模式"),
         "start": blend_pos,
         "end": blend_end,
-        "description": f"{blend} · 不透明度 {record['opacity']}%"
-        + (" · 剪贴图层" if record["clipping"] else ""),
+        "description": blend
+        + _M(" · 不透明度 {}%", record["opacity"])
+        + (_M(" · 剪贴图层") if record["clipping"] else ""),
         "value": ("hex", blend_pos, blend_end),
     }
     for cid, start, end, overrun in record["channel_data"]:
         yield _channel_descriptor(data, cid, start, end, overrun)
     for block in record["extra"]:
         key = block["key"]
-        meaning = _EXTRA_KEYS.get(key, f"附加信息 {_name_of(key)}")
+        meaning = _EXTRA_KEYS.get(key, _M("附加信息 {}", _name_of(key)))
         yield _data_descriptor(
             f"{_name_of(key) or '????'}", block["data_start"], block["end"], meaning, "additional-info"
         )
@@ -685,10 +908,10 @@ def _layer_info_children(ctx: dict, start: int, end: int):
     if start + 2 > limit:
         yield {
             "type": "layer-info",
-            "label": "图层计数",
+            "label": _M("图层计数"),
             "start": start,
             "end": limit,
-            "description": "图层计数被截断",
+            "description": _M("图层计数被截断"),
             "truncated": True,
         }
         return
@@ -700,10 +923,10 @@ def _layer_info_children(ctx: dict, start: int, end: int):
     if not records:
         yield {
             "type": "layer-info",
-            "label": f"{count} 个图层",
+            "label": _M("{} 个图层", count),
             "start": start,
             "end": limit,
-            "description": f"图层记录无法解析（{count} 个图层，已截断）",
+            "description": _M("图层记录无法解析（{} 个图层，已截断）", count),
             "truncated": True,
         }
         return
@@ -714,10 +937,12 @@ def _layer_info_children(ctx: dict, start: int, end: int):
     if len(records) < count:
         yield {
             "type": "layer-info",
-            "label": "剩余图层",
+            "label": _M("剩余图层"),
             "start": records_end,
             "end": limit,
-            "description": f"仅解析 {len(records)} / {count} 个图层记录（已截断）",
+            "description": _M(
+                "仅解析 {} / {} 个图层记录（已截断）", len(records), count
+            ),
             "truncated": True,
         }
 
@@ -739,14 +964,14 @@ def _color_mode_children(ctx: dict, start: int, end: int):
             pos = start + index * 3
             yield {
                 "type": "color",
-                "label": f"颜色 {index}",
+                "label": _M("颜色 {}", index),
                 "start": pos,
                 "end": pos + 3,
                 "description": f"#{data[pos]:02X}{data[pos + 1]:02X}{data[pos + 2]:02X}",
                 "value": ("hex", pos, pos + 3),
             }
         return
-    yield _data_descriptor("Data", start, end, f"颜色模式数据 · 模式 {mode}")
+    yield _data_descriptor("Data", start, end, _M("颜色模式数据 · 模式 {}", mode))
 
 
 def _resource_children(ctx: dict, start: int, end: int):
@@ -756,10 +981,10 @@ def _resource_children(ctx: dict, start: int, end: int):
     if cut:
         yield {
             "type": "resource",
-            "label": "剩余资源",
+            "label": _M("剩余资源"),
             "start": min(stop, ctx["size"]),
             "end": min(end, ctx["size"]),
-            "description": "资源块无法继续解析或超过扫描上限（已截断）",
+            "description": _M("资源块无法继续解析或超过扫描上限（已截断）"),
             "truncated": True,
         }
 
@@ -780,7 +1005,7 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
             "label": "Layer Info",
             "start": min(pos, size),
             "end": limit,
-            "description": "图层与蒙版信息被截断",
+            "description": _M("图层与蒙版信息被截断"),
             "truncated": True,
         }
         return
@@ -795,7 +1020,7 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
                 "label": "Layer Info",
                 "start": pos,
                 "end": li_start,
-                "description": "无图层信息",
+                "description": _M("无图层信息"),
             }
         else:
             count = (
@@ -806,8 +1031,8 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
                 "label": "Layer Info",
                 "start": pos,
                 "end": li_end,
-                "description": f"{count} 个图层"
-                + ("（图层信息被截断）" if li_cut else ""),
+                "description": _M("{} 个图层", count)
+                + (_M("（图层信息被截断）") if li_cut else ""),
                 "container": True,
                 "has_children": True,
                 "truncated": li_cut,
@@ -826,16 +1051,16 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
             "Global Layer Mask",
             gm_start,
             gm_end,
-            "全局图层蒙版信息" + ("（已截断）" if gm_cut else ""),
+            _M("全局图层蒙版信息") + (_M("（已截断）") if gm_cut else ""),
             "global-mask",
         )
         if gm_cut:
             yield {
                 "type": "global-mask",
-                "label": "剩余蒙版信息",
+                "label": _M("剩余蒙版信息"),
                 "start": gm_end,
                 "end": limit,
-                "description": "全局蒙版信息越界（已截断）",
+                "description": _M("全局蒙版信息越界（已截断）"),
                 "truncated": True,
             }
             return
@@ -848,10 +1073,10 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
         if count >= _MAX_EXTRA_BLOCKS or ctx["deadline"].due():
             yield {
                 "type": "additional-info",
-                "label": "剩余附加信息",
+                "label": _M("剩余附加信息"),
                 "start": pos,
                 "end": limit,
-                "description": "附加信息过多，已停止解析（截断）",
+                "description": _M("附加信息过多，已停止解析（截断）"),
                 "truncated": True,
             }
             return
@@ -860,7 +1085,7 @@ def _layer_mask_children(ctx: dict, start: int, end: int):
         data_start = pos + block_head
         data_end = min(data_start + block_len, limit)
         overrun = data_start + block_len > limit
-        meaning = _EXTRA_KEYS.get(key, f"附加信息 {_name_of(key)}")
+        meaning = _EXTRA_KEYS.get(key, _M("附加信息 {}", _name_of(key)))
         node = _data_descriptor(
             _name_of(key) or "????", data_start, data_end, meaning, "additional-info"
         )
@@ -880,20 +1105,20 @@ def _image_data_children(ctx: dict, start: int, end: int):
     if start + 2 > limit:
         yield {
             "type": "field",
-            "label": "压缩方式",
+            "label": _M("压缩方式"),
             "start": start,
             "end": limit,
-            "description": "压缩方式字段被截断",
+            "description": _M("压缩方式字段被截断"),
             "truncated": True,
         }
         return
     compression = _read_u16(data, start)
     yield {
         "type": "field",
-        "label": "压缩方式",
+        "label": _M("压缩方式"),
         "start": start,
         "end": start + 2,
-        "description": _COMPRESSIONS.get(compression, f"压缩方式 {compression}"),
+        "description": _COMPRESSIONS.get(compression, _M("压缩方式 {}", compression)),
         "value": ("hex", start, start + 2),
     }
     layout = _layout(ctx)
@@ -904,27 +1129,39 @@ def _image_data_children(ctx: dict, start: int, end: int):
         rows = layout["channels"] * layout["height"]
         table_end = min(body_start + rows * unit, limit)
         cut = body_start + rows * unit > limit
-        yield _data_descriptor(
-            "行字节数表",
+        table_label = _M("行字节数表")
+        table = _data_descriptor(
+            str(table_label),
             body_start,
             table_end,
-            f"{layout['channels']} 通道 × {layout['height']:,} 行 × {unit} B"
-            + ("（已截断）" if cut else ""),
+            _M(
+                "{} 通道 × {:,} 行 × {} B",
+                layout["channels"],
+                layout["height"],
+                unit,
+            )
+            + (_M("（已截断）") if cut else ""),
         )
+        table["label"] = table_label
+        yield table
         if table_end < limit:
-            yield _data_descriptor(
-                "扫描行数据",
+            scan_label = _M("扫描行数据")
+            scan = _data_descriptor(
+                str(scan_label),
                 table_end,
                 limit,
-                "RLE 压缩后的扫描行" + ("（行字节数表被截断）" if cut else ""),
+                _M("RLE 压缩后的扫描行")
+                + (_M("（行字节数表被截断）") if cut else ""),
             )
+            scan["label"] = scan_label
+            yield scan
         return
     if body_start < limit:
         yield _data_descriptor(
             "Data",
             body_start,
             limit,
-            _COMPRESSIONS.get(compression, f"压缩方式 {compression}"),
+            _COMPRESSIONS.get(compression, _M("压缩方式 {}", compression)),
         )
 
 
@@ -938,18 +1175,20 @@ def _section_descriptor(ctx: dict, section: dict) -> dict:
     layout = _layout(ctx)
     if key == "color-mode":
         desc = (
-            f"{length:,} B · 索引色调色板"
+            _M("{:,} B · 索引色调色板", length)
             if layout["mode"] == 2
             else f"{length:,} B"
         )
         if not length:
-            desc = "无颜色模式数据"
+            desc = _M("无颜色模式数据")
         return {
             "type": "color-mode-data",
             "label": "Color Mode Data",
             "start": min(start, size),
             "end": end,
-            "description": desc + (f"（{note}）" if note else ""),
+            "description": i18n.join("", desc, _M("（"), note, _M("）"))
+            if note
+            else desc,
             "container": length > 0,
             "has_children": length > 0,
             "truncated": bool(note),
@@ -957,30 +1196,34 @@ def _section_descriptor(ctx: dict, section: dict) -> dict:
         }
     if key == "resources":
         blocks, _pos, cut = _resource_blocks(ctx, start, end)
-        desc = f"{len(blocks)} 个资源，共 {length:,} B"
+        desc = _M("{} 个资源，共 {:,} B", len(blocks), length)
         if cut:
-            desc = f"至少 {len(blocks)} 个资源，共 {length:,} B（未扫描完）"
+            desc = _M("至少 {} 个资源，共 {:,} B（未扫描完）", len(blocks), length)
         if not length:
-            desc = "无图像资源"
+            desc = _M("无图像资源")
         return {
             "type": "image-resources",
             "label": "Image Resources",
             "start": min(start, size),
             "end": end,
-            "description": desc + (f"（{note}）" if note else ""),
+            "description": i18n.join("", desc, _M("（"), note, _M("）"))
+            if note
+            else desc,
             "container": length > 0,
             "has_children": length > 0,
             "truncated": bool(note) or cut,
             "child": ("resources", start, end) if length else None,
         }
     if key == "layer-mask":
+        desc = f"{length:,} B" if length else _M("无图层与蒙版信息")
         return {
             "type": "layer-mask",
             "label": "Layer and Mask Information",
             "start": min(start, size),
             "end": end,
-            "description": (f"{length:,} B" if length else "无图层与蒙版信息")
-            + (f"（{note}）" if note else ""),
+            "description": i18n.join("", desc, _M("（"), note, _M("）"))
+            if note
+            else desc,
             "container": length > 0,
             "has_children": length > 0,
             "truncated": bool(note),
@@ -990,7 +1233,11 @@ def _section_descriptor(ctx: dict, section: dict) -> dict:
     compression = _read_u16(data, start) if start + 2 <= end else None
     desc = f"{length:,} B"
     if compression is not None:
-        desc = f"{_COMPRESSIONS.get(compression, f'压缩方式 {compression}')} · {length:,} B"
+        desc = i18n.join(
+            " · ",
+            _COMPRESSIONS.get(compression, _M("压缩方式 {}", compression)),
+            f"{length:,} B",
+        )
     return {
         "type": "image-data",
         "label": "Image Data",
@@ -1034,7 +1281,7 @@ def _header_descriptor(ctx: dict) -> dict:
     lay = _layout(ctx)
     header = lay["header"]
     fields = header["fields"]
-    desc = lay["summary"] or header["note"] or "26 B · PSD 文件头"
+    desc = lay["summary"] or header["note"] or _M("26 B · PSD 文件头")
     if header["note"]:
         desc = header["note"]
     return {
@@ -1064,7 +1311,7 @@ def _root_children(ctx: dict):
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
-        raise PsdStructureError("不是有效的 PSD 文件（文件签名不是 8BPS）")
+        raise PsdStructureError(_M("不是有效的 PSD 文件（文件签名不是 8BPS）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -1076,7 +1323,7 @@ def _root_descriptor(ctx: dict, size: int) -> dict:
         "label": "PSB" if layout["psb"] else _ROOT_LABEL,
         "start": 0,
         "end": size,
-        "description": layout["summary"] or "按需展开",
+        "description": layout["summary"] or _M("按需展开"),
         "container": True,
         "has_children": True,
     }
@@ -1099,7 +1346,7 @@ def build_result(
         error_cls=PsdStructureError,
         format="psd",
         references=PSD_REFERENCES,
-        empty_message="文件为空，无法解析 PSD 结构",
+        empty_message=_M("文件为空，无法解析 PSD 结构"),
         ctx_factory=_context,
         children=_children,
         root_factory=_root_descriptor,

@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters import lazy_common, zip_tree
 from app.structure.adapters.lazy_common import (
@@ -44,10 +45,75 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "缺少 mimetype 条目（不是有效的 EPUB）": (
+        "mimetype entry is missing (not a valid EPUB)"
+    ),
+    "媒体类型校验通过": "Media type verified",
+    "媒体类型不是 {}": "Media type is not {}",
+    "mimetype 不是首个条目（规范要求第一个且存储）": (
+        "mimetype is not the first entry (the spec requires it first and stored)"
+    ),
+    "mimetype 被压缩（规范要求存储）": "mimetype is compressed (the spec requires stored)",
+    "EPUB 文件头（ZIP 本地文件头）": "EPUB header (ZIP local file header)",
+    "书籍结构": "Book structure",
+    "container.xml → OPF → 元数据 / 清单 / 阅读顺序 / 目录": (
+        "container.xml → OPF → metadata / manifest / spine / toc"
+    ),
+    "按需展开": "Expand on demand",
+    "索引截断，仅覆盖前部分条目": (
+        "Index truncated; only the leading entries are covered"
+    ),
+    "（空）": "(empty)",
+    "（无 id）": "(no id)",
+    "（无 idref）": "(no idref)",
+    "（无标题）": "(untitled)",
+    "{} 个子章节": "{} sub-chapters",
+    "目录": "Table of contents",
+    "未找到导航文档（toc.ncx / nav.xhtml）": (
+        "Navigation document not found (toc.ncx / nav.xhtml)"
+    ),
+    "{} 不是合法 XML": "{} is not valid XML",
+    "{} 里没有可展开的章节": "{} has no expandable chapters",
+    "{} 个章节": "{} chapters",
+    "仅显示前 {} 项": "Only the first {} items are shown",
+    "仅显示前 {} 个": "Only the first {} are shown",
+    "缺少 META-INF/container.xml（不是有效的 EPUB）": (
+        "META-INF/container.xml is missing (not a valid EPUB)"
+    ),
+    "container.xml 不是合法 XML": "container.xml is not valid XML",
+    "（无 full-path）": "(no full-path)",
+    "{} 个 OPF 引用": "{} OPF references",
+    "container.xml 未声明 rootfile": "container.xml declares no rootfile",
+    "OPF 文件不在压缩包内（已损坏）": (
+        "OPF file is not inside the archive (damaged)"
+    ),
+    "OPF 不是合法 XML": "OPF is not valid XML",
+    "元数据": "Metadata",
+    "{} 项": "{} items",
+    "清单": "Manifest",
+    "{} 个资源": "{} resources",
+    "阅读顺序": "Reading order",
+    "指南": "Guide",
+    "语义层解析失败，仅保留压缩包结构": (
+        "Semantic layer failed to parse; only the archive structure is kept"
+    ),
+    "不是有效的 EPUB 文件（文件头签名不符）": (
+        "Not a valid EPUB file (header signature mismatch)"
+    ),
+    "文件为空，无法解析 EPUB 结构": "File is empty; EPUB structure cannot be parsed",
+})
+
 EPUB_REFERENCES = (
-    StructureReference(label="EPUB 3.3 规范 (W3C)", url="https://www.w3.org/TR/epub-33/"),
+    StructureReference(
+        label="EPUB 3.3 规范 (W3C)",
+        label_en="EPUB 3.3 specification (W3C)",
+        url="https://www.w3.org/TR/epub-33/",
+    ),
     StructureReference(
         label="ZIP 规范 (PKWARE APPNOTE)",
+        label_en="ZIP specification (PKWARE APPNOTE)",
         url="https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT",
     ),
 )
@@ -245,7 +311,7 @@ def _mimetype_descriptor(ctx: dict, info: dict | None) -> dict:
             "label": "mimetype",
             "start": 0,
             "end": 0,
-            "description": "缺少 mimetype 条目（不是有效的 EPUB）",
+            "description": _M("缺少 mimetype 条目（不是有效的 EPUB）"),
         }
 
     text, error = zip_tree.entry_text(ctx, info, 256)
@@ -255,14 +321,14 @@ def _mimetype_descriptor(ctx: dict, info: dict | None) -> dict:
     else:
         value = text.strip()
         notes = [
-            "媒体类型校验通过"
+            _M("媒体类型校验通过")
             if value == MEDIA_TYPE
-            else f"媒体类型不是 {MEDIA_TYPE}"
+            else _M("媒体类型不是 {}", MEDIA_TYPE)
         ]
     if ctx.get("first_name") != "mimetype":
-        notes.append("mimetype 不是首个条目（规范要求第一个且存储）")
+        notes.append(_M("mimetype 不是首个条目（规范要求第一个且存储）"))
     if info["method"] != 0:
-        notes.append("mimetype 被压缩（规范要求存储）")
+        notes.append(_M("mimetype 被压缩（规范要求存储）"))
 
     start, end = _source_range(ctx, info)
     return {
@@ -280,7 +346,9 @@ def _mimetype_descriptor(ctx: dict, info: dict | None) -> dict:
 
 def _iter_root(ctx: dict):
     data, size = ctx["data"], ctx["size"]
-    yield zip_tree.signature_descriptor(data, size, "EPUB 文件头（ZIP 本地文件头）")
+    yield zip_tree.signature_descriptor(
+        data, size, _M("EPUB 文件头（ZIP 本地文件头）")
+    )
 
     cd = zip_tree._eocd(ctx)
     index = _entry_index(ctx) if cd is not None else {}
@@ -293,13 +361,13 @@ def _iter_root(ctx: dict):
     yield zip_tree.central_directory_descriptor(cd)
     yield {
         "type": "epub",
-        "label": "书籍结构",
+        "label": _M("书籍结构"),
         "start": 0,
         "end": size,
         "description": _join(
-            "container.xml → OPF → 元数据 / 清单 / 阅读顺序 / 目录",
-            "按需展开",
-            "索引截断，仅覆盖前部分条目" if ctx.get("index_truncated") else "",
+            _M("container.xml → OPF → 元数据 / 清单 / 阅读顺序 / 目录"),
+            _M("按需展开"),
+            _M("索引截断，仅覆盖前部分条目") if ctx.get("index_truncated") else "",
         ),
         "container": True,
         "has_children": True,
@@ -324,7 +392,7 @@ def _metadata_items(metadata, start: int, end: int) -> list[dict]:
         else:
             label = name
         items.append(
-            _leaf("field", label, _text(element)[:200] or "（空）", start, end)
+            _leaf("field", label, _text(element)[:200] or _M("（空）"), start, end)
         )
         if len(items) >= MAX_METADATA_ITEMS:
             break
@@ -350,7 +418,7 @@ def _manifest_items(
             properties[item_id] = props
         node = _leaf(
             "item",
-            item_id or "（无 id）",
+            item_id or _M("（无 id）"),
             _join(href, media, f"properties={props}" if props else ""),
             start,
             end,
@@ -377,7 +445,7 @@ def _spine_items(
         idref = _attr(element, "idref")
         node = _leaf(
             "itemref",
-            idref or "（无 idref）",
+            idref or _M("（无 idref）"),
             "linear=no" if linear and linear.lower() == "no" else "linear",
             start,
             end,
@@ -433,12 +501,12 @@ def _nav_points(parent, depth: int, base_dir: str = "", attach=None) -> list[dic
         )
         node = {
             "type": "chapter",
-            "label": _text(label_element) or "（无标题）",
+            "label": _text(label_element) or _M("（无标题）"),
             "start": 0,
             "end": 0,
             "description": _join(
                 _attr(content, "src"),
-                f"{len(children)} 个子章节" if children else "",
+                _M("{} 个子章节", len(children)) if children else "",
             ),
             "container": bool(children),
             "has_children": bool(children),
@@ -467,12 +535,12 @@ def _nav_list_items(
             children = _nav_list_items(nested, depth + 1, base_dir, attach)
         node = {
             "type": "chapter",
-            "label": _text(anchor) or "（无标题）",
+            "label": _text(anchor) or _M("（无标题）"),
             "start": 0,
             "end": 0,
             "description": _join(
                 _attr(anchor, "href"),
-                f"{len(children)} 个子章节" if children else "",
+                _M("{} 个子章节", len(children)) if children else "",
             ),
             "container": bool(children),
             "has_children": bool(children),
@@ -525,7 +593,9 @@ def _toc_section(
                 break
 
     if not candidates:
-        return _note("toc", "目录", "未找到导航文档（toc.ncx / nav.xhtml）")
+        return _note(
+            "toc", _M("目录"), _M("未找到导航文档（toc.ncx / nav.xhtml）")
+        )
 
     kind, info = candidates[0]
     text, error = zip_tree.entry_text(ctx, info, MAX_XML_BYTES)
@@ -535,7 +605,7 @@ def _toc_section(
 
     root = _parse_xml(text)
     if root is None:
-        return _note("toc", kind, f"{kind} 不是合法 XML", start, end)
+        return _note("toc", kind, _M("{} 不是合法 XML", kind), start, end)
 
     nav_dir = info["name"].rsplit("/", 1)[0] if "/" in info["name"] else ""
     items = (
@@ -544,19 +614,21 @@ def _toc_section(
         else _nav_xhtml_items(root, nav_dir, attach)
     )
     if not items:
-        return _note("toc", kind, f"{kind} 里没有可展开的章节", start, end)
+        return _note(
+            "toc", kind, _M("{} 里没有可展开的章节", kind), start, end
+        )
     truncated = len(items) >= MAX_NAV_ITEMS
     return _bind_entry(
         ctx,
         _section(
             "toc",
-            "目录",
+            _M("目录"),
             items,
             _join(
                 kind,
                 info["name"],
-                f"{len(items)} 个章节",
-                f"仅显示前 {MAX_NAV_ITEMS} 项" if truncated else "",
+                _M("{} 个章节", len(items)),
+                _M("仅显示前 {} 项", MAX_NAV_ITEMS) if truncated else "",
             ),
             start,
             end,
@@ -570,7 +642,13 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
     attach = _resource_attach(ctx, index)
     container_info = _lookup(index, CONTAINER_PATH)
     if container_info is None:
-        nodes.append(_note("container", "container.xml", "缺少 META-INF/container.xml（不是有效的 EPUB）"))
+        nodes.append(
+            _note(
+                "container",
+                "container.xml",
+                _M("缺少 META-INF/container.xml（不是有效的 EPUB）"),
+            )
+        )
         return
 
     text, error = zip_tree.entry_text(ctx, container_info, MAX_XML_BYTES)
@@ -580,7 +658,9 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
         return
     container_root = _parse_xml(text)
     if container_root is None:
-        nodes.append(_note("container", "container.xml", "container.xml 不是合法 XML"))
+        nodes.append(
+            _note("container", "container.xml", _M("container.xml 不是合法 XML"))
+        )
         return
 
     rootfiles = [el for el in container_root.iter() if _local(el.tag) == "rootfile"]
@@ -588,7 +668,7 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
     for el in rootfiles[:MAX_ROOTFILES]:
         node = _leaf(
             "rootfile",
-            _attr(el, "full-path") or "（无 full-path）",
+            _attr(el, "full-path") or _M("（无 full-path）"),
             _join(_attr(el, "media-type"), _attr(el, "version")),
             start,
             end,
@@ -602,7 +682,12 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
                 "container",
                 "container.xml",
                 refs,
-                _join(f"{len(rootfiles)} 个 OPF 引用", "仅显示前 8 项" if len(rootfiles) > MAX_ROOTFILES else ""),
+                _join(
+                    _M("{} 个 OPF 引用", len(rootfiles)),
+                    _M("仅显示前 {} 项", MAX_ROOTFILES)
+                    if len(rootfiles) > MAX_ROOTFILES
+                    else "",
+                ),
                 start,
                 end,
             ),
@@ -610,13 +695,21 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
         )
     )
     if not refs:
-        nodes.append(_note("opf", "OPF", "container.xml 未声明 rootfile"))
+        nodes.append(
+            _note("opf", "OPF", _M("container.xml 未声明 rootfile"))
+        )
         return
 
     opf_path = _attr(rootfiles[0], "full-path")
     opf_info = _lookup(index, opf_path)
     if opf_info is None:
-        nodes.append(_note("opf", opf_path or "OPF", "OPF 文件不在压缩包内（已损坏）"))
+        nodes.append(
+            _note(
+                "opf",
+                opf_path or "OPF",
+                _M("OPF 文件不在压缩包内（已损坏）"),
+            )
+        )
         return
 
     opf_text, error = zip_tree.entry_text(ctx, opf_info, MAX_XML_BYTES)
@@ -626,7 +719,7 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
         return
     package = _parse_xml(opf_text)
     if package is None:
-        nodes.append(_note("opf", opf_path, "OPF 不是合法 XML"))
+        nodes.append(_note("opf", opf_path, _M("OPF 不是合法 XML")))
         return
 
     version = _attr(package, "version")
@@ -641,12 +734,14 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
     nodes.append(
         _section(
             "metadata",
-            "元数据",
+            _M("元数据"),
             metadata_items,
             _join(
                 opf_note,
-                f"{len(metadata_items)} 项",
-                f"仅显示前 {MAX_METADATA_ITEMS} 项" if len(metadata_items) >= MAX_METADATA_ITEMS else "",
+                _M("{} 项", len(metadata_items)),
+                _M("仅显示前 {} 项", MAX_METADATA_ITEMS)
+                if len(metadata_items) >= MAX_METADATA_ITEMS
+                else "",
             ),
             opf_start,
             opf_end,
@@ -662,12 +757,14 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
     nodes.append(
         _section(
             "manifest",
-            "清单",
+            _M("清单"),
             manifest_items,
             _join(
                 opf_note,
-                f"{len(manifest_items)} 个资源",
-                f"仅显示前 {MAX_MANIFEST_ITEMS} 个" if len(manifest_items) >= MAX_MANIFEST_ITEMS else "",
+                _M("{} 个资源", len(manifest_items)),
+                _M("仅显示前 {} 个", MAX_MANIFEST_ITEMS)
+                if len(manifest_items) >= MAX_MANIFEST_ITEMS
+                else "",
             ),
             opf_start,
             opf_end,
@@ -684,12 +781,14 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
     nodes.append(
         _section(
             "spine",
-            "阅读顺序",
+            _M("阅读顺序"),
             spine_items,
             _join(
-                f"{len(spine_items)} 项",
+                _M("{} 项", len(spine_items)),
                 f"toc={toc_id}" if toc_id else "",
-                f"仅显示前 {MAX_SPINE_ITEMS} 项" if len(spine_items) >= MAX_SPINE_ITEMS else "",
+                _M("仅显示前 {} 项", MAX_SPINE_ITEMS)
+                if len(spine_items) >= MAX_SPINE_ITEMS
+                else "",
             ),
             opf_start,
             opf_end,
@@ -702,11 +801,13 @@ def _build_semantic(ctx: dict, nodes: list[dict]) -> None:
         nodes.append(
             _section(
                 "guide",
-                "指南",
+                _M("指南"),
                 guide_items,
                 _join(
-                    f"{len(guide_items)} 项",
-                    f"仅显示前 {MAX_GUIDE_ITEMS} 项" if len(guide_items) >= MAX_GUIDE_ITEMS else "",
+                    _M("{} 项", len(guide_items)),
+                    _M("仅显示前 {} 项", MAX_GUIDE_ITEMS)
+                    if len(guide_items) >= MAX_GUIDE_ITEMS
+                    else "",
                 ),
                 opf_start,
                 opf_end,
@@ -726,7 +827,13 @@ def _semantic_nodes(ctx: dict) -> list[dict]:
     try:
         _build_semantic(ctx, nodes)
     except Exception:  # noqa: BLE001 - 任何异常都降级为可读说明，不影响容器层
-        nodes.append(_note("epub", "书籍结构", "语义层解析失败，仅保留压缩包结构"))
+        nodes.append(
+            _note(
+                "epub",
+                _M("书籍结构"),
+                _M("语义层解析失败，仅保留压缩包结构"),
+            )
+        )
     return nodes
 
 
@@ -755,7 +862,7 @@ def _children(ctx: dict, desc: dict | None):
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < 4 or bytes(data[0:4]) not in zip_tree.SIGNATURES:
-        raise EpubStructureError("不是有效的 EPUB 文件（文件头签名不符）")
+        raise EpubStructureError(_M("不是有效的 EPUB 文件（文件头签名不符）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -776,7 +883,7 @@ def build_result(
         error_cls=EpubStructureError,
         format="epub",
         references=EPUB_REFERENCES,
-        empty_message="文件为空，无法解析 EPUB 结构",
+        empty_message=_M("文件为空，无法解析 EPUB 结构"),
         ctx_factory=_context,
         children=_children,
     )

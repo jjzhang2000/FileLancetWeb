@@ -40,6 +40,7 @@ from __future__ import annotations
 import zlib
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -53,13 +54,132 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import NodeKind, StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "CorelDRAW 文件格式（Just Solve the File Format Problem）": (
+        "CorelDRAW file format (Just Solve the File Format Problem)"
+    ),
+    "libcdr（CorelDRAW 解析库）": "libcdr (CorelDRAW parsing library)",
+    # 记录 / 列表类型
+    "版本": "Version",
+    "版本（16 字节）": "Version (16 bytes)",
+    "文档": "Document",
+    "页面": "Page",
+    "图层": "Layer",
+    "对象": "Object",
+    "图层组": "Layer group",
+    "链接组": "Linked group",
+    "矢量图形": "Vector graphic",
+    "裁剪路径": "Clipping path",
+    "文本样式": "Text style",
+    "样式定义": "Style definition",
+    "文本内容": "Text content",
+    "用户数据": "User data",
+    "字体": "Font",
+    "填充": "Fill",
+    "填充定义": "Fill definition",
+    "轮廓": "Outline",
+    "箭头": "Arrow",
+    "位图": "Bitmap",
+    "位图字段": "Bitmap field",
+    "填充平铺": "Fill tile",
+    "ICC 色彩配置": "ICC color profile",
+    "边界框": "Bounding box",
+    "标志": "Flags",
+    "配置": "Configuration",
+    "页面尺寸": "Page size",
+    "唯一标识": "Unique ID",
+    "矢量图案": "Vector pattern",
+    "嵌入对象（OLE）": "Embedded object (OLE)",
+    "压缩列表": "Compressed list",
+    "摘要": "Summary",
+    "符号定义": "Symbol definition",
+    # 表单类型与版本
+    "CorelDRAW 8.0（双向文本）": "CorelDRAW 8.0 (bidirectional text)",
+    "CorelDRAW 4.4 模板": "CorelDRAW 4.4 template",
+    "CorelDRAW 模板": "CorelDRAW template",
+    "CorelDRAW 12.5 模板": "CorelDRAW 12.5 template",
+    "CorelDRAW {}（{}.{}）": "CorelDRAW {} ({}.{})",
+    "未知表单类型 {}": "Unknown form type {}",
+    "vrsn · 主版本 {} × 100 + 次版本 {} = {}": (
+        "vrsn · major {} × 100 + minor {} = {}"
+    ),
+    "fver · 16 B · 主版本 {} · 次版本 {}": "fver · 16 B · major {} · minor {}",
+    # cmpr 压缩列表
+    "记录流": "Record stream",
+    "块长度表": "Chunk length table",
+    "超过解压总量上限（{} MB）": (
+        " exceeds the total decompression limit ({} MB)"
+    ),
+    "压缩数据损坏，无法解压": " compressed data is corrupt and cannot be inflated",
+    "解压超过上限（{} MB），已降级": (
+        " decompressed size exceeds the {} MB limit; degraded"
+    ),
+    "压缩数据不完整或长度越界，无法解压": (
+        " compressed data is incomplete or overruns its length; cannot inflate"
+    ),
+    "压缩列表头不是 cmpr / CPng / 1 / 4，无法解压": (
+        "Compressed list header is not cmpr / CPng / 1 / 4; cannot decompress"
+    ),
+    "压缩长度 {:,} B 超出列表范围（块声明长度越界）": (
+        "Compressed length {:,} B overruns the list (chunk length out of range)"
+    ),
+    "压缩数据 {:,} B 超过解压输入上限（{} MB）": (
+        "Compressed data {:,} B exceeds the {} MB input limit"
+    ),
+    "块长度表长度不是 4 的倍数，无法解析记录边界": (
+        "Chunk length table size is not a multiple of 4; record boundaries "
+        "cannot be resolved"
+    ),
+    "块长度表 {:,} 项超过上限（{:,}）": (
+        "Chunk length table has {:,} entries, above the {:,} limit"
+    ),
+    "CDR 压缩列表": "CDR compressed list",
+    "zlib（CPng）· 压缩 {:,} B": "zlib (CPng) · {:,} B compressed",
+    "压缩长度越界（已截断）": "Compressed length out of range (truncated)",
+    "节点框可解压查看记录": "Decompress in the node panel to view records",
+    # 记录与文件头
+    "列表类型字段被截断": "List type field is truncated",
+    "嵌套超过深度上限，不再展开": "Nesting exceeds the depth limit; not expanded",
+    "列表类型 {}": "List type {}",
+    "长度越界（已截断）": "Length out of range (truncated)",
+    "声明 {:,} B，已截断": "{:,} B declared, truncated",
+    "RIFF 容器": "RIFF container",
+    "声明长度": "Declared length",
+    "表单类型": "Form type",
+    "声明 {:,} B（含头共 {:,} B）": "{:,} B declared ({:,} B including header)",
+    " · 文件实际 {:,} B": " · Actual file size {:,} B",
+    "剩余记录": "Remaining records",
+    "记录无法继续解析或超过扫描上限（已截断）": (
+        "Records cannot be parsed further or the scan limit was reached (truncated)"
+    ),
+    "（未扫描完）": " (scan incomplete)",
+    "{} 个记录块": "{} record blocks",
+    "{} 个顶层记录块": "{} top-level record blocks",
+    "解压后的 CDR 记录": "Decompressed CDR records",
+    "按需展开": "Expand on demand",
+    # 异常与空文件
+    "不是有效的 CorelDRAW 文件（缺少 RIFF 文件头）": (
+        "Not a valid CorelDRAW file (missing RIFF header)"
+    ),
+    "RIFF 表单类型 {} 不是 CDR，仅支持 RIFF 容器的 CorelDRAW 文件": (
+        "RIFF form type {} is not CDR; only RIFF-based CorelDRAW files are supported"
+    ),
+    "文件为空，无法解析 CDR 结构": "File is empty; CDR structure cannot be parsed",
+    "解压结果为空，无法解析 CDR 记录": (
+        "Decompressed result is empty; CDR records cannot be parsed"
+    ),
+})
+
 CDR_REFERENCES = (
     StructureReference(
         label="CorelDRAW 文件格式（Just Solve the File Format Problem）",
+        label_en="CorelDRAW file format (Just Solve the File Format Problem)",
         url="http://fileformats.archiveteam.org/wiki/CorelDRAW",
     ),
     StructureReference(
         label="libcdr（CorelDRAW 解析库）",
+        label_en="libcdr (CorelDRAW parsing library)",
         url="https://wiki.documentfoundation.org/DLP/Libraries/libcdr",
     ),
 )
@@ -92,53 +212,53 @@ CMPR_MAX_ENTRIES = 100_000
 CMPR_INPUT_SLACK = 64 * 1024
 
 # 记录 / 列表类型的中文含义（取自 libcdr 的四字符标识；未列出的按原样显示）
-_CHUNK_NAMES: dict[bytes, str] = {
-    b"vrsn": "版本",
-    b"fver": "版本（16 字节）",
-    b"doc ": "文档",
-    b"page": "页面",
-    b"layr": "图层",
-    b"obj ": "对象",
-    b"grp ": "图层组",
-    b"lnkg": "链接组",
-    b"vect": "矢量图形",
-    b"clpt": "裁剪路径",
-    b"stlt": "文本样式",
-    b"styd": "样式定义",
-    b"txsm": "文本内容",
-    b"udta": "用户数据",
-    b"font": "字体",
-    b"fill": "填充",
-    b"fild": "填充定义",
-    b"outl": "轮廓",
-    b"arrw": "箭头",
-    b"bmp ": "位图",
-    b"bmpt": "位图",
-    b"bmpx": "位图",
-    b"bmpf": "位图字段",
-    b"ftil": "填充平铺",
-    b"iccd": "ICC 色彩配置",
-    b"iccp": "ICC 色彩配置",
-    b"bbox": "边界框",
-    b"flgs": "标志",
-    b"mcfg": "配置",
-    b"ppdt": "页面尺寸",
-    b"uidr": "唯一标识",
-    b"vpat": "矢量图案",
-    b"ole2": "嵌入对象（OLE）",
-    b"olel": "嵌入对象（OLE）",
-    b"cmpr": "压缩列表",
-    b"summ": "摘要",
-    b"sytr": "符号定义",
+_CHUNK_NAMES: dict[bytes, object] = {
+    b"vrsn": _M("版本"),
+    b"fver": _M("版本（16 字节）"),
+    b"doc ": _M("文档"),
+    b"page": _M("页面"),
+    b"layr": _M("图层"),
+    b"obj ": _M("对象"),
+    b"grp ": _M("图层组"),
+    b"lnkg": _M("链接组"),
+    b"vect": _M("矢量图形"),
+    b"clpt": _M("裁剪路径"),
+    b"stlt": _M("文本样式"),
+    b"styd": _M("样式定义"),
+    b"txsm": _M("文本内容"),
+    b"udta": _M("用户数据"),
+    b"font": _M("字体"),
+    b"fill": _M("填充"),
+    b"fild": _M("填充定义"),
+    b"outl": _M("轮廓"),
+    b"arrw": _M("箭头"),
+    b"bmp ": _M("位图"),
+    b"bmpt": _M("位图"),
+    b"bmpx": _M("位图"),
+    b"bmpf": _M("位图字段"),
+    b"ftil": _M("填充平铺"),
+    b"iccd": _M("ICC 色彩配置"),
+    b"iccp": _M("ICC 色彩配置"),
+    b"bbox": _M("边界框"),
+    b"flgs": _M("标志"),
+    b"mcfg": _M("配置"),
+    b"ppdt": _M("页面尺寸"),
+    b"uidr": _M("唯一标识"),
+    b"vpat": _M("矢量图案"),
+    b"ole2": _M("嵌入对象（OLE）"),
+    b"olel": _M("嵌入对象（OLE）"),
+    b"cmpr": _M("压缩列表"),
+    b"summ": _M("摘要"),
+    b"sytr": _M("符号定义"),
 }
 
 # 表单类型的特殊取值（其余按第四字节的版本字符换算）
-_FORM_SPECIALS: dict[bytes, str] = {
+_FORM_SPECIALS: dict[bytes, object] = {
     b"CDR ": "CorelDRAW 3.0",
-    b"cdr8": "CorelDRAW 8.0（双向文本）",
-    b"CDT ": "CorelDRAW 4.4 模板",
-    b"CDST": "CorelDRAW 模板",
-    b"DESC": "CorelDRAW 12.5 模板",
+    b"cdr8": _M("CorelDRAW 8.0（双向文本）"),
+    b"CDT ": _M("CorelDRAW 4.4 模板"),
+    b"CDST": _M("CorelDRAW 模板"),
+    b"DESC": _M("CorelDRAW 12.5 模板"),
 }
 
 # 13 起改用 X 系列 / 年份命名（版本号仍是主版本 × 100 + 次版本）
@@ -166,7 +286,7 @@ class CdrStructureError(LazyStructureError):
 def _version_name(major: int, minor: int) -> str:
     series = _SERIES_NAMES.get(major)
     if series:
-        return f"CorelDRAW {series}（{major}.{minor}）"
+        return _M("CorelDRAW {}（{}.{}）", series, major, minor)
     return f"CorelDRAW {major}.{minor}"
 
 
@@ -194,7 +314,7 @@ def _form_label(form: bytes) -> str:
         version = _form_version(form[3])
         if version:
             return _version_name(version // 100, version % 100)
-    return f"未知表单类型 {_form_text(form)}"
+    return _M("未知表单类型 {}", _form_text(form))
 
 
 def _version_info(ctx: dict) -> dict:
@@ -211,13 +331,17 @@ def _version_info(ctx: dict) -> dict:
             value = _read_u16(data, VERSION_OFFSET + 8)
             major, minor = divmod(value, 100)
             info["text"] = _version_name(major, minor)
-            info["detail"] = f"vrsn · 主版本 {major} × 100 + 次版本 {minor} = {value}"
+            info["detail"] = _M(
+                "vrsn · 主版本 {} × 100 + 次版本 {} = {}", major, minor, value
+            )
         elif tag == b"fver" and declared >= 16 and size >= VERSION_OFFSET + 8 + 16:
             # 16 字节内容：倒数第 2 字节主版本、倒数第 3 字节次版本
             minor = data[VERSION_OFFSET + 8 + 13]
             major = data[VERSION_OFFSET + 8 + 14]
             info["text"] = _version_name(major, minor)
-            info["detail"] = f"fver · 16 B · 主版本 {major} · 次版本 {minor}"
+            info["detail"] = _M(
+                "fver · 16 B · 主版本 {} · 次版本 {}", major, minor
+            )
     if not info["text"] and size >= FORM_OFFSET + FORM_SIZE:
         info["text"] = _form_label(bytes(data[FORM_OFFSET:FORM_OFFSET + FORM_SIZE]))
     ctx["version"] = info
@@ -271,7 +395,7 @@ def _cmpr_header(data, start: int, end: int) -> dict | None:
 
 
 def _inflate_zlib(
-    data, start: int, end: int, limit: int, budget: _CmprBudget, what: str
+    data, start: int, end: int, limit: int, budget: _CmprBudget, what: object
 ) -> tuple[bytes, str]:
     """解压一条 zlib 流：输出不超过 limit，并与预算共享总上限。
 
@@ -281,25 +405,25 @@ def _inflate_zlib(
         return b"", ""
     cap = budget.take(limit)
     if cap <= 0:
-        return b"", (
-            f"{what}超过解压总量上限（{CMPR_MAX_TOTAL // (1024 * 1024)} MB）"
+        return b"", what + _M(
+            "超过解压总量上限（{} MB）", CMPR_MAX_TOTAL // (1024 * 1024)
         )
     span = min(end - start, cap + CMPR_INPUT_SLACK)
     try:
         stream = zlib.decompressobj()
         raw = stream.decompress(bytes(data[start:start + span]), cap + 1)
     except zlib.error:
-        return b"", f"{what}压缩数据损坏，无法解压"
+        return b"", what + _M("压缩数据损坏，无法解压")
     if len(raw) > cap:
         if cap < limit:
-            return b"", (
-                f"{what}超过解压总量上限（{CMPR_MAX_TOTAL // (1024 * 1024)} MB）"
+            return b"", what + _M(
+                "超过解压总量上限（{} MB）", CMPR_MAX_TOTAL // (1024 * 1024)
             )
-        return b"", (
-            f"{what}解压超过上限（{limit // (1024 * 1024)} MB），已降级"
+        return b"", what + _M(
+            "解压超过上限（{} MB），已降级", limit // (1024 * 1024)
         )
     if not stream.eof:
-        return b"", f"{what}压缩数据不完整或长度越界，无法解压"
+        return b"", what + _M("压缩数据不完整或长度越界，无法解压")
     budget.spend(len(raw))
     return raw, ""
 
@@ -319,19 +443,20 @@ def decode_cmpr(
     """
     header = _cmpr_header(data, start, end)
     if header is None:
-        return b"", [], "压缩列表头不是 cmpr / CPng / 1 / 4，无法解压"
+        return b"", [], _M("压缩列表头不是 cmpr / CPng / 1 / 4，无法解压")
     if header["overrun"]:
-        return b"", [], (
-            f"压缩长度 {header['size']:,} B 超出列表范围（块声明长度越界）"
+        return b"", [], _M(
+            "压缩长度 {:,} B 超出列表范围（块声明长度越界）", header["size"]
         )
     if header["size"] > CMPR_MAX_INPUT:
-        return b"", [], (
-            f"压缩数据 {header['size']:,} B 超过解压输入上限"
-            f"（{CMPR_MAX_INPUT // (1024 * 1024)} MB）"
+        return b"", [], _M(
+            "压缩数据 {:,} B 超过解压输入上限（{} MB）",
+            header["size"],
+            CMPR_MAX_INPUT // (1024 * 1024),
         )
     budget = _CmprBudget(total)
     records, note = _inflate_zlib(
-        data, header["start"], header["end"], limit, budget, "记录流"
+        data, header["start"], header["end"], limit, budget, _M("记录流")
     )
     if note:
         return b"", [], note
@@ -341,26 +466,26 @@ def decode_cmpr(
         header["table_end"],
         CMPR_MAX_TABLE_OUTPUT,
         budget,
-        "块长度表",
+        _M("块长度表"),
     )
     if note:
         return b"", [], note
     if len(table_raw) % 4:
-        return b"", [], "块长度表长度不是 4 的倍数，无法解析记录边界"
+        return b"", [], _M("块长度表长度不是 4 的倍数，无法解析记录边界")
     count = len(table_raw) // 4
     if count > CMPR_MAX_ENTRIES:
-        return b"", [], (
-            f"块长度表 {count:,} 项超过上限（{CMPR_MAX_ENTRIES:,}）"
+        return b"", [], _M(
+            "块长度表 {:,} 项超过上限（{:,}）", count, CMPR_MAX_ENTRIES
         )
     lengths = [_read_u32(table_raw, index * 4) for index in range(count)]
     return records, lengths, ""
 
 
-def build_cmpr_notice(note: str, total_size: int) -> StructureResult:
+def build_cmpr_notice(note: object, total_size: int) -> StructureResult:
     """解压失败或超限时的可读降级：只给一个说明节点，不抛异常。"""
     child = lazy_common.make_node(
         node_type="chunk",
-        label="压缩列表",
+        label=_M("压缩列表"),
         path="/0",
         offset=0,
         length=0,
@@ -369,7 +494,7 @@ def build_cmpr_notice(note: str, total_size: int) -> StructureResult:
     )
     root = lazy_common.make_node(
         node_type="cdr",
-        label="CDR 压缩列表",
+        label=_M("CDR 压缩列表"),
         path="",
         offset=0,
         length=max(0, total_size),
@@ -477,7 +602,7 @@ def _version_record_descriptor(ctx: dict, rec: dict) -> dict:
     }
 
 
-def _cmpr_descriptor(ctx: dict, rec: dict, label: str, description: str) -> dict:
+def _cmpr_descriptor(ctx: dict, rec: dict, label: str, description: object) -> dict:
     """cmpr 压缩列表：数据节点 + ``tree_data.cmpr`` 标记，由节点框按需解压。
 
     解压后记录流里的偏移没有对应的真实文件位置；结构树这里只保留压缩后的字节
@@ -489,16 +614,18 @@ def _cmpr_descriptor(ctx: dict, rec: dict, label: str, description: str) -> dict
             label,
             rec["data_start"],
             rec["end"],
-            description + " · 压缩列表头不是 cmpr / CPng / 1 / 4，无法解压",
+            description
+            + " · "
+            + _M("压缩列表头不是 cmpr / CPng / 1 / 4，无法解压"),
             "chunk",
         )
         node["truncated"] = True
         return node
-    parts = [description, f"zlib（CPng）· 压缩 {header['size']:,} B"]
+    parts = [description, _M("zlib（CPng）· 压缩 {:,} B", header["size"])]
     if header["overrun"]:
-        parts.append("压缩长度越界（已截断）")
+        parts.append(_M("压缩长度越界（已截断）"))
     elif not ctx.get("bare"):
-        parts.append("节点框可解压查看记录")
+        parts.append(_M("节点框可解压查看记录"))
     node = _data_descriptor(
         label, rec["data_start"], rec["end"], _join(*parts), "chunk"
     )
@@ -523,7 +650,7 @@ def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
             "label": tag_text,
             "start": rec["start"],
             "end": rec["end"],
-            "description": "列表类型字段被截断",
+            "description": _M("列表类型字段被截断"),
             "truncated": True,
         }
     list_type = bytes(data[rec["data_start"]:rec["data_start"] + 4])
@@ -531,10 +658,10 @@ def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
     list_name = _CHUNK_NAMES.get(list_type, "")
     label = f"{tag_text} {list_text}"
     description = _join(
-        f"列表类型 {list_text}",
+        _M("列表类型 {}", list_text),
         list_name,
         f"{length:,} B",
-        "长度越界（已截断）" if rec["truncated"] else "",
+        _M("长度越界（已截断）") if rec["truncated"] else "",
     )
     if list_type == b"cmpr":
         return _cmpr_descriptor(ctx, rec, label, description)
@@ -544,7 +671,7 @@ def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
             "label": label,
             "start": rec["start"],
             "end": rec["end"],
-            "description": description + " · 嵌套超过深度上限，不再展开",
+            "description": description + " · " + _M("嵌套超过深度上限，不再展开"),
             "truncated": True,
         }
     return {
@@ -571,7 +698,9 @@ def _record_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
     length = max(0, rec["end"] - rec["data_start"])
     description = _join(
         name,
-        f"{length:,} B" if not rec["truncated"] else f"声明 {rec['declared']:,} B，已截断",
+        f"{length:,} B"
+        if not rec["truncated"]
+        else _M("声明 {:,} B，已截断", rec["declared"]),
     )
     node = _data_descriptor(tag_text, rec["data_start"], rec["end"], description, "chunk")
     if rec["truncated"]:
@@ -582,20 +711,20 @@ def _record_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
 def _header_descriptor(ctx: dict) -> dict:
     """RIFF 文件头：签名、声明长度与表单类型（版本字符换算成 CorelDRAW 版本）。"""
     data, size = ctx["data"], ctx["size"]
-    fields = [_field(data, "Signature", 0, 4, "RIFF · RIFF 容器")]
+    fields = [_field(data, "Signature", 0, 4, "RIFF · " + _M("RIFF 容器"))]
     if size >= 8:
         declared = _read_u32(data, 4)
         total = declared + 8
-        text = f"声明 {declared:,} B（含头共 {total:,} B）"
+        text = _M("声明 {:,} B（含头共 {:,} B）", declared, total)
         if total != size:
-            text += f" · 文件实际 {size:,} B"
-        fields.append(_field(data, "声明长度", 4, 4, text))
+            text = text + _M(" · 文件实际 {:,} B", size)
+        fields.append(_field(data, _M("声明长度"), 4, 4, text))
     if size >= FORM_OFFSET + FORM_SIZE:
         form = bytes(data[FORM_OFFSET:FORM_OFFSET + FORM_SIZE])
         fields.append(
             _field(
-                data, "表单类型", FORM_OFFSET, FORM_SIZE,
-                f"{_form_text(form)} · {_form_label(form)}",
+                data, _M("表单类型"), FORM_OFFSET, FORM_SIZE,
+                _form_text(form) + " · " + _form_label(form),
             )
         )
     version = _version_info(ctx)
@@ -604,7 +733,7 @@ def _header_descriptor(ctx: dict) -> dict:
         "label": "File Header",
         "start": 0,
         "end": min(12, size),
-        "description": _join(version["text"], "RIFF 容器"),
+        "description": _join(version["text"], _M("RIFF 容器")),
         "container": True,
         "has_children": True,
         "child": ("fields", fields),
@@ -625,10 +754,10 @@ def _root_children(ctx: dict):
     if cut:
         yield {
             "type": "chunk",
-            "label": "剩余记录",
+            "label": _M("剩余记录"),
             "start": min(stop, ctx["size"]),
             "end": ctx["size"],
-            "description": "记录无法继续解析或超过扫描上限（已截断）",
+            "description": _M("记录无法继续解析或超过扫描上限（已截断）"),
             "truncated": True,
         }
 
@@ -651,10 +780,10 @@ def _children(ctx: dict, desc: dict | None):
             if cut:
                 yield {
                     "type": "chunk",
-                    "label": "剩余记录",
+                    "label": _M("剩余记录"),
                     "start": min(stop, ctx["size"]),
                     "end": min(child[2], ctx["size"]),
-                    "description": "记录无法继续解析或超过扫描上限（已截断）",
+                    "description": _M("记录无法继续解析或超过扫描上限（已截断）"),
                     "truncated": True,
                 }
 
@@ -664,12 +793,14 @@ def _children(ctx: dict, desc: dict | None):
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < 12 or bytes(data[:4]) != SIGNATURE:
-        raise CdrStructureError("不是有效的 CorelDRAW 文件（缺少 RIFF 文件头）")
+        raise CdrStructureError(_M("不是有效的 CorelDRAW 文件（缺少 RIFF 文件头）"))
     form = bytes(data[FORM_OFFSET:FORM_OFFSET + FORM_SIZE])
     if not (form.startswith(b"CDR") or form.startswith(b"cdr") or form.startswith(b"CDT")):
         raise CdrStructureError(
-            f"RIFF 表单类型 {_form_text(form)} 不是 CDR，"
-            "仅支持 RIFF 容器的 CorelDRAW 文件"
+            _M(
+                "RIFF 表单类型 {} 不是 CDR，仅支持 RIFF 容器的 CorelDRAW 文件",
+                _form_text(form),
+            )
         )
     return {
         "data": data,
@@ -695,15 +826,15 @@ def _records_context(
 
 def _records_root_descriptor(ctx: dict, size: int) -> dict:
     records, _stop, cut = _top_records(ctx)
-    count = f"{len(records)} 个记录块"
+    count = _M("{} 个记录块", len(records))
     if cut:
-        count += "（未扫描完）"
+        count = count + _M("（未扫描完）")
     return {
         "type": "cdr",
-        "label": "CDR 压缩列表",
+        "label": _M("CDR 压缩列表"),
         "start": 0,
         "end": size,
-        "description": _join("解压后的 CDR 记录", count, "按需展开"),
+        "description": _join(_M("解压后的 CDR 记录"), count, _M("按需展开")),
         "container": True,
         "has_children": True,
     }
@@ -712,15 +843,15 @@ def _records_root_descriptor(ctx: dict, size: int) -> dict:
 def _root_descriptor(ctx: dict, size: int) -> dict:
     version = _version_info(ctx)
     records, _stop, cut = _top_records(ctx)
-    count = f"{len(records)} 个顶层记录块"
+    count = _M("{} 个顶层记录块", len(records))
     if cut:
-        count += "（未扫描完）"
+        count = count + _M("（未扫描完）")
     return {
         "type": "cdr",
         "label": "CDR",
         "start": 0,
         "end": size,
-        "description": _join(version["text"], count, "按需展开"),
+        "description": _join(version["text"], count, _M("按需展开")),
         "container": True,
         "has_children": True,
     }
@@ -743,7 +874,7 @@ def build_result(
         error_cls=CdrStructureError,
         format="cdr",
         references=CDR_REFERENCES,
-        empty_message="文件为空，无法解析 CDR 结构",
+        empty_message=_M("文件为空，无法解析 CDR 结构"),
         ctx_factory=_context,
         children=_children,
         root_factory=_root_descriptor,
@@ -773,7 +904,7 @@ def build_records_result(
         error_cls=CdrStructureError,
         format="cdr",
         references=CDR_REFERENCES,
-        empty_message="解压结果为空，无法解析 CDR 记录",
+        empty_message=_M("解压结果为空，无法解析 CDR 记录"),
         ctx_factory=lambda data, size, deadline: _records_context(
             data, size, deadline, lengths
         ),

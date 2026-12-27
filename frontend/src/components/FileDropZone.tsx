@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { MAX_UPLOAD_BYTES, uploadFile } from "@/services/api";
 import type { FileUploadResponse } from "@/types";
+import { useLocale } from "@/i18n";
 
 interface FileDropZoneProps {
   onFileLoaded?: (response: FileUploadResponse) => void;
@@ -17,6 +18,7 @@ interface FileDropZoneProps {
 }
 
 export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
+  const { t } = useLocale();
   const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,9 +41,7 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
   const handleFile = useCallback(
     async (file: File) => {
       if (file.size > MAX_UPLOAD_BYTES) {
-        setError(
-          `文件大小超过上限（最大 ${MAX_UPLOAD_BYTES / (1024 * 1024)}MB）`
-        );
+        setError(t("upload.tooLarge", MAX_UPLOAD_BYTES / (1024 * 1024)));
         return;
       }
       setLoading(true);
@@ -50,12 +50,12 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
         const response = await uploadFile(file);
         onFileLoaded?.(response);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "上传失败");
+        setError(e instanceof Error ? e.message : t("upload.failed"));
       } finally {
         setLoading(false);
       }
     },
-    [onFileLoaded]
+    [onFileLoaded, t]
   );
 
   const handleDrop = useCallback(
@@ -82,7 +82,7 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
   const uploadPrompt = (
     <>
       <p className="text-muted-foreground text-sm">
-        {isDragging ? "释放以导入文件" : "拖拽文件到此处"}
+        {isDragging ? t("upload.release") : t("upload.drag")}
       </p>
       <input
         type="file"
@@ -92,12 +92,12 @@ export function FileDropZone({ onFileLoaded, details }: FileDropZoneProps) {
         disabled={loading}
       />
       {loading ? (
-        <Button disabled>正在处理...</Button>
+        <Button disabled>{t("upload.processing")}</Button>
       ) : (
         <Button
           render={
             <label htmlFor="file-upload" className="cursor-pointer">
-              选择文件
+              {t("upload.choose")}
             </label>
           }
         />

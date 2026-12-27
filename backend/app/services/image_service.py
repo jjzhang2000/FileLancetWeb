@@ -12,9 +12,17 @@ from pathlib import Path
 
 from PIL import Image
 
+from app import i18n
 from app.services import exif_tags, meta_detail
 
 logger = logging.getLogger(__name__)
+
+# 本模块的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    " …（共 {:,} 字节，仅显示前 1K）": (
+        " …({:,} bytes in total, showing the first 1K)"
+    ),
+})
 
 # 原始字节属性的十六进制预览上限：与属性区/字节视图的 1K 截断口径一致
 _RAW_PREVIEW_BYTES = 1024
@@ -51,13 +59,13 @@ def _decode_exif_encoded(raw: bytes) -> str | None:
     return None
 
 
-def _hex(raw: bytes) -> str:
+def _hex(raw: bytes) -> object:
     """字节转十六进制文本；超过 1K 按属性区截断规则处理。"""
     if len(raw) <= _RAW_PREVIEW_BYTES:
         return raw.hex(" ")
     return (
         raw[:_RAW_PREVIEW_BYTES].hex(" ")
-        + f" …（共 {len(raw):,} 字节，仅显示前 1K）"
+        + _M(" …（共 {:,} 字节，仅显示前 1K）", len(raw))
     )
 
 
@@ -73,9 +81,9 @@ def _format_size(size: int) -> str:
     return f"{value:.1f} GB"
 
 
-def _parse_value(value, tag_id: int = 0, tag_name: str = "") -> str:
+def _parse_value(value, tag_id: int = 0, tag_name: str = "") -> object:
     """将任意 EXIF 值转为可读字符串，遵循'原始值 [解释]'格式。"""
-    note: str | None = None  # 解释文本
+    note: object | None = None  # 解释文本
 
     # ── 1. 尝试提取原始字节 ──
     raw = _to_bytes(value)
@@ -152,14 +160,14 @@ def _raw_val(value) -> str:
     return str(value)
 
 
-def _fmt(raw: str, note: str | None) -> str:
+def _fmt(raw: object, note: object) -> object:
     """组合原始值 + 解释。"""
     if note:
-        return f"{raw} [{note}]"
+        return raw + " [" + note + "]"
     return raw
 
 
-def _with_date_or_meaning_note(raw: str, tag_id: int) -> str:
+def _with_date_or_meaning_note(raw: str, tag_id: int) -> object:
     """对字符串值添加日期格式或含义解释。"""
     # 优先日期格式
     if tag_id in (0x0132, 0x9003, 0x9004, 29):
@@ -242,14 +250,16 @@ def _iter_ifd(exif_obj, ifd_id: int, ifd_name: str, make_hint: str = "") -> list
             parsed = _format_size(len(raw_bytes))
         else:
             parsed = _parse_value(value, tag_id, tag_name)
+        value_zh, value_en = i18n.split(parsed)
         logger.debug(
             "EXIF tag=%d name=%s type=%s ifd=%s value=%s",
-            tag_id, tag_name, type(value).__name__, ifd_label, parsed[:80],
+            tag_id, tag_name, type(value).__name__, ifd_label, value_zh[:80],
         )
         entry = {
             "tag_id": tag_id,
             "tag_name": tag_name,
-            "value": parsed,
+            "value": value_zh,
+            "value_en": value_en,
             "ifd": ifd_label,
         }
         if detail:

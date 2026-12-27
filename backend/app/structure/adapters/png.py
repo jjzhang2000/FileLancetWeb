@@ -24,6 +24,7 @@ from __future__ import annotations
 import zlib
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -36,8 +37,80 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "PNG 规范 (W3C)": "PNG specification (W3C)",
+    "灰度": "Grayscale",
+    "真彩色": "Truecolor",
+    "索引色": "Indexed color",
+    "灰度 + Alpha": "Grayscale + alpha",
+    "真彩色 + Alpha": "Truecolor + alpha",
+    "颜色类型 {}": "Color type {}",
+    "自适应滤波": "Adaptive filtering",
+    "无隔行": "No interlace",
+    "Adam7 隔行": "Adam7 interlaced",
+    "隔行方式 {}": "Interlace method {}",
+    "感知": "Perceptual",
+    "相对色度": "Relative colorimetric",
+    "饱和": "Saturation",
+    "绝对色度": "Absolute colorimetric",
+    "渲染意图 {}": "Rendering intent {}",
+    "文本块缺少关键字分隔符": "Text chunk has no keyword separator",
+    "压缩文本块为空": "Compressed text chunk is empty",
+    "未知压缩方法 {}": "Unknown compression method {}",
+    "压缩文本无法解压": "Compressed text cannot be inflated",
+    "iTXt 头部被截断": "iTXt header is truncated",
+    "iTXt 缺少语言标签结束符": "iTXt is missing a language tag terminator",
+    "iTXt 缺少译名结束符": "iTXt is missing a translated keyword terminator",
+    " · CRC 校验值缺失": " · CRC value missing",
+    " · CRC 错误": " · CRC mismatch",
+    "宽度": "Width",
+    "高度": "Height",
+    "位深": "Bit depth",
+    "{} 位": "{} bit",
+    "颜色类型": "Color type",
+    "压缩方式": "Compression",
+    "方法 {}": "Method {}",
+    "滤波方式": "Filter",
+    "隔行方式": "Interlace",
+    "方式 {}": "Method {}",
+    "类型 {}": "Type {}",
+    "伽马 {}": "Gamma {}",
+    "白点 ({}, {}) · 8 项色度坐标": "White point ({}, {}) · 8 chromaticity values",
+    "配置 {} · 压缩剖面": "Profile {} · compressed profile",
+    "ICC 色彩配置": "ICC color profile",
+    "像素/米": "pixels/meter",
+    "未知单位": "unknown unit",
+    "剩余 {} B 不足一个块头（已截断）": (
+        "Remaining {} B is shorter than a chunk header (truncated)"
+    ),
+    " · 块长越界（剩余 {} B），已截断": (
+        " · Chunk length overruns the file ({} B left), truncated"
+    ),
+    "{} 种颜色": "{} colors",
+    "调色板长度 {} B 不是 3 的倍数": (
+        "Palette length {} B is not a multiple of 3"
+    ),
+    "图像数据结束": "End of image data",
+    "{} 个块，共 {} B（块过多，已停止聚合）": (
+        "{} chunks, {} B total (too many chunks, aggregation stopped)"
+    ),
+    "{} 个块聚合，共 {} B": "{} chunks aggregated, {} B total",
+    "89 50 4E 47 0D 0A 1A 0A · PNG 文件签名": (
+        "89 50 4E 47 0D 0A 1A 0A · PNG file signature"
+    ),
+    "不是有效的 PNG 文件（文件签名不符）": (
+        "Not a valid PNG file (signature mismatch)"
+    ),
+    "文件为空，无法解析 PNG 结构": "File is empty; PNG structure cannot be parsed",
+})
+
 PNG_REFERENCES = (
-    StructureReference(label="PNG 规范 (W3C)", url="https://www.w3.org/TR/png-3/"),
+    StructureReference(
+        label="PNG 规范 (W3C)",
+        label_en="PNG specification (W3C)",
+        url="https://www.w3.org/TR/png-3/",
+    ),
     StructureReference(
         label="ISO/IEC 15948", url="https://www.iso.org/standard/29581.html"
     ),
@@ -47,25 +120,25 @@ SIGNATURE = b"\x89PNG\r\n\x1a\n"
 SIGNATURE_LEN = len(SIGNATURE)
 
 # IHDR 颜色类型
-_COLOR_TYPES: dict[int, str] = {
-    0: "灰度",
-    2: "真彩色",
-    3: "索引色",
-    4: "灰度 + Alpha",
-    6: "真彩色 + Alpha",
+_COLOR_TYPES: dict[int, object] = {
+    0: _M("灰度"),
+    2: _M("真彩色"),
+    3: _M("索引色"),
+    4: _M("灰度 + Alpha"),
+    6: _M("真彩色 + Alpha"),
 }
 
 # IHDR 压缩方式 / 滤波方式（PNG 只定义了 0）
 _COMPRESSIONS: dict[int, str] = {0: "deflate"}
-_FILTERS: dict[int, str] = {0: "自适应滤波"}
-_INTERLACE: dict[int, str] = {0: "无隔行", 1: "Adam7 隔行"}
+_FILTERS: dict[int, object] = {0: _M("自适应滤波")}
+_INTERLACE: dict[int, object] = {0: _M("无隔行"), 1: _M("Adam7 隔行")}
 
 # sRGB 渲染意图
-_SRGB_INTENTS: dict[int, str] = {
-    0: "感知",
-    1: "相对色度",
-    2: "饱和",
-    3: "绝对色度",
+_SRGB_INTENTS: dict[int, object] = {
+    0: _M("感知"),
+    1: _M("相对色度"),
+    2: _M("饱和"),
+    3: _M("绝对色度"),
 }
 
 _TEXT_CHUNKS = frozenset({b"tEXt", b"zTXt", b"iTXt"})
@@ -109,7 +182,7 @@ def _parse_text(
     body = bytes(data[start:end])
     split = body.find(b"\x00")
     if split < 0:
-        return "", "", "文本块缺少关键字分隔符"
+        return "", "", _M("文本块缺少关键字分隔符")
     keyword = body[:split].decode("latin-1").strip()
     rest = body[split + 1:]
 
@@ -118,33 +191,33 @@ def _parse_text(
 
     if ctype == b"zTXt":
         if not rest:
-            return keyword, "", "压缩文本块为空"
+            return keyword, "", _M("压缩文本块为空")
         if rest[0] != 0:
-            return keyword, "", f"未知压缩方法 {rest[0]}"
+            return keyword, "", _M("未知压缩方法 {}", rest[0])
         raw = _inflate(rest[1:], limit)
         if raw is None:
-            return keyword, "", "压缩文本无法解压"
+            return keyword, "", _M("压缩文本无法解压")
         return keyword, raw.decode("latin-1"), None
 
     # iTXt：压缩标志 + 压缩方法 + 语言标签 + 译名 + 正文
     if len(rest) < 2:
-        return keyword, "", "iTXt 头部被截断"
+        return keyword, "", _M("iTXt 头部被截断")
     compressed, method = rest[0], rest[1]
     tail = rest[2:]
     lang_end = tail.find(b"\x00")
     if lang_end < 0:
-        return keyword, "", "iTXt 缺少语言标签结束符"
+        return keyword, "", _M("iTXt 缺少语言标签结束符")
     tail = tail[lang_end + 1:]
     trans_end = tail.find(b"\x00")
     if trans_end < 0:
-        return keyword, "", "iTXt 缺少译名结束符"
+        return keyword, "", _M("iTXt 缺少译名结束符")
     raw = tail[trans_end + 1:]
     if compressed:
         if method != 0:
-            return keyword, "", f"未知压缩方法 {method}"
+            return keyword, "", _M("未知压缩方法 {}", method)
         raw = _inflate(raw, limit)
         if raw is None:
-            return keyword, "", "压缩文本无法解压"
+            return keyword, "", _M("压缩文本无法解压")
     return keyword, raw.decode("utf-8", "replace"), None
 
 
@@ -163,18 +236,18 @@ def _crc_note(
     """
     data, size = ctx["data"], ctx["size"]
     if data_end + 4 > size:
-        return " · CRC 校验值缺失", True
+        return _M(" · CRC 校验值缺失"), True
     if payload > _CRC_CHECK_MAX_BYTES or ctx["deadline"].due():
         return "", False
     stored = _read_be32(data, data_end)
     actual = zlib.crc32(bytes(data[type_start:data_end])) & 0xFFFFFFFF
-    return (" · CRC 错误" if actual != stored else "", False)
+    return (_M(" · CRC 错误") if actual != stored else "", False)
 
 
-def _ihdr_fields(data, start: int, payload: int) -> tuple[list[dict], str]:
+def _ihdr_fields(data, start: int, payload: int) -> tuple[list[dict], object]:
     """IHDR 的字段描述符与一行摘要。"""
     fields: list[dict] = []
-    parts: list[str] = []
+    parts: list[object] = []
 
     if payload >= 8:
         width = _read_be32(data, start)
@@ -183,25 +256,35 @@ def _ihdr_fields(data, start: int, payload: int) -> tuple[list[dict], str]:
     else:
         width = height = 0
 
-    specs: list[tuple[str, int, int, str]] = []
+    specs: list[tuple[object, int, int, object]] = []
     if payload >= 8:
-        specs.append(("宽度", 0, 4, f"{width} px"))
-        specs.append(("高度", 4, 4, f"{height} px"))
+        specs.append((_M("宽度"), 0, 4, f"{width} px"))
+        specs.append((_M("高度"), 4, 4, f"{height} px"))
     if payload >= 13:
         depth = data[start + 8]
         color = data[start + 9]
         compression = data[start + 10]
         filter_method = data[start + 11]
         interlace = data[start + 12]
-        parts.append(f"{depth} 位")
-        parts.append(_COLOR_TYPES.get(color, f"颜色类型 {color}"))
-        parts.append(_INTERLACE.get(interlace, f"隔行方式 {interlace}"))
+        parts.append(_M("{} 位", depth))
+        parts.append(_COLOR_TYPES.get(color, _M("颜色类型 {}", color)))
+        parts.append(_INTERLACE.get(interlace, _M("隔行方式 {}", interlace)))
         specs.extend((
-            ("位深", 8, 1, f"{depth} 位"),
-            ("颜色类型", 9, 1, _COLOR_TYPES.get(color, f"类型 {color}")),
-            ("压缩方式", 10, 1, _COMPRESSIONS.get(compression, f"方法 {compression}")),
-            ("滤波方式", 11, 1, _FILTERS.get(filter_method, f"方法 {filter_method}")),
-            ("隔行方式", 12, 1, _INTERLACE.get(interlace, f"方式 {interlace}")),
+            (_M("位深"), 8, 1, _M("{} 位", depth)),
+            (_M("颜色类型"), 9, 1, _COLOR_TYPES.get(color, _M("类型 {}", color))),
+            (
+                _M("压缩方式"),
+                10,
+                1,
+                _COMPRESSIONS.get(compression, _M("方法 {}", compression)),
+            ),
+            (
+                _M("滤波方式"),
+                11,
+                1,
+                _FILTERS.get(filter_method, _M("方法 {}", filter_method)),
+            ),
+            (_M("隔行方式"), 12, 1, _INTERLACE.get(interlace, _M("方式 {}", interlace))),
         ))
 
     for label, offset, length, text in specs:
@@ -216,10 +299,10 @@ def _ihdr_fields(data, start: int, payload: int) -> tuple[list[dict], str]:
             "description": text,
             "value": ("hex", pos, pos + length),
         })
-    return fields, " · ".join(parts)
+    return fields, i18n.join(" · ", *parts)
 
 
-def _describe_chunk(data, name: str, start: int, payload: int) -> str:
+def _describe_chunk(data, name: str, start: int, payload: int) -> object:
     """已知辅助块的文字说明；未知块返回空串（由调用方补长度）。"""
     if name == "tIME" and payload >= 7:
         return (
@@ -227,23 +310,27 @@ def _describe_chunk(data, name: str, start: int, payload: int) -> str:
             f"{data[start + 4]:02d}:{data[start + 5]:02d}:{data[start + 6]:02d}"
         )
     if name == "gAMA" and payload >= 4:
-        return f"伽马 {_read_be32(data, start) / 100000:.5f}"
+        return _M("伽马 {}", f"{_read_be32(data, start) / 100000:.5f}")
     if name == "cHRM" and payload >= 32:
         white_x = _read_be32(data, start) / 100000
         white_y = _read_be32(data, start + 4) / 100000
-        return f"白点 ({white_x:.4f}, {white_y:.4f}) · 8 项色度坐标"
+        return _M(
+            "白点 ({}, {}) · 8 项色度坐标",
+            f"{white_x:.4f}",
+            f"{white_y:.4f}",
+        )
     if name == "iCCP":
         window = bytes(data[start:start + min(payload, 256)])
         split = window.find(b"\x00")
         if split > 0:
             profile = window[:split].decode("latin-1")
-            return f"配置 {profile} · 压缩剖面"
-        return "ICC 色彩配置"
+            return _M("配置 {} · 压缩剖面", profile)
+        return _M("ICC 色彩配置")
     if name == "sRGB" and payload >= 1:
-        return _SRGB_INTENTS.get(data[start], f"渲染意图 {data[start]}")
+        return _SRGB_INTENTS.get(data[start], _M("渲染意图 {}", data[start]))
     if name == "pHYs" and payload >= 9:
-        unit = "像素/米" if data[start + 8] == 1 else "未知单位"
-        return f"{_read_be32(data, start)} × {_read_be32(data, start + 4)} {unit}"
+        unit = _M("像素/米") if data[start + 8] == 1 else _M("未知单位")
+        return f"{_read_be32(data, start)} × {_read_be32(data, start + 4)} " + unit
     return ""
 
 
@@ -257,7 +344,9 @@ def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
             "label": "Trailing",
             "start": pos,
             "end": size,
-            "description": f"剩余 {size - pos} B 不足一个块头（已截断）",
+            "description": _M(
+                "剩余 {} B 不足一个块头（已截断）", size - pos
+            ),
             "truncated": True,
             "value": ("hex", pos, size),
         }, size, True
@@ -275,7 +364,7 @@ def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
     crc_end = data_end
     crc_note = ""
     if overrun:
-        crc_note = f" · 块长越界（剩余 {size - data_start} B），已截断"
+        crc_note = _M(" · 块长越界（剩余 {} B），已截断", size - data_start)
     else:
         crc_note, crc_missing = _crc_note(ctx, pos + 4, data_end, payload)
         truncated = crc_missing
@@ -305,9 +394,9 @@ def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
         entries = payload // 3
         aligned = entries > 0 and payload % 3 == 0
         if aligned:
-            desc = f"{entries} 种颜色"
+            desc = _M("{} 种颜色", entries)
         else:
-            desc = f"调色板长度 {payload} B 不是 3 的倍数"
+            desc = _M("调色板长度 {} B 不是 3 的倍数", payload)
         return {
             "type": "chunk",
             "label": name,
@@ -356,13 +445,13 @@ def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
             "label": name,
             "start": pos,
             "end": next_pos,
-            "description": "图像数据结束" + crc_note,
+            "description": _M("图像数据结束") + crc_note,
             "truncated": truncated,
             "value": ("hex", pos, next_pos),
         }, next_pos, True
 
     detail = _describe_chunk(data, name, data_start, payload)
-    desc = f"{detail} · {payload} B" if detail else f"{payload} B"
+    desc = i18n.join(" · ", detail, f"{payload} B")
     has_children = payload > 0 or crc_end > data_end
     return {
         "type": "chunk",
@@ -398,8 +487,8 @@ def _idat_group(
                 "label": "IDAT",
                 "start": pos,
                 "end": cursor,
-                "description": (
-                    f"{len(chunks)} 个块，共 {total} B（块过多，已停止聚合）"
+                "description": _M(
+                    "{} 个块，共 {} B（块过多，已停止聚合）", len(chunks), total
                 ),
                 "truncated": True,
             }, size, True
@@ -421,7 +510,7 @@ def _idat_group(
         "label": "IDAT",
         "start": pos,
         "end": cursor,
-        "description": f"{len(chunks)} 个块聚合，共 {total} B",
+        "description": _M("{} 个块聚合，共 {} B", len(chunks), total),
         "container": True,
         "has_children": True,
         "truncated": truncated,
@@ -442,7 +531,7 @@ def _iter_chunks(ctx: dict):
         "label": "Signature",
         "start": 0,
         "end": min(SIGNATURE_LEN, size),
-        "description": "89 50 4E 47 0D 0A 1A 0A · PNG 文件签名",
+        "description": _M("89 50 4E 47 0D 0A 1A 0A · PNG 文件签名"),
         "value": ("hex", 0, min(SIGNATURE_LEN, size)),
     }
 
@@ -502,7 +591,7 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
         _, start, end, ctype = spec
         _, text, error = _parse_text(data, start, end, ctype)
         if error:
-            return error, False
+            return str(error), False
         return lazy_common.value_text(text)
     return lazy_common.resolve_value(data, spec)
 
@@ -514,7 +603,7 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < SIGNATURE_LEN or bytes(data[:SIGNATURE_LEN]) != SIGNATURE:
-        raise PngStructureError("不是有效的 PNG 文件（文件签名不符）")
+        raise PngStructureError(_M("不是有效的 PNG 文件（文件签名不符）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -535,7 +624,7 @@ def build_result(
         error_cls=PngStructureError,
         format="png",
         references=PNG_REFERENCES,
-        empty_message="文件为空，无法解析 PNG 结构",
+        empty_message=_M("文件为空，无法解析 PNG 结构"),
         ctx_factory=_context,
         children=_children,
         resolve=_resolve_value,

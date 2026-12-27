@@ -23,6 +23,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
@@ -39,6 +40,14 @@ from app.structure.model import (
     StructureReference,
     StructureResult,
 )
+
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "按需展开": "Expand on demand",
+    "节点路径不存在": "Node path does not exist",
+    "文件为空，无法解析结构": "File is empty; structure cannot be parsed",
+    "该节点没有子项": "This node has no children",
+})
 
 XML_REFERENCES = (
     StructureReference(label="XML 1.0", url="https://www.w3.org/TR/xml/"),
@@ -508,7 +517,7 @@ def _locate(data, indices: list[int], html: bool) -> dict:
     node: dict | None = None
     for index in indices:
         if node is not None and node["type"] != _TYPE_ELEMENT:
-            raise MarkupStructureError("节点路径不存在")
+            raise MarkupStructureError(_M("节点路径不存在"))
         source = (
             _document_children(data, html, None, eager_end=False)
             if node is None
@@ -520,7 +529,7 @@ def _locate(data, indices: list[int], html: bool) -> dict:
                 found = child
                 break
         if found is None:
-            raise MarkupStructureError("节点路径不存在")
+            raise MarkupStructureError(_M("节点路径不存在"))
         node = found
     return node
 
@@ -544,7 +553,7 @@ def build_result(
     html = mode == "html"
     total_size = path.stat().st_size
     if total_size == 0:
-        raise MarkupStructureError("文件为空，无法解析结构")
+        raise MarkupStructureError(_M("文件为空，无法解析结构"))
 
     offset = max(0, offset)
     limit = min(max(1, limit), MAX_PAGE_SIZE)
@@ -560,7 +569,7 @@ def build_result(
 
         if target is not None and target["type"] != _TYPE_ELEMENT:
             if not want_value:
-                raise MarkupStructureError("该节点没有子项")
+                raise MarkupStructureError(_M("该节点没有子项"))
             text = lazy_common.decode(data, target["vstart"], target["vend"])
             value, value_truncated = lazy_common.value_text(text)
 
@@ -578,7 +587,7 @@ def build_result(
 
         if target is None:
             root_label = _ROOT_NAMES.get(mode, mode.upper())
-            root_description = "按需展开"
+            root_description = _M("按需展开")
             root_offset = 0
             root_length = total_size
             root_type = mode
@@ -601,13 +610,17 @@ def build_result(
                     )
                 )
 
+    root_label_zh, root_label_en = i18n.split(root_label)
+    root_desc_zh, root_desc_en = i18n.split(root_description)
     root = StructureNode(
         kind=NodeKind.TREE,
         name=root_type,
-        label=root_label,
+        label=root_label_zh,
+        label_en=root_label_en,
         offset=root_offset,
         length=root_length,
-        description=root_description,
+        description=root_desc_zh,
+        description_en=root_desc_en,
         children=children,
         extra={
             "tree_path": pointer,

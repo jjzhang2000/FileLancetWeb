@@ -16,8 +16,16 @@ const FIXTURES_DIR = path.join(TMP_ROOT, 'fixtures', 'pdf-preview')
 const SHOTS_DIR = path.join(REPO_ROOT, '.screenshots')
 
 const argv = process.argv.slice(2)
-const TARGET_URL =
+// 持久 profile 会残留手选语言：用 ?lang=zh 固定中文，避免默认语言变化让中文选择器失效
+const BASE_URL =
   argv.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4173/filelancet/'
+const TARGET_URL = withLang(BASE_URL, 'zh')
+
+function withLang(url, lang) {
+  const parsed = new URL(url)
+  parsed.searchParams.set('lang', lang)
+  return parsed.toString()
+}
 
 for (const dir of [TMP_DIR, BROWSERS_PATH, PROFILE_DIR, FIXTURES_DIR, SHOTS_DIR]) {
   fs.mkdirSync(dir, { recursive: true })
@@ -104,6 +112,7 @@ const pw = await import(
 const { chromium } = pw.default ?? pw
 const context = await chromium.launchPersistentContext(PROFILE_DIR, {
   headless: true,
+  locale: 'zh-CN',
   viewport: { width: 1440, height: 1000 },
 })
 

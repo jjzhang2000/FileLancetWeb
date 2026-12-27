@@ -4,6 +4,7 @@ import { Pager } from "@/components/Pager";
 import { PreviewState } from "@/components/PreviewState";
 import { epubResourceURL, getEpubChapter, getEpubOutline } from "@/services/api";
 import type { EpubChapter, EpubOutline } from "@/types";
+import { useLocale } from "@/i18n";
 
 /** 翻页目标：具体页码，或「本章末页」（等实测出页数后再定位） */
 type PageTarget = number | "last";
@@ -28,6 +29,7 @@ interface EpubPreviewProps {
  *   图片经 `data-epub-path` 换成资源接口直链，不执行任何书籍自带脚本。
  */
 export function EpubPreview({ fileId }: EpubPreviewProps) {
+  const { t, pick } = useLocale();
   const [outline, setOutline] = useState<EpubOutline | null>(null);
   const [chapter, setChapter] = useState<EpubChapter | null>(null);
   const [chapterIndex, setChapterIndex] = useState(0);
@@ -63,12 +65,12 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
       } catch (e) {
         if (token !== requestRef.current) return;
         setChapter(null);
-        setError(e instanceof Error ? e.message : "章节加载失败");
+        setError(e instanceof Error ? e.message : t("epub.chapterFailed"));
       } finally {
         if (token === requestRef.current) setLoading(false);
       }
     },
-    [fileId]
+    [fileId, t]
   );
 
   // 目录：换文件后重新取章节表，再加载第一章
@@ -88,23 +90,23 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
       })
       .catch((e) => {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : "目录加载失败");
+        setError(e instanceof Error ? e.message : t("epub.outlineFailed"));
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [fileId]);
+  }, [fileId, t]);
 
   useEffect(() => {
     if (!outline) return;
     if (outline.chapter_count <= 0) {
-      setError("这本电子书没有可预览的章节");
+      setError(t("epub.noChapters"));
       setLoading(false);
       return;
     }
     void loadChapter(0, 0);
-  }, [outline, loadChapter]);
+  }, [outline, loadChapter, t]);
 
   /**
    * 标定一次分页：页宽/页高取内容框实测值，正文宽度按列内元素的真实边界量
@@ -234,15 +236,21 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
   );
 
   const chapterTitle =
-    chapter?.title || outline?.chapters[chapterIndex]?.title || "";
-  const hint = loading ? "加载中..." : chapter?.note || outline?.note || "";
+    chapter?.title ||
+    outline?.chapters[chapterIndex]?.title ||
+    // 书名里没有章节标题时按语言补「第 N 章」
+    t("epub.chapter", chapterIndex + 1);
+  // 章节自带的提示优先于目录提示，英文版跟随同一条来源
+  const noteZh = chapter?.note || outline?.note || "";
+  const noteEn = chapter?.note ? chapter.note_en : outline?.note_en;
+  const hint = loading ? t("epub.loading") : pick(noteZh, noteEn);
   // 内容为空（解析/解压失败、章节缺失）时给可读提示，整页不报错
   const emptyMessage = error
     ? error
     : loading
-      ? "正在加载章节..."
+      ? t("epub.chapterLoading")
       : chapter && !chapter.html
-        ? chapter.note || "该章节没有可显示的内容"
+        ? pick(chapter.note, chapter.note_en) || t("epub.emptyChapter")
         : "";
 
   // 整章只排一次多列布局：宽度取足够多的列位，浏览器只创建正文用到的列
@@ -292,12 +300,13 @@ export function EpubPreview({ fileId }: EpubPreviewProps) {
         onLast={goLast}
         title={[chapterTitle, hint].filter(Boolean).join(" · ")}
       >
-        {`第 ${page + 1} / ${pageCount} 页 · 第 ${chapterIndex + 1} / ${Math.max(
-          totalChapters,
-          1
-        )} 章${chapterTitle ? `　${chapterTitle}` : ""}${
-          hint ? `　${hint}` : ""
-        }`}
+        {`${t(
+          "epub.position",
+          page + 1,
+          pageCount,
+          chapterIndex + 1,
+          Math.max(totalChapters, 1)
+        )}${chapterTitle ? `　${chapterTitle}` : ""}${hint ? `　${hint}` : ""}`}
       </Pager>
     </div>
   );

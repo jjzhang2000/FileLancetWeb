@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import type { StructureQuery } from "@/services/api";
 import type { DataNodeTarget, FileStructure, StructureNode } from "@/types";
 import { formatOffset, formatSize } from "@/lib/format";
+import { useLocale } from "@/i18n";
+import type { MessageKey } from "@/i18n/zh";
 
 interface LazyStructureTreeProps {
   structure: FileStructure;
@@ -48,90 +50,90 @@ interface ChildPage {
 const INDENT_STEP = 12;
 const INDENT_MAX_DEPTH = 8;
 
-/** 节点类型的中文展示名；JSON 数值类型沿用原有英文名 */
-const TYPE_LABELS: Record<string, string> = {
-  element: "元素",
-  attribute: "属性",
-  text: "文本",
-  comment: "注释",
-  doctype: "文档类型",
-  "processing-instruction": "处理指令",
-  cdata: "CDATA",
-  bom: "BOM",
-  rule: "规则",
-  "at-rule": "@规则",
-  declaration: "声明",
-  stylesheet: "样式表",
-  segment: "段",
-  table: "表",
-  header: "头部",
-  tiff: "TIFF",
-  ifd: "IFD",
-  entry: "条目",
-  data: "数据",
-  strip: "条带",
-  tile: "瓦片",
-  signature: "签名",
-  chunk: "块",
-  field: "字段",
-  color: "颜色",
-  crc: "CRC",
-  screen: "逻辑屏幕",
-  palette: "调色板",
-  image: "图像",
-  "image-data": "图像数据",
-  bmp: "BMP",
-  dib: "DIB 头",
-  "bit-masks": "位掩码",
-  "pixel-data": "像素数据",
-  trailing: "尾部数据",
-  psd: "PSD",
-  psb: "PSB",
-  "color-mode-data": "颜色模式数据",
-  "image-resources": "图像资源",
-  resource: "资源",
-  "layer-mask": "图层与蒙版",
-  "layer-info": "图层信息",
-  layer: "图层",
-  channel: "通道",
-  "global-mask": "全局蒙版",
-  "additional-info": "附加信息",
-  subblock: "子块",
-  extension: "扩展",
-  application: "应用扩展",
-  trailer: "结束符",
-  zip: "ZIP",
-  "central-directory": "中央目录",
-  record: "记录",
-  folder: "目录",
-  "local-header": "本地文件头",
-  epub: "EPUB",
-  container: "容器",
-  rootfile: "OPF 引用",
-  metadata: "元数据",
-  manifest: "清单",
-  spine: "阅读顺序",
-  guide: "指南",
-  toc: "目录",
-  chapter: "章节",
-  item: "资源",
-  itemref: "顺序项",
-  reference: "指南项",
-  pdf: "PDF",
-  xref: "交叉引用",
-  "xref-row": "表项",
-  object: "对象",
-  objstm: "对象流",
-  pages: "页面树",
-  page: "页面",
-  encryption: "加密",
-  eof: "文件尾",
-  ai: "AI",
-  "ai-private": "AI 私有数据",
-  dsc: "DSC",
-  "dsc-comment": "DSC 注释",
-  "ps-pages": "页面",
-  cdr: "CDR",
+/** 节点类型 → 文案键；未收录的类型（如 JSON 的数值类型）原样展示 */
+const TYPE_LABEL_KEYS: Record<string, MessageKey> = {
+  element: "tree.type.element",
+  attribute: "tree.type.attribute",
+  text: "tree.type.text",
+  comment: "tree.type.comment",
+  doctype: "tree.type.doctype",
+  "processing-instruction": "tree.type.processing-instruction",
+  cdata: "tree.type.cdata",
+  bom: "tree.type.bom",
+  rule: "tree.type.rule",
+  "at-rule": "tree.type.at-rule",
+  declaration: "tree.type.declaration",
+  stylesheet: "tree.type.stylesheet",
+  segment: "tree.type.segment",
+  table: "tree.type.table",
+  header: "tree.type.header",
+  tiff: "tree.type.tiff",
+  ifd: "tree.type.ifd",
+  entry: "tree.type.entry",
+  data: "tree.type.data",
+  strip: "tree.type.strip",
+  tile: "tree.type.tile",
+  signature: "tree.type.signature",
+  chunk: "tree.type.chunk",
+  field: "tree.type.field",
+  color: "tree.type.color",
+  crc: "tree.type.crc",
+  screen: "tree.type.screen",
+  palette: "tree.type.palette",
+  image: "tree.type.image",
+  "image-data": "tree.type.image-data",
+  bmp: "tree.type.bmp",
+  dib: "tree.type.dib",
+  "bit-masks": "tree.type.bit-masks",
+  "pixel-data": "tree.type.pixel-data",
+  trailing: "tree.type.trailing",
+  psd: "tree.type.psd",
+  psb: "tree.type.psb",
+  "color-mode-data": "tree.type.color-mode-data",
+  "image-resources": "tree.type.image-resources",
+  resource: "tree.type.resource",
+  "layer-mask": "tree.type.layer-mask",
+  "layer-info": "tree.type.layer-info",
+  layer: "tree.type.layer",
+  channel: "tree.type.channel",
+  "global-mask": "tree.type.global-mask",
+  "additional-info": "tree.type.additional-info",
+  subblock: "tree.type.subblock",
+  extension: "tree.type.extension",
+  application: "tree.type.application",
+  trailer: "tree.type.trailer",
+  zip: "tree.type.zip",
+  "central-directory": "tree.type.central-directory",
+  record: "tree.type.record",
+  folder: "tree.type.folder",
+  "local-header": "tree.type.local-header",
+  epub: "tree.type.epub",
+  container: "tree.type.container",
+  rootfile: "tree.type.rootfile",
+  metadata: "tree.type.metadata",
+  manifest: "tree.type.manifest",
+  spine: "tree.type.spine",
+  guide: "tree.type.guide",
+  toc: "tree.type.toc",
+  chapter: "tree.type.chapter",
+  item: "tree.type.item",
+  itemref: "tree.type.itemref",
+  reference: "tree.type.reference",
+  pdf: "tree.type.pdf",
+  xref: "tree.type.xref",
+  "xref-row": "tree.type.xref-row",
+  object: "tree.type.object",
+  objstm: "tree.type.objstm",
+  pages: "tree.type.pages",
+  page: "tree.type.page",
+  encryption: "tree.type.encryption",
+  eof: "tree.type.eof",
+  ai: "tree.type.ai",
+  "ai-private": "tree.type.ai-private",
+  dsc: "tree.type.dsc",
+  "dsc-comment": "tree.type.dsc-comment",
+  "ps-pages": "tree.type.ps-pages",
+  cdr: "tree.type.cdr",
 };
 
 function indentFor(depth: number): number {
@@ -143,7 +145,7 @@ function nodeMeta(node: StructureNode): NodeMeta {
   const type = extra.tree_type ?? extra.json_type ?? node.name;
   return {
     path: extra.tree_path ?? extra.json_path ?? "",
-    type: TYPE_LABELS[type] ?? type,
+    type,
     container: Boolean(extra.tree_container ?? extra.json_container),
     hasChildren: Boolean(
       extra.tree_has_children ?? extra.json_has_children
@@ -166,6 +168,12 @@ export function LazyStructureTree({
   onDataNodeClick,
   activeDataPath,
 }: LazyStructureTreeProps) {
+  const { t, pick } = useLocale();
+  /** 类型展示名：已收录的类型走字典，其余（如 JSON 数值类型）原样展示 */
+  const typeLabel = (type: string): string => {
+    const key = TYPE_LABEL_KEYS[type];
+    return key ? t(key) : type;
+  };
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // 各节点已加载的子项（根节点额外页也记在 "" 下）
   const [appended, setAppended] = useState<Record<string, StructureNode[]>>({});
@@ -228,7 +236,7 @@ export function LazyStructureTree({
       } catch {
         setValues((prev) => ({
           ...prev,
-          [path]: { text: "（无法读取完整值）", truncated: false },
+          [path]: { text: t("tree.valueFailed"), truncated: false },
         }));
       } finally {
         setLoading((prev) => {
@@ -238,7 +246,7 @@ export function LazyStructureTree({
         });
       }
     },
-    [load]
+    [load, t]
   );
 
   const toggle = (node: StructureNode) => {
@@ -294,6 +302,7 @@ export function LazyStructureTree({
                   onDataNodeClick?.({
                     path: meta.path,
                     label: node.label,
+                    label_en: node.label_en,
                     offset: node.offset,
                     length: node.length,
                   });
@@ -309,7 +318,7 @@ export function LazyStructureTree({
                 {expandable ? (
                   <span
                     className="-m-0.5 shrink-0 cursor-pointer p-0.5"
-                    title={isExpanded ? "收起子项" : "展开子项"}
+                    title={isExpanded ? t("tree.collapse") : t("tree.expand")}
                     onClick={(event) => {
                       event.stopPropagation();
                       toggle(node);
@@ -324,12 +333,15 @@ export function LazyStructureTree({
                 ) : (
                   <span className="size-3 shrink-0" />
                 )}
-                <span className="truncate text-foreground" title={node.label}>
-                  {node.label}
+                <span
+                  className="truncate text-foreground"
+                  title={pick(node.label, node.label_en)}
+                >
+                  {pick(node.label, node.label_en)}
                 </span>
               </div>
               <span className="w-[64px] shrink-0 truncate text-emerald-300">
-                {meta.type}
+                {typeLabel(meta.type)}
               </span>
               <span className="w-[76px] shrink-0 text-right text-muted-foreground">
                 {formatOffset(node.offset)}
@@ -339,9 +351,9 @@ export function LazyStructureTree({
               </span>
               <span
                 className="min-w-0 flex-[2] truncate text-muted-foreground"
-                title={node.description}
+                title={pick(node.description, node.description_en)}
               >
-                {node.description}
+                {pick(node.description, node.description_en)}
               </span>
             </div>
             {/* 文本类节点的完整值按需加载；数据节点一律走节点框，树里不再渲染字节 */}
@@ -351,7 +363,7 @@ export function LazyStructureTree({
                 style={{ marginLeft: indentFor(depth) + 16 }}
               >
                 {value.text}
-                {value.truncated && "\n…（已截断，仅显示前 200000 个字符）"}
+                {value.truncated && t("tree.valueTruncated")}
               </pre>
             )}
             {isExpanded && meta.hasChildren && (
@@ -365,7 +377,7 @@ export function LazyStructureTree({
           className="py-0.5 text-muted-foreground"
           style={{ paddingLeft: indentFor(depth) + 16 }}
         >
-          加载中...
+          {t("tree.loading")}
         </div>
       )}
       {!loading[parentPath] && paging[parentPath]?.hasMore && (
@@ -377,7 +389,7 @@ export function LazyStructureTree({
             void loadChildren(parentPath, paging[parentPath].nextOffset)
           }
         >
-          加载更多…
+          {t("tree.loadMore")}
         </button>
       )}
     </>
@@ -389,11 +401,11 @@ export function LazyStructureTree({
   return (
     <div className="flex flex-1 flex-col min-h-0">
       <div className="flex items-center gap-2 py-1 border-b border-border text-muted-foreground font-medium shrink-0">
-        <span className="min-w-0 flex-1">名称 / 索引</span>
-        <span className="w-[64px] shrink-0">类型</span>
-        <span className="w-[76px] shrink-0 text-right">偏移</span>
-        <span className="w-[56px] shrink-0 text-right">大小</span>
-        <span className="min-w-0 flex-[2]">值</span>
+        <span className="min-w-0 flex-1">{t("tree.colName")}</span>
+        <span className="w-[64px] shrink-0">{t("tree.colType")}</span>
+        <span className="w-[76px] shrink-0 text-right">{t("tree.colOffset")}</span>
+        <span className="w-[56px] shrink-0 text-right">{t("tree.colSize")}</span>
+        <span className="min-w-0 flex-[2]">{t("tree.colValue")}</span>
       </div>
       <div className="flex-1 overflow-auto">
         {rootMeta.container ? (
@@ -401,7 +413,7 @@ export function LazyStructureTree({
         ) : (
           <div className="flex items-start gap-2 py-0.5">
             <span className="w-[64px] shrink-0 truncate text-emerald-300">
-              {rootMeta.type}
+              {typeLabel(rootMeta.type)}
             </span>
             <span className="w-[76px] shrink-0 text-right text-muted-foreground">
               {formatOffset(structure.root.offset)}
@@ -410,7 +422,7 @@ export function LazyStructureTree({
               {formatSize(structure.root.length)}
             </span>
             <span className="min-w-0 flex-1 break-all text-muted-foreground">
-              {structure.root.description}
+              {pick(structure.root.description, structure.root.description_en)}
             </span>
           </div>
         )}

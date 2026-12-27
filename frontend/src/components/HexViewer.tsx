@@ -5,6 +5,7 @@ import { formatOffset } from "@/lib/format";
 import { HexDumpRows } from "@/components/HexDumpRows";
 import { Pager } from "@/components/Pager";
 import type { HexData } from "@/types";
+import { useT } from "@/i18n";
 
 interface HexViewerProps {
   fileId: string;
@@ -17,6 +18,7 @@ export const HEX_ROWS_PER_PAGE = 16;
 const PAGE_SIZE = BYTES_PER_ROW * HEX_ROWS_PER_PAGE; // 256
 
 export function HexViewer({ fileId, fileSize }: HexViewerProps) {
+  const t = useT();
   const [offset, setOffset] = useState(0);
   const [hexData, setHexData] = useState<HexData | null>(null);
   // 首次渲染即为加载态：卡片从第一帧起就是满页高度，避免首屏先画矮占位再撑高
@@ -77,9 +79,13 @@ export function HexViewer({ fileId, fileSize }: HexViewerProps) {
         }
         centerClassName="flex-1 text-center text-muted-foreground"
       >
-        {`地址: ${formatOffset(offset)} — ${formatOffset(
-          Math.min(offset + PAGE_SIZE, fileSize)
-        )} / ${formatOffset(fileSize)}${loading ? "（加载中...）" : ""}`}
+        {t(
+          "hex.range",
+          formatOffset(offset),
+          formatOffset(Math.min(offset + PAGE_SIZE, fileSize)),
+          formatOffset(fileSize)
+        )}
+        {loading ? t("hex.loadingSuffix") : ""}
       </Pager>
     </div>
   );

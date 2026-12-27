@@ -15,8 +15,19 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.model import NodeKind, StructureNode, StructureResult
+
+# 本模块自有的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "按需展开": "Expand on demand",
+    "颜色 {}": "Color {}",
+    "UTF-8 字节序标记（EF BB BF）": "UTF-8 byte order mark (EF BB BF)",
+    "非法的节点路径": "Invalid node path",
+    "节点路径不存在": "Node path does not exist",
+    "该节点没有可展开的值": "This node has no expandable value",
+})
 
 # 单次返回的子项数量：默认一页 100 项，上限 500 项
 DEFAULT_PAGE_SIZE = 100
@@ -94,8 +105,12 @@ def declared_preview(name: str) -> tuple[str, str]:
 
 
 
-class LazyStructureError(ValueError):
-    """结构无法解析（格式错误或路径不存在）。"""
+class LazyStructureError(i18n.MessageError):
+    """结构无法解析（格式错误或路径不存在）。
+
+    消息可以是 ``i18n.Msg``（同时带中英两份），路由据此下发双语 detail；
+    传普通字符串时英文为空，前端回退中文。
+    """
 
 
 class ScanTimeout(Exception):
@@ -127,11 +142,11 @@ def parse_indices(pointer: str) -> list[int]:
     if not pointer:
         return []
     if not pointer.startswith("/"):
-        raise LazyStructureError("非法的节点路径")
+        raise LazyStructureError(_M("非法的节点路径"))
     indices: list[int] = []
     for token in pointer[1:].split("/"):
         if not token.isdigit():
-            raise LazyStructureError("非法的节点路径")
+            raise LazyStructureError(_M("非法的节点路径"))
         indices.append(int(token))
     return indices
 
@@ -174,23 +189,31 @@ def data_text(length: int, description: str | None = None) -> str:
 def make_node(
     *,
     node_type: str,
-    label: str,
+    label: object,
     path: str,
     offset: int,
     length: int,
-    description: str,
+    description: object,
     container: bool = False,
     has_children: bool = False,
     truncated: bool = False,
 ) -> StructureNode:
-    """构建统一节点：类型、值预览与定位信息。"""
+    """构建统一节点：类型、值预览与定位信息。
+
+    ``label`` / ``description`` 可以是 ``i18n.Msg``（双语），也可以是普通字符串
+    （纯标识符或数据，英文留空由前端回退）。
+    """
+    label_zh, label_en = i18n.split(label)
+    desc_zh, desc_en = i18n.split(description)
     return StructureNode(
         kind=NodeKind.TREE,
         name=node_type,
-        label=label,
+        label=label_zh,
+        label_en=label_en,
         offset=offset,
         length=length,
-        description=description,
+        description=desc_zh,
+        description_en=desc_en,
         extra={
             "tree_path": path,
             "tree_type": node_type,
@@ -298,14 +321,14 @@ def locate_tree(ctx: dict, indices: list[int], children, error_cls):
     node: dict | None = None
     for index in indices:
         if node is not None and not node.get("has_children"):
-            raise error_cls("节点路径不存在")
+            raise error_cls(_M("节点路径不存在"))
         found: dict | None = None
         for position, child in enumerate(children(ctx, node)):
             if position == index:
                 found = child
                 break
         if found is None:
-            raise error_cls("节点路径不存在")
+            raise error_cls(_M("节点路径不存在"))
         node = found
     return node
 
@@ -354,10 +377,10 @@ def build_tree_result(
 
         if want_value:
             if not value_supported:
-                raise error_cls("该节点没有可展开的值")
+                raise error_cls(_M("该节点没有可展开的值"))
             spec = (target or {}).get("value")
             if spec is None:
-                raise error_cls("该节点没有可展开的值")
+                raise error_cls(_M("该节点没有可展开的值"))
             value, value_truncated = (resolve or resolve_value)(data, spec)
 
         child_nodes: list[StructureNode] = []
@@ -376,7 +399,7 @@ def build_tree_result(
         "label": format.upper(),
         "start": 0,
         "end": total_size,
-        "description": "按需展开",
+        "description": _M("按需展开"),
         "container": True,
         "has_children": True,
     }
@@ -441,10 +464,10 @@ def descriptor_node(desc: dict, path: str, *, container: bool) -> StructureNode:
 
 
 def data_descriptor(
-    label: str,
+    label: object,
     start: int,
     end: int,
-    description: str | None = None,
+    description: object | None = None,
     node_type: str = "data",
     preview: str = "",
     mime: str = "",
@@ -453,8 +476,11 @@ def data_descriptor(
 
     ``preview`` / ``mime`` 是调用方给出的显式预览类型（text / html / image）。
     没有显式类型的字节节点不给预览，节点框只提供 Hex。
+
+    ``label`` 可以是双语 ``Msg``：节点自身保留双语，``extra['tree_data']['name']``
+    必须是纯字符串（要进 JSON），取中文那一份。
     """
-    data = {"name": label}
+    data = {"name": i18n.split(label)[0]}
     if preview:
         data["preview"] = preview
         data["mime"] = mime or "text/plain"
@@ -487,7 +513,7 @@ def palette_descriptors(data, start: int, entries: int):
         pos = start + index * 3
         yield {
             "type": "color",
-            "label": f"颜色 {index}",
+            "label": _M("颜色 {}", index),
             "start": pos,
             "end": pos + 3,
             "description": f"#{data[pos]:02X}{data[pos + 1]:02X}{data[pos + 2]:02X}",
@@ -495,9 +521,9 @@ def palette_descriptors(data, start: int, entries: int):
         }
 
 
-def join_text(*parts: str) -> str:
-    """用「 · 」拼接非空片段。"""
-    return " · ".join(part for part in parts if part)
+def join_text(*parts: object) -> str:
+    """用「 · 」拼接非空片段（各片段可以是双语消息）。"""
+    return i18n.join(" · ", *parts)
 
 
 def leaf(
@@ -615,6 +641,6 @@ def bom_descriptor(length: int) -> dict:
         "has_children": False,
         "truncated": False,
         "unresolved": False,
-        "description": "UTF-8 字节序标记（EF BB BF）",
+        "description": _M("UTF-8 字节序标记（EF BB BF）"),
         "attrs": [],
     }

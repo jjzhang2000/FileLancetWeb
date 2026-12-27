@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app import i18n
 from app.services import exif_tags
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
@@ -26,6 +27,36 @@ from app.structure.adapters.lazy_common import (
     u32le as _read_le32,
 )
 from app.structure.model import StructureReference, StructureResult
+
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "小端": "Little endian",
+    "大端": "Big endian",
+    " · TIFF 6.0，IFD0 @ 0x{:X}": " · TIFF 6.0, IFD0 @ 0x{:X}",
+    "压缩 {}": "Compression {}",
+    "{} 条带": "strips: {}",
+    "{} 瓦片": "tiles: {}",
+    "IFD 指针重复或循环，已跳过": "IFD pointer is duplicated or cyclic; skipped",
+    "IFD 偏移 0x{:X} 越界，已截断": "IFD offset 0x{:X} out of range; truncated",
+    "IFD 头被截断": "IFD header is truncated",
+    "{} 个条目": "entries: {}",
+    "（截断）": " (truncated)",
+    "未知类型 0x{:02X}": "Unknown type 0x{:02X}",
+    " ×{}（无法计算长度）": " ×{} (length cannot be computed)",
+    "（越界）": " (out of range)",
+    "偏移 0x{:X} · 缺少字节数标签，长度未知": (
+        "Offset 0x{:X} · byte-count tag missing; length unknown"
+    ),
+    "偏移 0x{:X} 越界，已截断": "Offset 0x{:X} out of range; truncated",
+    "条目头被截断": "Entry header is truncated",
+    "BigTIFF（64 位偏移）暂不支持，仅支持 TIFF 6.0": (
+        "BigTIFF (64-bit offsets) is not supported; only TIFF 6.0"
+    ),
+    "不是有效的 TIFF 文件（字节序标记或魔数无效）": (
+        "Not a valid TIFF file (invalid byte-order mark or magic number)"
+    ),
+    "文件为空，无法解析 TIFF 结构": "File is empty; TIFF structure cannot be parsed",
+})
 
 TIFF_REFERENCES = (
     StructureReference(
@@ -344,7 +375,7 @@ def _find_entry(ctx: dict, ifd_pos: int, ifd_count: int, tag_id: int) -> dict | 
     return None
 
 
-def _ifd_summary(ctx: dict, pos: int, count: int) -> str:
+def _ifd_summary(ctx: dict, pos: int, count: int) -> object:
     """IFD 的一行摘要：尺寸、压缩方式、条带/瓦片数（单次扫描条目）。"""
     values: dict[int, int] = {}
     data_counts: dict[int, int] = {}
@@ -364,23 +395,23 @@ def _ifd_summary(ctx: dict, pos: int, count: int) -> str:
         if tag in (_TAG_STRIP_OFFSETS, _TAG_TILE_OFFSETS) and layout["count"]:
             data_counts[tag] = layout["count"]
 
-    parts: list[str] = []
+    parts: list[object] = []
     width, height = values.get(_TAG_WIDTH), values.get(_TAG_HEIGHT)
     if width and height:
         parts.append(f"{width} × {height}")
     compression = values.get(_TAG_COMPRESSION)
     if compression is not None:
         meaning = exif_tags.lookup_meaning(_TAG_COMPRESSION, compression)
-        parts.append(meaning or f"压缩 {compression}")
+        parts.append(meaning or _M("压缩 {}", compression))
     if data_counts.get(_TAG_STRIP_OFFSETS):
-        parts.append(f"{data_counts[_TAG_STRIP_OFFSETS]} 条带")
+        parts.append(_M("{} 条带", data_counts[_TAG_STRIP_OFFSETS]))
     if data_counts.get(_TAG_TILE_OFFSETS):
-        parts.append(f"{data_counts[_TAG_TILE_OFFSETS]} 瓦片")
-    return " · ".join(parts)
+        parts.append(_M("{} 瓦片", data_counts[_TAG_TILE_OFFSETS]))
+    return i18n.join(" · ", *parts)
 
 
 def _broken_ifd(
-    ctx: dict, name: str, pos: int, note: str, end: int | None = None
+    ctx: dict, name: str, pos: int, note: object, end: int | None = None
 ) -> dict:
     """无法展开的 IFD：给出 truncated 节点（区间夹在段内），不再继续下钻。"""
     base, limit = ctx["base"], ctx["limit"]
@@ -407,7 +438,8 @@ def iter_children(ctx: dict):
         "start": base,
         "end": header_end,
         "description": (
-            f"{'小端' if little else '大端'} · TIFF 6.0，IFD0 @ 0x{ctx['ifd0']:X}"
+            (_M("小端") if little else _M("大端"))
+            + _M(" · TIFF 6.0，IFD0 @ 0x{:X}", ctx["ifd0"])
         ),
         "value": ("hex", base, header_end),
     }
@@ -420,24 +452,28 @@ def iter_children(ctx: dict):
         name, pos, chained = queue.pop(0)
         if pos in visited:
             # 循环指针或重复指向：产出截断节点，避免死循环
-            yield _broken_ifd(ctx, name, pos, "IFD 指针重复或循环，已跳过")
+            yield _broken_ifd(
+                ctx, name, pos, _M("IFD 指针重复或循环，已跳过")
+            )
             continue
         visited.add(pos)
         if pos < base + 8 or pos >= limit:
             yield _broken_ifd(
-                ctx, name, pos, f"IFD 偏移 0x{pos:X} 越界，已截断"
+                ctx, name, pos, _M("IFD 偏移 0x{:X} 越界，已截断", pos)
             )
             continue
         info = _ifd_info(ctx, pos)
         if info is None:
-            yield _broken_ifd(ctx, name, pos, "IFD 头被截断", end=limit)
+            yield _broken_ifd(
+                ctx, name, pos, _M("IFD 头被截断"), end=limit
+            )
             continue
 
         count, next_ifd, subs, truncated, span = info
         summary = _ifd_summary(ctx, pos, count)
-        description = f"{count} 个条目" + (f" · {summary}" if summary else "")
+        description = _M("{} 个条目", count) + ((" · " + summary) if summary else "")
         if truncated:
-            description += "（截断）"
+            description += _M("（截断）")
         yield {
             "type": "ifd",
             "label": name,
@@ -472,15 +508,17 @@ def iter_entries(ctx: dict, pos: int, count: int, ifd_label: str):
         if layout is None:
             return
         tag_id = layout["tag"]
-        type_name = _TYPE_NAMES.get(layout["type"], f"未知类型 0x{layout['type']:02X}")
+        type_name = _TYPE_NAMES.get(
+            layout["type"], _M("未知类型 0x{:02X}", layout["type"])
+        )
         tag_label = exif_tags.tag_name(tag_id, ifd_label)
         inline = layout["total"] <= 4 and not layout["unknown"]
         if layout["unknown"]:
-            desc = f"{type_name} ×{layout['count']}（无法计算长度）"
+            desc = type_name + _M(" ×{}（无法计算长度）", layout["count"])
         elif inline:
-            desc = f"{type_name} ×{layout['count']}"
+            desc = type_name + f" ×{layout['count']}"
         else:
-            desc = f"{type_name} ×{layout['count']} @ 0x{layout['value_pos']:X}"
+            desc = type_name + f" ×{layout['count']} @ 0x{layout['value_pos']:X}"
 
         preview_text = _format_value(
             ctx["data"], layout["value_pos"], layout["value_len"],
@@ -493,14 +531,14 @@ def iter_entries(ctx: dict, pos: int, count: int, ifd_label: str):
             desc += f" = {shown}"
         out_of_range = not layout["unknown"] and layout["value_len"] < layout["total"]
         if out_of_range:
-            desc += "（越界）"
+            desc += _M("（越界）")
 
         yield {
             "type": "entry",
             "label": f"0x{tag_id:04X}",
             "start": ep,
             "end": ep + 12,
-            "description": f"{tag_label}: {desc}",
+            "description": tag_label + ": " + desc,
             "has_children": True,
             "truncated": out_of_range or preview_cut or layout["unknown"],
             "ctx": ctx,
@@ -556,7 +594,9 @@ def _data_area_descriptors(
                 "label": label,
                 "start": limit,
                 "end": limit,
-                "description": f"偏移 0x{offset:X} · 缺少字节数标签，长度未知",
+                "description": _M(
+                    "偏移 0x{:X} · 缺少字节数标签，长度未知", offset
+                ),
                 "truncated": True,
                 "value": ("hex", limit, limit),
             }
@@ -568,14 +608,14 @@ def _data_area_descriptors(
                 "label": label,
                 "start": limit,
                 "end": limit,
-                "description": f"偏移 0x{offset:X} 越界，已截断",
+                "description": _M("偏移 0x{:X} 越界，已截断", offset),
                 "truncated": True,
                 "value": ("hex", limit, limit),
             }
             continue
         end = min(start + declared, limit)
         overrun = start + declared > limit
-        note = f"{max(0, end - start)} B" + ("（越界）" if overrun else "")
+        note = f"{max(0, end - start)} B" + (_M("（越界）") if overrun else "")
         node = lazy_common.data_descriptor(
             label, start, end, description=note, node_type=node_type
         )
@@ -597,14 +637,16 @@ def entry_children(
     limit = ctx["limit"]
     layout = _entry_layout(ctx, entry_pos)
     if layout is None:
-        tag_desc = "条目头被截断"
+        tag_desc: object = _M("条目头被截断")
     else:
         type_name = _TYPE_NAMES.get(
-            layout["type"], f"未知类型 0x{layout['type']:02X}"
+            layout["type"], _M("未知类型 0x{:02X}", layout["type"])
         )
         tag_desc = (
-            f"{exif_tags.tag_name(layout['tag'], ifd_label)} · "
-            f"{type_name} ×{layout['count']}"
+            exif_tags.tag_name(layout["tag"], ifd_label)
+            + " · "
+            + type_name
+            + f" ×{layout['count']}"
         )
     tag_end = min(entry_pos + 8, limit)
     yield lazy_common.data_descriptor(
@@ -665,8 +707,10 @@ def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if ctx is not None:
         return ctx
     if is_bigtiff(data, 0, size):
-        raise TiffStructureError("BigTIFF（64 位偏移）暂不支持，仅支持 TIFF 6.0")
-    raise TiffStructureError("不是有效的 TIFF 文件（字节序标记或魔数无效）")
+        raise TiffStructureError(
+            _M("BigTIFF（64 位偏移）暂不支持，仅支持 TIFF 6.0")
+        )
+    raise TiffStructureError(_M("不是有效的 TIFF 文件（字节序标记或魔数无效）"))
 
 
 def build_result(
@@ -686,7 +730,7 @@ def build_result(
         error_cls=TiffStructureError,
         format="tiff",
         references=TIFF_REFERENCES,
-        empty_message="文件为空，无法解析 TIFF 结构",
+        empty_message=_M("文件为空，无法解析 TIFF 结构"),
         ctx_factory=_context,
         children=_children,
         resolve=_resolve_value,

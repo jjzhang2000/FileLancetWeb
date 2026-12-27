@@ -4,6 +4,8 @@
 
 下表为对外路径（站内其他项目同样挂在各自子路径下）。后端进程内部仍以 `/api` 为前缀，Nginx 去掉 `/filelancet` 前缀后转发；前端接口前缀由 `import.meta.env.BASE_URL + 'api'` 推导，生产即 `/filelancet/api`。
 
+国际化约定：为支持中英双语，结构节点、提示与 EXIF 条目在中文 `label` / `description` / `note` / `value` 之外**同时下发英文**（`label_en` / `description_en` / `note_en` / `value_en`，分析结果多一个 `format_label_en`），前端按当前界面语言取、英文为空时回退中文；英文取值为空的字段可省略。错误响应体统一为 `{ "code": "...", "message": "中文", "message_en": "English", "params": [] }`（`detail` 内），前端优先按 `message_en` 显示英文。
+
 | 方法 | 路径 | 请求参数 | 响应 | 说明 |
 |---|---|---|---|---|
 | POST | `/filelancet/api/file/upload` | `file` (multipart) | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 上传文件，返回文件 ID |
@@ -229,14 +231,14 @@ App
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
 | `ImageViewer` | 仅负责图片预览（自适应缩放）；结构展示交给 StructureView |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
-| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按中文展示 |
+| `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按当前界面语言展示（英文用短词，保证 64px 类型列不被截断） |
 | `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
 | `Pager` | 四键翻页栏（首页 / 上一页 / 下一页 / 末页 + 居中状态文本），Hex、节点框、PDF、EPUB 共用；状态文本排版与 `title` 由调用方给出 |
 | `HexDumpRows` | Hex 行渲染：按固定行数输出后端 `dump`，不足用不换行空格补齐，Hex 视图与节点框 Hex 共用 |
 | `PanelNotice` | 内容区整块提示卡（加载中 / 失败 / 空内容），结构框与 Markdown 预览共用，错误态统一 `text-destructive` |
 | `PreviewState` | 书籍预览的空态覆盖层，PDF / EPUB 共用 |
 | `lib/format` | `formatOffset`（`0x` + 8 位小写十六进制）与 `formatSize`（B/KB/MB，未知长度为「—」），结构树与节点框共用 |
-| `SiteIntro` | 读取 `/about.md` 并用 `MarkdownBody` 渲染，始终在页面底部显示 |
+| `SiteIntro` | 读取 `/about.{locale}.md`（英文缺失回退 `about.zh.md`）并用 `MarkdownBody` 渲染；按语言取「支持的文件格式 / 免责声明」两节，反馈文案走字典，始终在页面底部显示 |
 
 #### 2.2.3 数据流
 
@@ -290,6 +292,31 @@ Hex / 预览 / 解压结构（见 3.12）。同一份数据在页面任何时刻
 文本类节点（行内 200 字符预览、展开取全文）属于「摘要 → 全文」的有意设计，
 预览只是全文前缀，不构成重复渲染。
 ```
+
+---
+
+### 2.3 国际化（i18n）
+
+界面支持中文（默认）与英文，完整方案见 `i18n-plan.md`，实现要点：
+
+- **语言解析**：优先级为 `?lang=` > localStorage 手选 > 浏览器探测 > 英文；`?lang=`
+  只影响本次访问、不写存储（分享链接与 e2e 用它固定语言，避免持久 profile 里
+  残留的手选语言干扰）。浏览器探测取 `navigator.languages[0]`，小写后以 `zh`
+  开头即中文（覆盖简繁与地区子标签），其余一律英文。
+- **前端**：`frontend/src/i18n/zh.ts` 是唯一的键来源，`en.ts` 声明为
+  `Messages = Record<keyof typeof zh, string>`，漏译/多键都是编译错误；
+  `LocaleProvider` 提供 `useLocale()`（`locale` / `setLocale` / `t` / `pick` /
+  `formatNumber`），并同步 `<html lang>`、`document.title`。数字统一走
+  `Intl.NumberFormat(locale)`。
+- **后端**：`backend/app/i18n.py` 提供 `Catalog`（中文模板 → 英文模板）与 `Msg`
+  （一条消息同时带中英两份，可用 `+` / `i18n.join` 拼接）；适配器在产生文案的
+  地方调用 `_M("模板 {}", 参数)`，节点序列化时拆成 `label`/`label_en`、
+  `description`/`description_en`。解析层仍是纯函数、无状态，也不感知请求语言。
+- **错误**：`i18n.MessageError`（`LazyStructureError` 等继承它）携带
+  `message` / `message_en` / `code` / `params`，路由统一组装成 detail，前端按语言取。
+- **about**：`public/about.zh.md` 与 `about.en.md` 各一份，英文缺失时回退中文
+  （回退时连节标题语言一起回退，保证能正确切段）。
+- **切换入口**：页首右列，与累计计数同一行右对齐的两态切换器（中 / EN）。
 
 ---
 
@@ -370,7 +397,7 @@ Markdown 预览与网站简介共用 `MarkdownBody`（react-markdown + 统一组
 ```
 MarkdownPreview（文件预览） ─┐
                             ├─→ MarkdownBody(content) → react-markdown
-SiteIntro（/about.md 简介）  ─┘
+SiteIntro（/about.zh.md、/about.en.md 简介）  ─┘
 ```
 
 ### 3.6 JSON 惰性结构（大文件不整篇解析）
@@ -994,7 +1021,8 @@ FileLancetWeb/
 │   │   ├── App.tsx
 │   │   └── main.tsx
 │   ├── public/
-│   │   └── about.md                 # 网站简介内容
+│   │   ├── about.zh.md              # 网站简介（中文）
+│   │   └── about.en.md              # 网站简介（英文，缺失回退中文）
 │   ├── components/ui/               # Base UI 封装组件
 │   ├── index.html
 │   ├── package.json

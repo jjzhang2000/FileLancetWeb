@@ -16,6 +16,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
@@ -32,6 +33,15 @@ from app.structure.model import (
     StructureReference,
     StructureResult,
 )
+
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "按需展开": "Expand on demand",
+    "节点路径不存在": "Node path does not exist",
+    "文件为空，无法解析结构": "File is empty; structure cannot be parsed",
+    "该节点没有可展开的值": "This node has no expandable value",
+    "该节点没有子项": "This node has no children",
+})
 
 CSS_REFERENCES = (
     StructureReference(
@@ -347,7 +357,7 @@ def _locate(data, indices: list[int]) -> dict:
     node: dict | None = None
     for index in indices:
         if node is not None and not node["has_children"]:
-            raise CssStructureError("节点路径不存在")
+            raise CssStructureError(_M("节点路径不存在"))
         if node is None:
             source = _document_children(data, None)
         else:
@@ -360,7 +370,7 @@ def _locate(data, indices: list[int]) -> dict:
                 found = child
                 break
         if found is None:
-            raise CssStructureError("节点路径不存在")
+            raise CssStructureError(_M("节点路径不存在"))
         node = found
     return node
 
@@ -386,7 +396,7 @@ def build_result(
     """构建（或按路径展开）CSS 结构：每次只返回目标节点的一层子项。"""
     total_size = path.stat().st_size
     if total_size == 0:
-        raise CssStructureError("文件为空，无法解析结构")
+        raise CssStructureError(_M("文件为空，无法解析结构"))
 
     offset = max(0, offset)
     limit = min(max(1, limit), MAX_PAGE_SIZE)
@@ -403,11 +413,11 @@ def build_result(
 
         if target is not None and want_value:
             if target["vstart"] is None or target["vend"] is None:
-                raise CssStructureError("该节点没有可展开的值")
+                raise CssStructureError(_M("该节点没有可展开的值"))
             text = lazy_common.decode(data, target["vstart"], target["vend"])
             value, value_truncated = lazy_common.value_text(text)
         elif target is not None and not target["has_children"]:
-            raise CssStructureError("该节点没有子项")
+            raise CssStructureError(_M("该节点没有子项"))
 
         if want_value and target is not None:
             source = iter(())
@@ -424,7 +434,7 @@ def build_result(
 
         if target is None:
             root_label = "CSS"
-            root_description = "按需展开"
+            root_description = _M("按需展开")
             root_offset = 0
             root_length = total_size
             root_type = "stylesheet"
@@ -439,13 +449,17 @@ def build_result(
             root_has_children = target["has_children"]
             root_description = target["description"]
 
+    root_label_zh, root_label_en = i18n.split(root_label)
+    root_desc_zh, root_desc_en = i18n.split(root_description)
     root = StructureNode(
         kind=NodeKind.TREE,
         name=root_type,
-        label=root_label,
+        label=root_label_zh,
+        label_en=root_label_en,
         offset=root_offset,
         length=root_length,
-        description=root_description,
+        description=root_desc_zh,
+        description_en=root_desc_en,
         children=children,
         extra={
             "tree_path": pointer,

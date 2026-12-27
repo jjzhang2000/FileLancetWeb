@@ -34,11 +34,15 @@ class StructureNode(BaseModel):
     name: str = ""
     # 标记/短标识：JPEG 标记（FF D8）、标签号等
     label: str = ""
+    # label 的英文版；为空时前端回退中文（纯标识符本身即双语，留空即可）
+    label_en: str = ""
     # 在文件中的起始字节与跨度
     offset: int = 0
     length: int = 0
     # 说明文字（结构化解释）
     description: str = ""
+    # description 的英文版；为空时前端回退中文
+    description_en: str = ""
     children: list[StructureNode] = Field(default_factory=list)
     # 格式专属字段（如 EXIF 的 tag_id），不污染通用模型
     extra: dict[str, Any] = Field(default_factory=dict)
@@ -48,6 +52,8 @@ class StructureReference(BaseModel):
     """结构规范链接，由格式适配器提供，前端统一渲染。"""
 
     label: str
+    # label 的英文版；为空时回退中文
+    label_en: str = ""
     url: str
 
 
@@ -75,6 +81,8 @@ class Analysis(BaseModel):
     structure_kind: NodeKind
     format: str
     format_label: str
+    # format_label 的英文版；为空时前端回退中文
+    format_label_en: str = ""
     # 附加预览能力：图片预览 / Markdown 渲染 / EPUB、PDF 书籍预览
     preview: Literal["image", "markdown", "epub", "pdf"] | None = None
     # 文本类文件的检测编码，非文本为 None

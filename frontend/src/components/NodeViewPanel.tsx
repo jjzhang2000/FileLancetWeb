@@ -20,13 +20,15 @@ import type {
   NodePreview,
   NodePreviewCapability,
 } from "@/types";
+import { useLocale } from "@/i18n";
+import type { MessageKey } from "@/i18n/zh";
 
 type NodeTab = "hex" | "preview" | "structure";
 
-const TAB_LABELS: Record<NodeTab, string> = {
-  hex: "Hex",
-  preview: "预览",
-  structure: "解压结构",
+const TAB_LABEL_KEYS: Record<NodeTab, MessageKey> = {
+  hex: "node.tab.hex",
+  preview: "node.tab.preview",
+  structure: "node.tab.structure",
 };
 
 const BYTES_PER_ROW = 16;
@@ -72,6 +74,7 @@ function NodeHexTab({
   const [data, setData] = useState<NodeHexData | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const { t } = useLocale();
 
   const load = useCallback(
     async (next: number) => {
@@ -111,7 +114,7 @@ function NodeHexTab({
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-auto">
         {failed ? (
-          <p className="px-2 py-1 text-destructive">无法读取节点字节</p>
+          <p className="px-2 py-1 text-destructive">{t("node.hexFailed")}</p>
         ) : (
           <HexDumpRows dump={data?.dump ?? null} rows={rowCount} />
         )}
@@ -125,11 +128,14 @@ function NodeHexTab({
         onLast={() => load(lastOffset)}
         centerClassName="flex-1 text-center text-muted-foreground"
       >
-        {`节点内 ${formatOffset(offset)} — ${formatOffset(
-          Math.min(offset + NODE_HEX_PAGE, total)
-        )} / ${formatOffset(total)}${
-          data ? `　文件偏移 ${formatOffset(data.absolute_offset)}` : ""
-        }${loading ? "（加载中...）" : ""}`}
+        {t(
+          "node.range",
+          formatOffset(offset),
+          formatOffset(Math.min(offset + NODE_HEX_PAGE, total)),
+          formatOffset(total)
+        )}
+        {data ? t("node.fileOffset", formatOffset(data.absolute_offset)) : ""}
+        {loading ? t("node.loadingSuffix") : ""}
       </Pager>
     </div>
   );
@@ -175,6 +181,7 @@ function NodePreviewTab({
 }) {
   const [preview, setPreview] = useState<NodePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { t, pick } = useLocale();
 
   useEffect(() => {
     let cancelled = false;
@@ -192,14 +199,14 @@ function NodePreviewTab({
       })
       .catch((e) => {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "预览加载失败");
+          setError(e instanceof Error ? e.message : t("node.previewFailed"));
         }
       });
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [fileId, nodePath]);
+  }, [fileId, nodePath, t]);
 
   const htmlDoc = useMemo(
     () => (preview?.kind === "html" ? bindNodeResources(preview.text, fileId) : ""),
@@ -207,9 +214,11 @@ function NodePreviewTab({
   );
 
   if (error) return <Centered error>{error}</Centered>;
-  if (!preview) return <Centered>正在加载预览...</Centered>;
+  if (!preview) return <Centered>{t("node.previewLoading")}</Centered>;
 
-  const note = preview.note || capability.note;
+  const note = preview.note
+    ? pick(preview.note, preview.note_en)
+    : pick(capability.note, capability.note_en);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -222,7 +231,7 @@ function NodePreviewTab({
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-2">
           <img
             src={preview.url}
-            alt="节点预览"
+            alt={t("node.previewAlt")}
             className="max-h-full max-w-full object-contain"
           />
         </div>
@@ -234,7 +243,7 @@ function NodePreviewTab({
       )}
       {preview.kind === "html" && (
         <iframe
-          title="节点 HTML 预览"
+          title={t("node.htmlTitle")}
           // 空 sandbox：脚本、表单、同源访问全部禁用，只做静态渲染
           sandbox=""
           srcDoc={htmlDoc}
@@ -255,6 +264,7 @@ function NodeStructureTab({
 }) {
   const [structure, setStructure] = useState<FileStructure | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useLocale();
 
   const load = useCallback(
     (query: StructureQuery) => getDataNodeStructure(fileId, nodePath, query),
@@ -271,16 +281,16 @@ function NodeStructureTab({
       })
       .catch((e) => {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "解压结构加载失败");
+          setError(e instanceof Error ? e.message : t("node.structureFailed"));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [fileId, nodePath]);
+  }, [fileId, nodePath, t]);
 
   if (error) return <Centered error>{error}</Centered>;
-  if (!structure) return <Centered>正在解压并解析结构...</Centered>;
+  if (!structure) return <Centered>{t("node.structureLoading")}</Centered>;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden p-0.5">
@@ -294,6 +304,7 @@ function NodeStructureTab({
  * 固定挂载、固定高度，Hex / 预览 / 解压结构按能力出现，Tab 切换不改变外部区域高度。
  */
 export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
+  const { t, pick } = useLocale();
   const [info, setInfo] = useState<DataNodeInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 默认选中第一个可用 Tab：预览 → 解压结构 → Hex（无预览能力的节点自动退到下一个）
@@ -311,13 +322,13 @@ export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
       })
       .catch((e) => {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "无法读取节点数据");
+          setError(e instanceof Error ? e.message : t("node.dataFailed"));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [fileId, node.path]);
+  }, [fileId, node.path, t]);
 
   const tabs = useMemo<NodeTab[]>(() => {
     const list: NodeTab[] = [];
@@ -342,8 +353,11 @@ export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-panel text-xs font-mono">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
-        <span className="min-w-0 truncate text-foreground" title={node.label}>
-          {node.label}
+        <span
+          className="min-w-0 truncate text-foreground"
+          title={pick(node.label, node.label_en)}
+        >
+          {pick(node.label, node.label_en)}
         </span>
         <span className="shrink-0 text-muted-foreground">
           {formatOffset(node.offset)} · {formatSize(node.length)}
@@ -357,7 +371,7 @@ export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
         <button
           type="button"
           onClick={onClose}
-          title="收起节点框"
+          title={t("node.close")}
           className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
         >
           <X className="size-3.5" />
@@ -375,15 +389,15 @@ export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
             }`}
             onClick={() => setActiveTab(key)}
           >
-            {TAB_LABELS[key]}
+            {t(TAB_LABEL_KEYS[key])}
           </button>
         ))}
         {info?.note && (
           <span
             className="min-w-0 flex-1 truncate px-2 text-right text-muted-foreground"
-            title={info.note}
+            title={pick(info.note, info.note_en)}
           >
-            {info.note}
+            {pick(info.note, info.note_en)}
           </span>
         )}
       </div>
@@ -411,7 +425,7 @@ export function NodeViewPanel({ fileId, node, onClose }: NodeViewPanelProps) {
             )}
           </>
         )}
-        {!info && !error && <Centered>正在读取节点数据...</Centered>}
+        {!info && !error && <Centered>{t("node.dataLoading")}</Centered>}
       </div>
     </div>
   );

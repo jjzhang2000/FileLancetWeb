@@ -38,6 +38,7 @@ import time
 import zlib
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
@@ -49,13 +50,187 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "PDF 32000-1:2008（ISO 32000-1）": "PDF 32000-1:2008 (ISO 32000-1)",
+    "PDF 2.0（ISO 32000-2）": "PDF 2.0 (ISO 32000-2)",
+    # 对象解析
+    "应为整数": "Expected an integer",
+    "对象数据不完整": "Object data is incomplete",
+    "对象嵌套过深": "Object nesting is too deep",
+    "数组未闭合": "Array is not terminated",
+    "字典未闭合": "Dictionary is not terminated",
+    "对象偏移越界": "Object offset is out of range",
+    "对象头无效": "Invalid object header",
+    # 流
+    "流数据": "Stream data",
+    "流数据 · 已加密": "Stream data · encrypted",
+    "流数据 · 过滤器 {} 暂不支持解码": (
+        "Stream data · filter {} cannot be decoded yet"
+    ),
+    "流数据 · FlateDecode": "Stream data · FlateDecode",
+    "流数据 · 未压缩": "Stream data · uncompressed",
+    "流数据解压失败": "Failed to decompress the stream data",
+    "该流的过滤器暂不支持解码": "This stream filter cannot be decoded yet",
+    "图片": "Image",
+    "未知": "unknown",
+    # 值预览
+    "值": "Value",
+    "流对象": "Stream object",
+    "字典": "Dictionary",
+    "数组": "Array",
+    "名字": "Name",
+    "布尔": "Boolean",
+    "空": "Null",
+    "字符串": "String",
+    "整数": "Integer",
+    "浮点数": "Real number",
+    "<{} 字节>": "<{} bytes>",
+    "[{} 项]": "[{} items]",
+    "<< {} 个字段 >>": "<< {} fields >>",
+    # 交叉引用表
+    "交叉引用表": "Cross-reference table",
+    "交叉引用表 #{}": "Cross-reference table #{}",
+    "经典 xref 表": "Classic xref table",
+    "xref 流": "xref stream",
+    "偏移 {:,}": "Offset {:,}",
+    "{} 条": "{} entries",
+    "{} 个子节": "{} subsections",
+    " /Prev 追溯": " /Prev trace",
+    "未找到可用的交叉引用表": "No usable cross-reference table found",
+    "交叉引用表未闭合": "Cross-reference table is not terminated",
+    "交叉引用表子节头无效": "Invalid cross-reference subsection header",
+    "交叉引用表子节范围异常": "Cross-reference subsection range is invalid",
+    "交叉引用表行无效": "Invalid cross-reference entry",
+    "交叉引用表行类型无效": "Invalid cross-reference entry type",
+    "交叉引用表项超过上限且未找到 trailer": (
+        "Cross-reference entries exceed the limit and no trailer was found"
+    ),
+    "trailer 不是字典": "Trailer is not a dictionary",
+    "交叉引用流对象无效": "Invalid cross-reference stream object",
+    "交叉引用流缺少 /W": "Cross-reference stream is missing /W",
+    "交叉引用流 /W 无效": "Invalid /W in the cross-reference stream",
+    "交叉引用流 /W 全为 0": "All /W values of the cross-reference stream are zero",
+    "交叉引用流没有可用条目": "Cross-reference stream has no usable entries",
+    "交叉引用表偏移越界": "Cross-reference table offset is out of range",
+    "交叉引用表 /Prev 链存在循环引用，已停止追溯": (
+        "The /Prev chain of the cross-reference table is cyclic; tracing stopped"
+    ),
+    "交叉引用表解析失败：": "Failed to parse the cross-reference table: ",
+    "文件尾未找到 startxref，已按对象签名扫描": (
+        "No startxref at the end of the file; scanned object signatures instead"
+    ),
+    "交叉引用表没有可用条目，已按对象签名扫描": (
+        "Cross-reference table has no usable entries; "
+        "scanned object signatures instead"
+    ),
+    "对象扫描达到上限（{} 个 / {}s），仅索引部分对象": (
+        "Object scan hit its limit ({} objects / {}s); "
+        "only part of the objects are indexed"
+    ),
+    # 对象
+    "对象": "Objects",
+    "对象 {} 不在交叉引用表内": "Object {} is not in the cross-reference table",
+    "对象 {} 是空闲对象": "Object {} is a free object",
+    "对象 {} 解析失败：": "Failed to parse object {}: ",
+    "压缩对象 {} 缺少对象流编号": "Compressed object {} has no object stream number",
+    "对象流 {} 里没有对象 {}": "Object stream {} does not contain object {}",
+    "无法解析该对象：": "Failed to parse this object: ",
+    "无法解析该对象流：": "Failed to parse this object stream: ",
+    "内部对象无法解析：": "Unable to parse the inner object: ",
+    "空闲对象 · 世代 {}": "Free object · generation {}",
+    "压缩对象 · 位于对象流 {} · 序号 {}": (
+        "Compressed object · in object stream {} · index {}"
+    ),
+    "使用中 · 偏移 {:,} · 世代 {}": "In use · offset {:,} · generation {}",
+    "{:,} 个间接对象": "{:,} indirect objects",
+    "（来自签名扫描）": "(from signature scan)",
+    "按对象号排序": "sorted by object number",
+    "按需展开": "Expand on demand",
+    # 对象流
+    "对象流": "Object streams",
+    "对象流 {}": "Object stream {}",
+    "{} 个对象流": "{} object streams",
+    "{} 个内部对象": "{} inner objects",
+    "内部对象": "Inner object",
+    "没有对象流（对象均直接存储）": (
+        "No object streams (objects are stored directly)"
+    ),
+    "按需解压列出内部对象": "decompress on demand to list inner objects",
+    "该对象不是对象流": "This object is not an object stream",
+    "该对象不是对象流（缺少流数据）": (
+        "This object is not an object stream (no stream data)"
+    ),
+    "该对象没有流数据": "This object has no stream data",
+    "该对象流已加密，无法列出内部对象": (
+        "This object stream is encrypted; inner objects cannot be listed"
+    ),
+    "对象流已加密": "Object stream is encrypted",
+    "对象流已加密，仅显示压缩后的字节": (
+        "Object stream is encrypted; only the compressed bytes are shown"
+    ),
+    "该对象流的过滤器暂不支持解码": (
+        "This object stream's filter cannot be decoded yet"
+    ),
+    "对象流的过滤器暂不支持解码": (
+        "The object stream's filter cannot be decoded yet"
+    ),
+    "对象流超过解码上限，仅显示偏移与大小": (
+        "Object stream exceeds the decode limit; only offset and size are shown"
+    ),
+    "对象流解码失败：": "Failed to decode the object stream: ",
+    "对象流解码结果为空": "The object stream decoded to empty output",
+    "对象流头部没有可解析的对象索引": (
+        "The object stream header has no parsable object index"
+    ),
+    # 页面树
+    "页面树": "Page tree",
+    "页面": "Page",
+    "{} 个子项": "{} children",
+    "共 {:,} 页": "{:,} pages in total",
+    "页面尺寸按 pt 计": "page size is measured in pt",
+    "未声明 MediaBox": "MediaBox not declared",
+    "页面对象无法解析": "The page object cannot be parsed",
+    "页面树嵌套超过深度上限": "Page tree nesting exceeds the depth limit",
+    "未找到 /Root，无法定位页面树": (
+        "/Root not found; the page tree cannot be located"
+    ),
+    "/Root 里没有 /Pages": "/Root has no /Pages",
+    "页面树里没有页面": "The page tree contains no pages",
+    # trailer 与根层
+    "缺少 trailer，无法定位 /Root 与交叉引用表": (
+        "Trailer is missing; /Root and the cross-reference table cannot be located"
+    ),
+    "{} 个字段": "{} fields",
+    "加密": "Encryption",
+    "未加密（trailer 没有 /Encrypt）": "Not encrypted (trailer has no /Encrypt)",
+    "已加密（流数据不解码，仅显示原始字节）": (
+        "Encrypted (stream data is not decoded; raw bytes are shown)"
+    ),
+    "过滤器 ": "Filter ",
+    "文件尾": "End of file",
+    "未找到 %%EOF（文件可能被截断）": "No %%EOF found (the file may be truncated)",
+    "%%EOF 位于 {:,}": "%%EOF at {:,}",
+    "文件头 %PDF": "Header %PDF",
+    "文件头签名不完整": "Incomplete header signature",
+    "大块流数据在节点框查看": "large stream data is available in the node panel",
+    "不是有效的 PDF 文件（文件头签名不符）": (
+        "Not a valid PDF file (header signature mismatch)"
+    ),
+    "文件为空，无法解析 PDF 结构": (
+        "File is empty; PDF structure cannot be parsed"
+    ),
+})
+
 PDF_REFERENCES = (
     StructureReference(
         label="PDF 32000-1:2008（ISO 32000-1）",
+        label_en="PDF 32000-1:2008 (ISO 32000-1)",
         url="https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf",
     ),
     StructureReference(
         label="PDF 2.0（ISO 32000-2）",
+        label_en="PDF 2.0 (ISO 32000-2)",
         url="https://www.iso.org/standard/75839.html",
     ),
 )
@@ -170,16 +345,16 @@ class _Parser:
         try:
             return int(token)
         except ValueError:
-            raise PdfParseError("应为整数") from None
+            raise PdfParseError(_M("应为整数")) from None
 
     # -- 语法 ---------------------------------------------------------------
 
     def parse(self, depth: int = 0):
         self.skip()
         if self.i >= self.limit:
-            raise PdfParseError("对象数据不完整")
+            raise PdfParseError(_M("对象数据不完整"))
         if depth > MAX_OBJECT_DEPTH:
-            raise PdfParseError("对象嵌套过深")
+            raise PdfParseError(_M("对象嵌套过深"))
         char = self.data[self.i]
         if char == 0x2F:  # /
             return self._name()
@@ -309,7 +484,7 @@ class _Parser:
         while True:
             self.skip()
             if self.i >= self.limit:
-                raise PdfParseError("数组未闭合")
+                raise PdfParseError(_M("数组未闭合"))
             if self.data[self.i] == 0x5D:  # ]
                 self.i += 1
                 return items
@@ -323,7 +498,7 @@ class _Parser:
         while True:
             self.skip()
             if self.i >= self.limit:
-                raise PdfParseError("字典未闭合")
+                raise PdfParseError(_M("字典未闭合"))
             if self.data[self.i:self.i + 2] == b">>":
                 self.i += 2
                 return result
@@ -331,7 +506,7 @@ class _Parser:
             if not isinstance(key, PdfName):
                 # 键必须是名字：畸形键跳过，避免死循环
                 if self.i == self.limit:
-                    raise PdfParseError("字典未闭合")
+                    raise PdfParseError(_M("字典未闭合"))
                 continue
             result[str(key)] = self.parse(depth + 1)
             if len(result) >= MAX_DICT_FIELDS:
@@ -405,12 +580,12 @@ def _stream_meta(data, value: dict, start: int, encrypted: bool) -> dict:
 def _read_object(data, offset: int) -> dict:
     """按偏移读取一个间接对象：编号、世代、值以及可选的流数据区。"""
     if offset < 0 or offset >= len(data):
-        raise PdfParseError("对象偏移越界")
+        raise PdfParseError(_M("对象偏移越界"))
     parser = _Parser(data, offset)
     num = parser.read_int()
     gen = parser.read_int()
     if parser.token() != b"obj":
-        raise PdfParseError("对象头无效")
+        raise PdfParseError(_M("对象头无效"))
     value = parser.parse()
     parser.skip()
     stream = None
@@ -436,11 +611,20 @@ def _decode_stream(data, stream: dict, limit: int) -> bytes:
         try:
             return zlib.decompressobj().decompress(raw, limit)
         except zlib.error:
-            raise PdfParseError("流数据解压失败") from None
-    raise PdfParseError("该流的过滤器暂不支持解码")
+            raise PdfParseError(_M("流数据解压失败")) from None
+    raise PdfParseError(_M("该流的过滤器暂不支持解码"))
 
 
-def _preview_value(value) -> str:
+def _preview_msg(message: object) -> object:
+    """双语预览的截断：中英各按同一字符上限截断。"""
+    zh, en = i18n.split(message)
+    shown, cut = lazy_common.preview(zh)
+    if not cut:
+        return message
+    return i18n.Msg(((shown, lazy_common.preview(en)[0]),))
+
+
+def _preview_value(value) -> object:
     if isinstance(value, PdfRef):
         return f"{value.num} {value.gen} R"
     if isinstance(value, PdfName):
@@ -450,13 +634,13 @@ def _preview_value(value) -> str:
     if value is None:
         return "null"
     if isinstance(value, bytes):
-        return f"<{len(value)} 字节>"
+        return _M("<{} 字节>", len(value))
     if isinstance(value, list):
-        head = ", ".join(_preview_value(item) for item in value[:8])
+        head = i18n.join(", ", *(_preview_value(item) for item in value[:8]))
         suffix = ", …" if len(value) > 8 else ""
-        return lazy_common.preview(f"[{len(value)} 项] {head}{suffix}")[0]
+        return _preview_msg(_M("[{} 项]", len(value)) + " " + head + suffix)
     if isinstance(value, dict):
-        return f"<< {len(value)} 个字段 >>"
+        return _M("<< {} 个字段 >>", len(value))
     return str(value)
 
 
@@ -497,14 +681,14 @@ def _parse_xref_table(data, size: int, parser: _Parser) -> dict:
         if bytes(data[parser.i:parser.i + 7]) == b"trailer":
             break
         if parser.i >= size:
-            raise PdfParseError("交叉引用表未闭合")
+            raise PdfParseError(_M("交叉引用表未闭合"))
         try:
             first = parser.read_int()
             count = parser.read_int()
         except PdfParseError:
-            raise PdfParseError("交叉引用表子节头无效") from None
+            raise PdfParseError(_M("交叉引用表子节头无效")) from None
         if first < 0 or count < 0 or count > MAX_OBJECTS:
-            raise PdfParseError("交叉引用表子节范围异常")
+            raise PdfParseError(_M("交叉引用表子节范围异常"))
         subsections += 1
         for item in range(count):
             try:
@@ -512,26 +696,26 @@ def _parse_xref_table(data, size: int, parser: _Parser) -> dict:
                 gen = int(parser.token())
                 state = parser.token()
             except (ValueError, PdfParseError):
-                raise PdfParseError("交叉引用表行无效") from None
+                raise PdfParseError(_M("交叉引用表行无效")) from None
             if state == b"n":
                 entries.append(_entry(first + item, gen, 1, obj_offset))
             elif state == b"f":
                 entries.append(_entry(first + item, gen, 0))
             else:
-                raise PdfParseError("交叉引用表行类型无效")
+                raise PdfParseError(_M("交叉引用表行类型无效"))
             if len(entries) >= MAX_XREF_ROWS:
                 break
         if len(entries) >= MAX_XREF_ROWS:
             # 先跳到 trailer，避免把后续子节误当成表项
             index = data.find(b"trailer", parser.i)
             if index < 0:
-                raise PdfParseError("交叉引用表项超过上限且未找到 trailer")
+                raise PdfParseError(_M("交叉引用表项超过上限且未找到 trailer"))
             parser.i = index
             break
     parser.i += 7  # trailer
     trailer = parser.parse()
     if not isinstance(trailer, dict):
-        raise PdfParseError("trailer 不是字典")
+        raise PdfParseError(_M("trailer 不是字典"))
     return {
         "kind": "table",
         "offset": 0,
@@ -558,17 +742,17 @@ def _parse_xref_stream(data, size: int, offset: int) -> dict:
     obj = _read_object(data, offset)
     value, stream = obj["value"], obj["stream"]
     if not isinstance(value, dict) or stream is None:
-        raise PdfParseError("交叉引用流对象无效")
+        raise PdfParseError(_M("交叉引用流对象无效"))
     widths = value.get("W")
     if not isinstance(widths, list) or len(widths) < 3:
-        raise PdfParseError("交叉引用流缺少 /W")
+        raise PdfParseError(_M("交叉引用流缺少 /W"))
     try:
         widths = [int(width) for width in widths[:3]]
     except (TypeError, ValueError):
-        raise PdfParseError("交叉引用流 /W 无效") from None
+        raise PdfParseError(_M("交叉引用流 /W 无效")) from None
     record = sum(widths)
     if record <= 0:
-        raise PdfParseError("交叉引用流 /W 全为 0")
+        raise PdfParseError(_M("交叉引用流 /W 全为 0"))
 
     declared_size = value.get("Size")
     total = (
@@ -599,7 +783,7 @@ def _parse_xref_stream(data, size: int, offset: int) -> dict:
             if len(entries) >= MAX_XREF_ROWS:
                 break
     if not entries:
-        raise PdfParseError("交叉引用流没有可用条目")
+        raise PdfParseError(_M("交叉引用流没有可用条目"))
     return {
         "kind": "stream",
         "offset": offset,
@@ -612,7 +796,7 @@ def _parse_xref_stream(data, size: int, offset: int) -> dict:
 
 def _parse_xref_section(data, size: int, offset: int) -> dict:
     if offset < 0 or offset >= size:
-        raise PdfParseError("交叉引用表偏移越界")
+        raise PdfParseError(_M("交叉引用表偏移越界"))
     parser = _Parser(data, offset)
     parser.skip()
     if bytes(data[parser.i:parser.i + 4]) == b"xref":
@@ -650,7 +834,7 @@ class _Doc:
         self.sections: list[dict] = []
         self.entries: dict[int, dict] = {}
         self.trailer: dict = {}
-        self.notes: list[str] = []
+        self.notes: list[object] = []
         self.scanned = False
         self.startxref = _find_startxref(data, size)
         self._objects: dict[int, dict] = {}
@@ -665,13 +849,13 @@ class _Doc:
         visited: set[int] = set()
         while offset is not None and len(self.sections) < MAX_XREF_SECTIONS:
             if offset in visited:
-                self.notes.append("交叉引用表 /Prev 链存在循环引用，已停止追溯")
+                self.notes.append(_M("交叉引用表 /Prev 链存在循环引用，已停止追溯"))
                 break
             visited.add(offset)
             try:
                 section = _parse_xref_section(self.data, self.size, offset)
             except PdfParseError as exc:
-                self.notes.append(f"交叉引用表解析失败：{exc}")
+                self.notes.append(_M("交叉引用表解析失败：") + _error_text(exc))
                 break
             self.sections.append(section)
             for entry in section["entries"]:
@@ -680,10 +864,10 @@ class _Doc:
                 self.trailer.setdefault(key, value)
             offset = self._resolve_int((section["trailer"] or {}).get("Prev"))
         if self.startxref is None:
-            self.notes.append("文件尾未找到 startxref，已按对象签名扫描")
+            self.notes.append(_M("文件尾未找到 startxref，已按对象签名扫描"))
         if not self.entries:
             if self.sections:
-                self.notes.append("交叉引用表没有可用条目，已按对象签名扫描")
+                self.notes.append(_M("交叉引用表没有可用条目，已按对象签名扫描"))
             self._scan()
 
     def _scan(self) -> None:
@@ -700,8 +884,11 @@ class _Doc:
             scanned += 1
             if scanned >= MAX_OBJECTS or time.perf_counter() > deadline:
                 self.notes.append(
-                    f"对象扫描达到上限（{MAX_OBJECTS} 个 / {MAX_SCAN_SECONDS:.1f}s），"
-                    "仅索引部分对象"
+                    _M(
+                        "对象扫描达到上限（{} 个 / {}s），仅索引部分对象",
+                        MAX_OBJECTS,
+                        f"{MAX_SCAN_SECONDS:.1f}",
+                    )
                 )
                 break
         if not self.trailer:
@@ -727,13 +914,13 @@ class _Doc:
             return cached
         entry = self.entries.get(num)
         if entry is None:
-            raise PdfParseError(f"对象 {num} 不在交叉引用表内")
+            raise PdfParseError(_M("对象 {} 不在交叉引用表内", num))
         if entry.get("type") == 2:
             obj = self._compressed_object(num, entry)
             self._objects[num] = obj
             return obj
         if entry.get("type") != 1:
-            raise PdfParseError(f"对象 {num} 是空闲对象")
+            raise PdfParseError(_M("对象 {} 是空闲对象", num))
         obj = _read_object(self.data, entry["offset"])
         if obj["stream"] is not None:
             obj["stream"] = _stream_meta(
@@ -750,9 +937,9 @@ class _Doc:
         stm_obj = self.object(stm_num)
         stream, value = stm_obj["stream"], stm_obj["value"]
         if stream is None or not isinstance(value, dict):
-            raise PdfParseError("该对象不是对象流")
+            raise PdfParseError(_M("该对象不是对象流"))
         if self.encrypted:
-            raise PdfParseError("对象流已加密")
+            raise PdfParseError(_M("对象流已加密"))
         raw = _decode_stream(self.data, stream, MAX_OBJSTM_BYTES)
         count = value.get("N")
         first = value.get("First")
@@ -767,7 +954,7 @@ class _Doc:
         stm_num = entry.get("stm")
         index = entry.get("index")
         if not isinstance(stm_num, int):
-            raise PdfParseError(f"压缩对象 {num} 缺少对象流编号")
+            raise PdfParseError(_M("压缩对象 {} 缺少对象流编号", num))
         raw, first, pairs = self.objstm_payload(stm_num)
         target = None
         if isinstance(index, int) and 0 <= index < len(pairs):
@@ -777,11 +964,13 @@ class _Doc:
         if target is None:
             target = next((pair for pair in pairs if pair[0] == num), None)
         if target is None:
-            raise PdfParseError(f"对象流 {stm_num} 里没有对象 {num}")
+            raise PdfParseError(_M("对象流 {} 里没有对象 {}", stm_num, num))
         try:
             parsed = _Parser(raw, first + target[1]).parse()
         except PdfParseError as exc:
-            raise PdfParseError(f"对象 {num} 解析失败：{exc}") from None
+            raise PdfParseError(
+                _M("对象 {} 解析失败：", num) + _error_text(exc)
+            ) from None
         stm_obj = self.object(stm_num)
         stream = stm_obj["stream"] or {}
         return {
@@ -859,7 +1048,15 @@ class _Doc:
 # ---------------------------------------------------------------------------
 
 
-def _note(node_type: str, label: str, message: str, start: int = 0, end: int = 0) -> dict:
+def _error_text(exc: Exception) -> object:
+    """异常里的可读文案：PdfParseError 的参数可能是双语消息。"""
+    detail = exc.args[0] if exc.args else ""
+    return detail if isinstance(detail, i18n.Msg) else str(exc)
+
+
+def _note(
+    node_type: str, label: object, message: object, start: int = 0, end: int = 0
+) -> dict:
     return _leaf(node_type, label, message, start, end, truncated=True)
 
 
@@ -907,40 +1104,40 @@ def _field_descriptor(doc: _Doc, key: str, value) -> dict:
     return node
 
 
-def _value_kind(value, stream: dict | None) -> str:
+def _value_kind(value, stream: dict | None) -> object:
     if stream is not None:
-        return "流对象"
+        return _M("流对象")
     if isinstance(value, dict):
-        return "字典"
+        return _M("字典")
     if isinstance(value, list):
-        return "数组"
+        return _M("数组")
     if isinstance(value, PdfName):
-        return "名字"
+        return _M("名字")
     if isinstance(value, bool):
-        return "布尔"
+        return _M("布尔")
     if value is None:
-        return "空"
+        return _M("空")
     if isinstance(value, bytes):
-        return "字符串"
+        return _M("字符串")
     if isinstance(value, int):
-        return "整数"
+        return _M("整数")
     if isinstance(value, float):
-        return "浮点数"
-    return "值"
+        return _M("浮点数")
+    return _M("值")
 
 
-def _stream_label(stream: dict) -> str:
+def _stream_label(stream: dict) -> object:
     decode = stream.get("decode")
     if decode == "encrypted":
-        return "流数据 · 已加密"
+        return _M("流数据 · 已加密")
     if decode == "unsupported":
-        names = ", ".join(stream.get("filters") or []) or "未知"
-        return f"流数据 · 过滤器 {names} 暂不支持解码"
+        names = ", ".join(stream.get("filters") or []) or _M("未知")
+        return _M("流数据 · 过滤器 {} 暂不支持解码", names)
     if decode == "image":
-        return f"流数据 · {stream.get('mime') or '图片'}"
+        return i18n.join(" · ", _M("流数据"), stream.get("mime") or _M("图片"))
     if decode == "flate":
-        return "流数据 · FlateDecode"
-    return "流数据 · 未压缩"
+        return _M("流数据 · FlateDecode")
+    return _M("流数据 · 未压缩")
 
 
 def _stream_name(value: dict, stream: dict) -> str:
@@ -982,7 +1179,7 @@ def _stream_descriptor(doc: _Doc, obj: dict) -> dict:
     }
     return {
         "type": "data",
-        "label": "流数据",
+        "label": _M("流数据"),
         "start": int(stream["start"]),
         "end": int(stream["end"]),
         "description": _join(_stream_label(stream), f"{length:,} B"),
@@ -1001,7 +1198,7 @@ def _object_descriptor(doc: _Doc, entry: dict) -> dict:
         return _note(
             "object",
             f"{num} {gen} obj",
-            f"无法解析该对象：{exc}",
+            _M("无法解析该对象：") + _error_text(exc),
             offset,
             min(offset + 1, doc.size),
         )
@@ -1034,7 +1231,9 @@ def _object_children(doc: _Doc, num: int):
     try:
         obj = doc.object(num)
     except PdfParseError as exc:
-        yield _note("object", f"{num} obj", f"无法解析该对象：{exc}")
+        yield _note(
+            "object", f"{num} obj", _M("无法解析该对象：") + _error_text(exc)
+        )
         return
     value = obj["value"]
     if isinstance(value, dict):
@@ -1047,24 +1246,32 @@ def _object_children(doc: _Doc, num: int):
             child = _field_descriptor(doc, f"[{position}]", item)
             yield child
     else:
-        yield _leaf("field", "值", _preview_value(value), obj["offset"], obj["offset"])
+        yield _leaf(
+            "field", _M("值"), _preview_value(value), obj["offset"], obj["offset"]
+        )
 
 
 def _xref_row_descriptor(entry: dict) -> dict:
     kind = entry.get("type")
     if kind == 0:
-        return _leaf("xref-row", str(entry["num"]), f"空闲对象 · 世代 {entry['gen']}")
+        return _leaf(
+            "xref-row", str(entry["num"]), _M("空闲对象 · 世代 {}", entry["gen"])
+        )
     if kind == 2:
         return _leaf(
             "xref-row",
             str(entry["num"]),
-            f"压缩对象 · 位于对象流 {entry.get('stm')} · 序号 {entry.get('index')}",
+            _M(
+                "压缩对象 · 位于对象流 {} · 序号 {}",
+                entry.get("stm"),
+                entry.get("index"),
+            ),
         )
     offset = entry.get("offset") or 0
     return _leaf(
         "xref-row",
         str(entry["num"]),
-        f"使用中 · 偏移 {offset:,} · 世代 {entry['gen']}",
+        _M("使用中 · 偏移 {:,} · 世代 {}", offset, entry["gen"]),
         offset,
         offset + 1,
     )
@@ -1084,24 +1291,30 @@ def _objstm_descriptor(doc: _Doc, num: int) -> dict:
     try:
         obj = doc.object(num)
     except PdfParseError as exc:
-        return _note("objstm", f"对象流 {num}", f"无法解析该对象流：{exc}")
+        return _note(
+            "objstm",
+            _M("对象流 {}", num),
+            _M("无法解析该对象流：") + _error_text(exc),
+        )
     value, stream = obj["value"], obj["stream"]
     if stream is None or not isinstance(value, dict):
-        return _note("objstm", f"对象流 {num}", "该对象不是对象流（缺少流数据）")
+        return _note(
+            "objstm", _M("对象流 {}", num), _M("该对象不是对象流（缺少流数据）")
+        )
     if doc.encrypted:
-        note = "该对象流已加密，无法列出内部对象"
+        note = _M("该对象流已加密，无法列出内部对象")
     elif stream.get("decode") not in ("flate", "none"):
-        note = "该对象流的过滤器暂不支持解码"
+        note = _M("该对象流的过滤器暂不支持解码")
     elif int(stream["end"]) - int(stream["start"]) > MAX_STREAM_DECODE_BYTES:
-        note = "对象流超过解码上限，仅显示偏移与大小"
+        note = _M("对象流超过解码上限，仅显示偏移与大小")
     else:
         note = ""
     return {
         "type": "objstm",
-        "label": f"对象流 {num}",
+        "label": _M("对象流 {}", num),
         "start": obj["offset"],
         "end": int(stream["end"]),
-        "description": _join(f"{int(value.get('N') or 0)} 个内部对象", note),
+        "description": _join(_M("{} 个内部对象", int(value.get("N") or 0)), note),
         "container": not note,
         "has_children": not note,
         "child": ("objstm", num) if not note else None,
@@ -1128,26 +1341,32 @@ def _objstm_children(doc: _Doc, num: int):
     try:
         obj = doc.object(num)
     except PdfParseError as exc:
-        yield _note("objstm", f"对象流 {num}", f"无法解析该对象流：{exc}")
+        yield _note(
+            "objstm",
+            _M("对象流 {}", num),
+            _M("无法解析该对象流：") + _error_text(exc),
+        )
         return
     stream = obj["stream"]
     value = obj["value"]
     if stream is None:
-        yield _note("objstm", f"对象流 {num}", "该对象没有流数据")
+        yield _note("objstm", _M("对象流 {}", num), _M("该对象没有流数据"))
         return
     if doc.encrypted:
-        yield _note("objstm", "内部对象", "对象流已加密，仅显示压缩后的字节")
+        yield _note(
+            "objstm", _M("内部对象"), _M("对象流已加密，仅显示压缩后的字节")
+        )
         return
     if stream.get("decode") not in ("flate", "none"):
-        yield _note("objstm", "内部对象", "对象流的过滤器暂不支持解码")
+        yield _note("objstm", _M("内部对象"), _M("对象流的过滤器暂不支持解码"))
         return
     try:
         raw = _decode_stream(doc.data, stream, MAX_OBJSTM_BYTES)
     except PdfParseError as exc:
-        yield _note("objstm", "内部对象", f"对象流解码失败：{exc}")
+        yield _note("objstm", _M("内部对象"), _M("对象流解码失败：") + _error_text(exc))
         return
     if not raw:
-        yield _note("objstm", "内部对象", "对象流解码结果为空")
+        yield _note("objstm", _M("内部对象"), _M("对象流解码结果为空"))
         return
 
     count = value.get("N")
@@ -1156,14 +1375,18 @@ def _objstm_children(doc: _Doc, num: int):
     first = first if isinstance(first, int) and first >= 0 else 0
     pairs = _objstm_pairs(raw, count, first)
     if not pairs:
-        yield _note("objstm", "内部对象", "对象流头部没有可解析的对象索引")
+        yield _note("objstm", _M("内部对象"), _M("对象流头部没有可解析的对象索引"))
         return
     for obj_num, offset in pairs:
         start = first + offset
         try:
             item = _Parser(raw, start).parse()
         except PdfParseError as exc:
-            yield _note("object", f"{obj_num} obj", f"内部对象无法解析：{exc}")
+            yield _note(
+                "object",
+                f"{obj_num} obj",
+                _M("内部对象无法解析：") + _error_text(exc),
+            )
             continue
         # 内部对象在压缩流里，没有对应的文件偏移：start/end 只做占位
         yield {
@@ -1197,19 +1420,19 @@ def _media_box(doc: _Doc, node: dict) -> tuple[float, float] | None:
 def _page_descriptor(doc: _Doc, ref, inherited, depth: int) -> dict:
     node = doc.value(ref)
     if not isinstance(node, dict):
-        return _note("page", "页面", "页面对象无法解析")
+        return _note("page", _M("页面"), _M("页面对象无法解析"))
     box = _media_box(doc, node) or inherited
     kids = doc.value(node.get("Kids"))
     if isinstance(kids, list) and kids:
         if depth + 1 > MAX_PAGE_TREE_DEPTH:
-            return _note("pages", "Pages", "页面树嵌套超过深度上限")
+            return _note("pages", "Pages", _M("页面树嵌套超过深度上限"))
         return {
             "type": "pages",
             "label": "Pages",
             "start": 0,
             "end": 0,
             "description": _join(
-                f"{len(kids)} 个子项",
+                _M("{} 个子项", len(kids)),
                 f"Count={node.get('Count')}" if node.get("Count") is not None else "",
                 f"{box[0]:.0f} × {box[1]:.0f} pt" if box else "",
             ),
@@ -1223,8 +1446,14 @@ def _page_descriptor(doc: _Doc, ref, inherited, depth: int) -> dict:
         "start": 0,
         "end": 0,
         "description": _join(
-            f"MediaBox {box[0]:.0f} × {box[1]:.0f} pt" if box else "未声明 MediaBox",
-            f"/Contents {_preview_value(node.get('Contents'))}" if node.get("Contents") is not None else "",
+            f"MediaBox {box[0]:.0f} × {box[1]:.0f} pt"
+            if box
+            else _M("未声明 MediaBox"),
+            (
+                "/Contents " + _preview_value(node.get("Contents"))
+                if node.get("Contents") is not None
+                else ""
+            ),
         ),
         "container": bool(node),
         "has_children": bool(node),
@@ -1260,22 +1489,34 @@ def _signature_descriptor(data, size: int) -> dict:
         "label": "Signature",
         "start": 0,
         "end": min(8, size),
-        "description": _join(head, "文件头 %PDF" if not truncated else "文件头签名不完整"),
+        "description": _join(
+            head, _M("文件头 %PDF") if not truncated else _M("文件头签名不完整")
+        ),
         "truncated": truncated,
     }
 
 
 def _xref_descriptor(doc: _Doc, index: int, section: dict) -> dict:
-    kind = "经典 xref 表" if section["kind"] == "table" else "xref 流"
+    kind = _M("经典 xref 表") if section["kind"] == "table" else _M("xref 流")
     count = len(section["entries"])
-    extra = f"{section.get('subsections', 0)} 个子节" if section["kind"] == "table" else ""
-    note = " /Prev 追溯" if index else ""
+    extra = (
+        _M("{} 个子节", section.get("subsections", 0))
+        if section["kind"] == "table"
+        else ""
+    )
+    note = _M(" /Prev 追溯") if index else ""
     return {
         "type": "xref",
-        "label": f"交叉引用表 #{index + 1}",
+        "label": _M("交叉引用表 #{}", index + 1),
         "start": section["offset"],
         "end": min(section["offset"] + 1, doc.size),
-        "description": _join(kind, f"偏移 {section['offset']:,}", f"{count} 条", extra, note),
+        "description": _join(
+            kind,
+            _M("偏移 {:,}", section["offset"]),
+            _M("{} 条", count),
+            extra,
+            note,
+        ),
         "container": bool(count),
         "has_children": bool(count),
         "child": ("xref", section),
@@ -1285,7 +1526,9 @@ def _xref_descriptor(doc: _Doc, index: int, section: dict) -> dict:
 def _trailer_descriptor(doc: _Doc) -> dict:
     trailer = doc.trailer
     if not trailer:
-        return _note("trailer", "Trailer", "缺少 trailer，无法定位 /Root 与交叉引用表")
+        return _note(
+            "trailer", "Trailer", _M("缺少 trailer，无法定位 /Root 与交叉引用表")
+        )
     fields = _dict_descriptors(doc, trailer, MAX_TRAILER_FIELDS)
     start = 0
     return {
@@ -1295,9 +1538,17 @@ def _trailer_descriptor(doc: _Doc) -> dict:
         "end": min(start + 1, doc.size),
         "description": _join(
             f"/Size {trailer.get('Size')}" if trailer.get("Size") is not None else "",
-            f"/Root {_preview_value(trailer.get('Root'))}" if trailer.get("Root") is not None else "",
-            f"/Encrypt {_preview_value(trailer.get('Encrypt'))}" if trailer.get("Encrypt") is not None else "",
-            f"{len(trailer)} 个字段",
+            (
+                "/Root " + _preview_value(trailer.get("Root"))
+                if trailer.get("Root") is not None
+                else ""
+            ),
+            (
+                "/Encrypt " + _preview_value(trailer.get("Encrypt"))
+                if trailer.get("Encrypt") is not None
+                else ""
+            ),
+            _M("{} 个字段", len(trailer)),
         ),
         "container": bool(fields),
         "has_children": bool(fields),
@@ -1308,13 +1559,18 @@ def _trailer_descriptor(doc: _Doc) -> dict:
 
 def _objects_descriptor(doc: _Doc) -> dict:
     count = sum(1 for entry in doc.entries.values() if entry.get("type") == 1)
-    note = "（来自签名扫描）" if doc.scanned else ""
+    note = _M("（来自签名扫描）") if doc.scanned else ""
     return {
         "type": "objects",
-        "label": "对象",
+        "label": _M("对象"),
         "start": 0,
         "end": min(1, doc.size),
-        "description": _join(f"{count:,} 个间接对象", note, "按对象号排序", "按需展开"),
+        "description": _join(
+            _M("{:,} 个间接对象", count),
+            note,
+            _M("按对象号排序"),
+            _M("按需展开"),
+        ),
         "container": count > 0,
         "has_children": count > 0,
         "child": ("objects",) if count else None,
@@ -1324,13 +1580,15 @@ def _objects_descriptor(doc: _Doc) -> dict:
 def _objstms_descriptor(doc: _Doc) -> dict:
     numbers = _objstm_numbers(doc)
     if not numbers:
-        return _leaf("objstm", "对象流", "没有对象流（对象均直接存储）")
+        return _leaf("objstm", _M("对象流"), _M("没有对象流（对象均直接存储）"))
     return {
         "type": "objstm",
-        "label": "对象流",
+        "label": _M("对象流"),
         "start": 0,
         "end": min(1, doc.size),
-        "description": _join(f"{len(numbers)} 个对象流", "按需解压列出内部对象"),
+        "description": _join(
+            _M("{} 个对象流", len(numbers)), _M("按需解压列出内部对象")
+        ),
         "container": True,
         "has_children": True,
         "child": ("objstms",),
@@ -1340,27 +1598,27 @@ def _objstms_descriptor(doc: _Doc) -> dict:
 def _pages_descriptor(doc: _Doc) -> dict:
     root = doc.root()
     if not isinstance(root, dict):
-        return _note("pages", "页面树", "未找到 /Root，无法定位页面树")
+        return _note("pages", _M("页面树"), _M("未找到 /Root，无法定位页面树"))
     pages_ref = root.get("Pages")
     if pages_ref is None:
-        return _note("pages", "页面树", "/Root 里没有 /Pages")
+        return _note("pages", _M("页面树"), _M("/Root 里没有 /Pages"))
     count = doc.page_count()
     if count <= 0:
-        return _note("pages", "页面树", "页面树里没有页面")
+        return _note("pages", _M("页面树"), _M("页面树里没有页面"))
     box = None
     pages = doc.value(pages_ref)
     if isinstance(pages, dict):
         box = _media_box(doc, pages)
     return {
         "type": "pages",
-        "label": "页面树",
+        "label": _M("页面树"),
         "start": 0,
         "end": min(1, doc.size),
         "description": _join(
-            f"共 {count:,} 页",
+            _M("共 {:,} 页", count),
             "/Root → /Pages → /Kids",
             f"{box[0]:.0f} × {box[1]:.0f} pt" if box else "",
-            "页面尺寸按 pt 计",
+            _M("页面尺寸按 pt 计"),
         ),
         "container": True,
         "has_children": True,
@@ -1371,19 +1629,23 @@ def _pages_descriptor(doc: _Doc) -> dict:
 def _encryption_descriptor(doc: _Doc) -> dict:
     encrypt = doc.trailer.get("Encrypt")
     if encrypt is None:
-        return _leaf("encryption", "加密", "未加密（trailer 没有 /Encrypt）")
+        return _leaf(
+            "encryption", _M("加密"), _M("未加密（trailer 没有 /Encrypt）")
+        )
     value = doc.value(encrypt)
     fields = _dict_descriptors(doc, value) if isinstance(value, dict) else []
     return {
         "type": "encryption",
-        "label": "加密",
+        "label": _M("加密"),
         "start": 0,
         "end": min(1, doc.size),
         "description": _join(
-            "已加密（流数据不解码，仅显示原始字节）",
-            f"过滤器 {_preview_value(value.get('Filter'))}"
-            if isinstance(value, dict) and value.get("Filter") is not None
-            else "",
+            _M("已加密（流数据不解码，仅显示原始字节）"),
+            (
+                _M("过滤器 ") + _preview_value(value.get("Filter"))
+                if isinstance(value, dict) and value.get("Filter") is not None
+                else ""
+            ),
         ),
         "container": bool(fields),
         "has_children": bool(fields),
@@ -1395,11 +1657,14 @@ def _encryption_descriptor(doc: _Doc) -> dict:
 def _eof_descriptor(doc: _Doc) -> dict:
     index = doc.data.rfind(b"%%EOF")
     if index < 0:
-        return _note("eof", "文件尾", "未找到 %%EOF（文件可能被截断）")
+        return _note("eof", _M("文件尾"), _M("未找到 %%EOF（文件可能被截断）"))
     return _leaf(
         "eof",
-        "文件尾",
-        _join(f"%%EOF 位于 {index:,}", f"startxref={doc.startxref}" if doc.startxref is not None else ""),
+        _M("文件尾"),
+        _join(
+            _M("%%EOF 位于 {:,}", index),
+            f"startxref={doc.startxref}" if doc.startxref is not None else "",
+        ),
         index,
         min(index + 5, doc.size),
     )
@@ -1414,7 +1679,9 @@ def _iter_root(ctx: dict):
         for index, section in enumerate(doc.sections):
             yield _xref_descriptor(doc, index, section)
     else:
-        yield _note("xref", "交叉引用表", _join("未找到可用的交叉引用表", *doc.notes))
+        yield _note(
+            "xref", _M("交叉引用表"), _join(_M("未找到可用的交叉引用表"), *doc.notes)
+        )
 
     yield _trailer_descriptor(doc)
     yield _objects_descriptor(doc)
@@ -1480,7 +1747,7 @@ def _children(ctx: dict, desc: dict | None):
                 _field_descriptor(doc, f"[{position}]", item)
                 for position, item in enumerate(target[:MAX_ARRAY_ITEMS])
             )
-        return iter((_leaf("field", "值", _preview_value(target)),))
+        return iter((_leaf("field", _M("值"), _preview_value(target)),))
     return iter(())
 
 
@@ -1488,7 +1755,7 @@ def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < len(SIGNATURE) or SIGNATURE not in bytes(
         data[: min(size, SIGNATURE_WINDOW)]
     ):
-        raise PdfStructureError("不是有效的 PDF 文件（文件头签名不符）")
+        raise PdfStructureError(_M("不是有效的 PDF 文件（文件头签名不符）"))
     ctx = {"data": data, "size": size, "deadline": deadline}
     ctx["doc"] = _Doc(data, size)
     return ctx
@@ -1501,7 +1768,7 @@ def _root_descriptor(ctx: dict, size: int) -> dict:
         "label": "PDF",
         "start": 0,
         "end": size,
-        "description": _join(header, "按需展开", "大块流数据在节点框查看"),
+        "description": _join(header, _M("按需展开"), _M("大块流数据在节点框查看")),
         "container": True,
         "has_children": True,
     }
@@ -1524,7 +1791,7 @@ def build_result(
         error_cls=PdfStructureError,
         format="pdf",
         references=PDF_REFERENCES,
-        empty_message="文件为空，无法解析 PDF 结构",
+        empty_message=_M("文件为空，无法解析 PDF 结构"),
         ctx_factory=_context,
         children=_children,
         root_factory=_root_descriptor,

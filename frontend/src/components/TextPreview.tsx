@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useWheelPaging } from "@/lib/wheel-paging";
 import type { TextPage } from "@/types";
+import { useLocale } from "@/i18n";
 
 interface TextPreviewProps {
   /** 当前页文本（只包含一页，避免整篇渲染卡死主线程） */
@@ -37,6 +38,7 @@ export function TextPreview({
   activeIndex,
 }: TextPreviewProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const { t, formatNumber } = useLocale();
   // 按实际渲染高度（含软换行占用的视觉行）计算出的可见区间
   const [layout, setLayout] = useState({
     fromIndex: 0,
@@ -132,7 +134,7 @@ export function TextPreview({
     return (
       <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
-          {loading ? "正在加载..." : "暂无文本内容"}
+          {loading ? t("text.loading") : t("text.empty")}
         </div>
       </div>
     );
@@ -142,7 +144,7 @@ export function TextPreview({
     return (
       <div ref={cardRef} className="flex h-full flex-col border border-border rounded-2xl bg-card shadow-panel">
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-8">
-          暂无文本内容
+          {t("text.empty")}
         </div>
       </div>
     );
@@ -185,7 +187,7 @@ export function TextPreview({
                     )}
                     {item.truncated && (
                       <span className="text-amber-300/80 select-none">
-                        …（此行过长，仅显示前 4096 字符）
+                        {t("text.truncatedLine")}
                       </span>
                     )}
                   </td>
@@ -198,7 +200,7 @@ export function TextPreview({
 
       {page.truncated_lines > 0 && (
         <div className="shrink-0 px-3 py-1 text-xs text-amber-300/80 border-t border-border">
-          本页有 {page.truncated_lines} 行内容过长，已截断展示
+          {t("text.truncatedLines", formatNumber(page.truncated_lines))}
         </div>
       )}
 
@@ -209,21 +211,22 @@ export function TextPreview({
           variant="ghost"
           disabled={!canPrev}
           onClick={onPrev}
-          title="上一页"
+          title={t("text.prev")}
         >
           <ChevronLeft className="size-4" />
         </Button>
         <span className="flex-1 text-center text-muted-foreground">
-          第 {visibleStart.toLocaleString()}–{visibleEnd.toLocaleString()} 行
-          {totalLines !== undefined && ` / 共 ${totalLines.toLocaleString()} 行`}
-          {loading && "（加载中...）"}
+          {t("text.range", formatNumber(visibleStart), formatNumber(visibleEnd))}
+          {totalLines !== undefined &&
+            t("text.total", formatNumber(totalLines))}
+          {loading && t("text.loadingSuffix")}
         </span>
         <Button
           size="icon-xs"
           variant="ghost"
           disabled={!canNext}
           onClick={() => onNext(visibleEnd + 1)}
-          title="下一页"
+          title={t("text.next")}
         >
           <ChevronRight className="size-4" />
         </Button>

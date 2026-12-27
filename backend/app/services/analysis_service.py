@@ -2,10 +2,15 @@
 
 from pathlib import Path
 
+from app import i18n
 from app.services import bytes_view, text_service
 from app.structure import registry
 from app.structure.adapters import ai
-from app.structure.adapters.lazy_common import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from app.structure.adapters.lazy_common import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    LazyStructureError,
+)
 from app.structure.model import Analysis, NodeKind, StructureResult
 
 # 内容签名只读文件头，够 8 字节即可覆盖 JPEG/TIFF 的签名
@@ -54,6 +59,7 @@ def analyze(
         structure_kind=spec.kind,
         format=spec.id,
         format_label=spec.label,
+        format_label_en=spec.label_en,
         preview=preview,
         encoding=encoding,
         structure_available=structure_available,
@@ -73,7 +79,14 @@ def build_structure(
     路径、分页与取值参数由惰性适配器统一处理；不支持结构的格式直接报错。
     """
     if spec.paged_builder is None:
-        raise ValueError(f"{spec.label}不支持结构解析")
+        raise LazyStructureError(
+            i18n.Msg((
+                (
+                    f"{spec.label}不支持结构解析",
+                    f"Structure parsing is not supported for {spec.label_en or spec.label}",
+                ),
+            ))
+        )
 
     return spec.paged_builder(
         path,

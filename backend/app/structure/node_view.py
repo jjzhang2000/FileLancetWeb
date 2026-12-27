@@ -29,6 +29,7 @@ import zlib
 from pathlib import Path
 
 from app.config import HEX_PAGE_SIZE, TEMP_DIR
+from app import i18n
 from app.services import bytes_view
 from app.structure import registry
 from app.structure.adapters import cdr, epub, lazy_common, zip_tree
@@ -39,6 +40,59 @@ from app.structure.adapters.lazy_common import (
     ProbeDeadline,
 )
 from app.structure.model import StructureResult
+
+# 本模块自有文案（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "该节点没有可查看的数据内容": "This node has no viewable data",
+    "条目已加密，无法解压": "The entry is encrypted and cannot be inflated",
+    "{} 不支持解压": "{} cannot be inflated",
+    "压缩数据损坏，无法解压": (
+        "Compressed data is corrupt and cannot be inflated"
+    ),
+    "压缩数据 {:,} B 超过解压上限（{} MB）": (
+        "Compressed data ({:,} B) exceeds the inflation limit ({} MB)"
+    ),
+    "流已加密，无法解码": "The stream is encrypted and cannot be decoded",
+    "流数据损坏，无法解码": "Stream data is corrupt and cannot be decoded",
+    "流过滤器 {} 暂不支持解码": "Stream filter {} cannot be decoded yet",
+    "CDR 记录（解压）": "CDR records (inflated)",
+    "条目已加密，无法解压预览（仅显示压缩后的字节）": (
+        "The entry is encrypted; only the compressed bytes are shown"
+    ),
+    "解压结构为 zlib 压缩的 CDR 记录，Hex 显示压缩后的字节": (
+        "The extracted structure is zlib-compressed CDR records; "
+        "Hex shows the compressed bytes"
+    ),
+    "该节点数据没有可用的预览": "This node has no available preview",
+    "图片 {:,} B 超过预览上限（{} MB）": (
+        "Image ({:,} B) exceeds the preview limit ({} MB)"
+    ),
+    "节点数据为空，无法预览": "Node data is empty and cannot be previewed",
+    "仅显示前 {} KB": "Only the first {} KB is shown",
+    "资源路径为空": "Resource path is empty",
+    "只允许读取压缩包内的图片资源": (
+        "Only images inside the archive can be read"
+    ),
+    "解压结果为空，无法解析 CDR 记录": (
+        "The inflated result is empty; CDR records cannot be parsed"
+    ),
+    "该节点不是压缩条目数据，无法生成解压结构": (
+        "This node is not compressed entry data; "
+        "no extracted structure can be built"
+    ),
+    "解压内容的格式不支持结构解析（{}）": (
+        "The format of the inflated content does not support structure parsing ({})"
+    ),
+    "解压后 {:,} B 超过结构分析上限（{} MB）": (
+        "Inflated size ({:,} B) exceeds the structure analysis limit ({} MB)"
+    ),
+    "解压结果为空，无法生成结构": (
+        "The inflated result is empty; no structure can be built"
+    ),
+    "解压内容与格式签名不符": (
+        "The inflated content does not match the format signature"
+    ),
+})
 
 # 嗅探只读压缩数据的前 64 KB：解压出前 8 KB 足够判断图片签名（文本预览只看
 # 条目名声明的类型，不再按内容嗅探）
@@ -109,7 +163,7 @@ def _resolve(builder, path: Path, pointer: str):
     result = builder(path, pointer, 0, 1, False)
     meta = result.root.extra.get("tree_data")
     if not isinstance(meta, dict):
-        raise NodeViewError("该节点没有可查看的数据内容")
+        raise NodeViewError(_M("该节点没有可查看的数据内容"))
     return result.root, meta
 
 
@@ -126,7 +180,7 @@ def _head_bytes(data, node, meta) -> tuple[bytes, str]:
     inflate = meta.get("inflate")
     if isinstance(inflate, dict):
         if meta.get("encrypted"):
-            return b"", "条目已加密，无法解压"
+            return b"", _M("条目已加密，无法解压")
 
         start, end = int(inflate["start"]), int(inflate["end"])
         raw = bytes(data[start:min(end, start + SNIFF_INPUT_BYTES)])
@@ -134,11 +188,11 @@ def _head_bytes(data, node, meta) -> tuple[bytes, str]:
         if method == 0:
             return raw, ""
         if method != 8:
-            return b"", f"{zip_tree._method_name(method)} 不支持解压"
+            return b"", _M("{} 不支持解压", zip_tree._method_name(method))
         try:
             return zlib.decompressobj(-15).decompress(raw, SNIFF_OUTPUT_BYTES), ""
         except zlib.error:
-            return b"", "压缩数据损坏，无法解压"
+            return b"", _M("压缩数据损坏，无法解压")
 
     stream = _pdf_stream(meta)
     if stream is not None:
@@ -154,9 +208,10 @@ def _entry_bytes(data, inflate: dict, limit: int) -> tuple[bytes, str]:
     start, end = int(inflate["start"]), int(inflate["end"])
     compressed = max(0, end - start)
     if compressed > zip_tree.MAX_INFLATE_INPUT:
-        return b"", (
-            f"压缩数据 {compressed:,} B 超过解压上限"
-            f"（{zip_tree.MAX_INFLATE_INPUT // (1024 * 1024)} MB）"
+        return b"", _M(
+            "压缩数据 {:,} B 超过解压上限（{} MB）",
+            compressed,
+            zip_tree.MAX_INFLATE_INPUT // (1024 * 1024),
         )
     return zip_tree._inflate(data, start, end, int(inflate["method"]), limit)
 
@@ -178,7 +233,7 @@ def _pdf_payload(
 ) -> tuple[bytes, str]:
     """PDF 流数据：按解码方式取可用字节，异常一律降级为可读说明。"""
     if stream.get("encrypted"):
-        return b"", "流已加密，无法解码"
+        return b"", _M("流已加密，无法解码")
     start = max(0, min(int(stream.get("start") or 0), len(data)))
     end = max(start, min(int(stream.get("end") or 0), len(data)))
     decode = stream.get("decode") or "none"
@@ -190,11 +245,11 @@ def _pdf_payload(
         try:
             return zlib.decompressobj().decompress(raw, limit), ""
         except zlib.error:
-            return b"", "流数据损坏，无法解码"
+            return b"", _M("流数据损坏，无法解码")
     if decode == "image":
         return bytes(data[start:min(end, start + limit)]), ""
     names = ", ".join(stream.get("filters") or []) or "未知"
-    return b"", f"流过滤器 {names} 暂不支持解码"
+    return b"", _M("流过滤器 {} 暂不支持解码", names)
 
 
 def _payload(data, node, meta, limit: int) -> tuple[bytes, str, int | None]:
@@ -202,7 +257,7 @@ def _payload(data, node, meta, limit: int) -> tuple[bytes, str, int | None]:
     inflate = meta.get("inflate")
     if isinstance(inflate, dict):
         if meta.get("encrypted"):
-            return b"", "条目已加密，无法解压", None
+            return b"", _M("条目已加密，无法解压"), None
         raw, error = _entry_bytes(data, inflate, limit)
         declared = inflate.get("declared")
         return raw, error, declared if isinstance(declared, int) else None
@@ -269,6 +324,7 @@ def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
         return {
             "format": "cdr",
             "label": "CDR 记录（解压）",
+            "label_en": _M("CDR 记录（解压）").en,
             "page_size": DEFAULT_PAGE_SIZE,
         }
     stream = _pdf_stream(meta)
@@ -278,13 +334,23 @@ def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
         spec = _structure_spec(name, head)
         if spec is None:
             return None
-        return {"format": spec.id, "label": spec.label, "page_size": DEFAULT_PAGE_SIZE}
+        return {
+            "format": spec.id,
+            "label": spec.label,
+            "label_en": spec.label_en,
+            "page_size": DEFAULT_PAGE_SIZE,
+        }
     if not isinstance(meta.get("inflate"), dict) or meta.get("encrypted"):
         return None
     spec = _structure_spec(name, head)
     if spec is None:
         return None
-    return {"format": spec.id, "label": spec.label, "page_size": DEFAULT_PAGE_SIZE}
+    return {
+        "format": spec.id,
+        "label": spec.label,
+        "label_en": spec.label_en,
+        "page_size": DEFAULT_PAGE_SIZE,
+    }
 
 
 def node_info(builder, path: Path, pointer: str) -> dict:
@@ -298,9 +364,10 @@ def node_info(builder, path: Path, pointer: str) -> dict:
     preview = None if error else _preview_capability(name, meta, head)
     structure = None if error else _structure_capability(name, meta, head)
     if meta.get("encrypted") and not note:
-        note = "条目已加密，无法解压预览（仅显示压缩后的字节）"
+        note = _M("条目已加密，无法解压预览（仅显示压缩后的字节）")
     if _cmpr(meta) is not None and not note:
-        note = "解压结构为 zlib 压缩的 CDR 记录，Hex 显示压缩后的字节"
+        note = _M("解压结构为 zlib 压缩的 CDR 记录，Hex 显示压缩后的字节")
+    note_text, note_en = i18n.split(note)
     return {
         "path": pointer,
         "name": name,
@@ -309,7 +376,8 @@ def node_info(builder, path: Path, pointer: str) -> dict:
         "page_size": HEX_PAGE_SIZE,
         "preview": preview,
         "structure": structure,
-        "note": note,
+        "note": note_text,
+        "note_en": note_en,
     }
 
 
@@ -369,19 +437,20 @@ def node_preview(builder, path: Path, pointer: str) -> dict:
             raise NodeViewError(error)
         capability = _preview_capability(name, meta, head)
         if capability is None:
-            raise NodeViewError("该节点数据没有可用的预览")
+            raise NodeViewError(_M("该节点数据没有可用的预览"))
 
         if capability["kind"] == "image":
             raw, error, declared = _payload(data, node, meta, MAX_PREVIEW_IMAGE_BYTES)
             if isinstance(declared, int) and declared > MAX_PREVIEW_IMAGE_BYTES:
-                raise NodeViewError(
-                    f"图片 {declared:,} B 超过预览上限"
-                    f"（{MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024)} MB）"
-                )
+                raise NodeViewError(_M(
+                    "图片 {:,} B 超过预览上限（{} MB）",
+                    declared,
+                    MAX_PREVIEW_IMAGE_BYTES // (1024 * 1024),
+                ))
             if error:
                 raise NodeViewError(error)
             if not raw:
-                raise NodeViewError("节点数据为空，无法预览")
+                raise NodeViewError(_M("节点数据为空，无法预览"))
             return {
                 "kind": "image",
                 "mime": capability["mime"],
@@ -408,7 +477,14 @@ def node_preview(builder, path: Path, pointer: str) -> dict:
         "text": text,
         "truncated": truncated,
         "note": (
-            f"仅显示前 {MAX_PREVIEW_TEXT_BYTES // 1024} KB" if truncated else ""
+            _M("仅显示前 {} KB", MAX_PREVIEW_TEXT_BYTES // 1024).zh
+            if truncated
+            else ""
+        ),
+        "note_en": (
+            _M("仅显示前 {} KB", MAX_PREVIEW_TEXT_BYTES // 1024).en
+            if truncated
+            else ""
         ),
     }
 
@@ -424,9 +500,9 @@ def node_resource(path: Path, resource_path: str) -> tuple[bytes, str]:
 
     raw = (resource_path or "").strip()
     if not raw:
-        raise NodeViewError("资源路径为空")
+        raise NodeViewError(_M("资源路径为空"))
     if "://" in raw or raw.lower().startswith("data:"):
-        raise NodeViewError("只允许读取压缩包内的图片资源")
+        raise NodeViewError(_M("只允许读取压缩包内的图片资源"))
     return epub_book.resource(path, epub._resolve_href("", raw))
 
 
@@ -467,7 +543,9 @@ def _cmpr_structure(
         _rebase_offsets(result.root, node.offset)
         return result
     if not records:
-        result = cdr.build_cmpr_notice("解压结果为空，无法解析 CDR 记录", total)
+        result = cdr.build_cmpr_notice(
+            _M("解压结果为空，无法解析 CDR 记录"), total
+        )
         _rebase_offsets(result.root, node.offset)
         return result
 
@@ -502,9 +580,9 @@ def node_structure(
     stream = _pdf_stream(meta)
     cmpr = _cmpr(meta)
     if not isinstance(inflate, dict) and stream is None and cmpr is None:
-        raise NodeViewError("该节点不是压缩条目数据，无法生成解压结构")
+        raise NodeViewError(_M("该节点不是压缩条目数据，无法生成解压结构"))
     if meta.get("encrypted"):
-        raise NodeViewError("条目已加密，无法解压")
+        raise NodeViewError(_M("条目已加密，无法解压"))
 
     if cmpr is not None:
         return _cmpr_structure(path, node, inner, offset, limit, want_value)
@@ -516,28 +594,32 @@ def node_structure(
             raise NodeViewError(error)
         spec = _structure_spec(name, head)
         if spec is None:
-            raise NodeViewError(f"解压内容的格式不支持结构解析（{name or '未知名称'}）")
+            raise NodeViewError(_M(
+                "解压内容的格式不支持结构解析（{}）", name or "未知名称"
+            ))
 
         raw, error, declared = _payload(data, node, meta, MAX_STRUCTURE_BYTES)
         if isinstance(declared, int) and declared > MAX_STRUCTURE_BYTES:
-            raise NodeViewError(
-                f"解压后 {declared:,} B 超过结构分析上限"
-                f"（{MAX_STRUCTURE_BYTES // (1024 * 1024)} MB）"
-            )
+            raise NodeViewError(_M(
+                "解压后 {:,} B 超过结构分析上限（{} MB）",
+                declared,
+                MAX_STRUCTURE_BYTES // (1024 * 1024),
+            ))
         if error:
             raise NodeViewError(error)
         if not raw:
-            raise NodeViewError("解压结果为空，无法生成结构")
+            raise NodeViewError(_M("解压结果为空，无法生成结构"))
         if isinstance(declared, int) and declared > len(raw):
-            raise NodeViewError(
-                f"解压后 {declared:,} B 超过结构分析上限"
-                f"（{MAX_STRUCTURE_BYTES // (1024 * 1024)} MB）"
-            )
+            raise NodeViewError(_M(
+                "解压后 {:,} B 超过结构分析上限（{} MB）",
+                declared,
+                MAX_STRUCTURE_BYTES // (1024 * 1024),
+            ))
 
     if spec.signatures and not any(
         raw.startswith(signature) for signature in spec.signatures
     ):
-        raise NodeViewError("解压内容与格式签名不符")
+        raise NodeViewError(_M("解压内容与格式签名不符"))
 
     tmp = _write_temp(raw, name)
     try:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common, tiff
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -25,6 +26,42 @@ from app.structure.adapters.lazy_common import (
     u16be as _read_be16,
 )
 from app.structure.model import StructureReference, StructureResult
+
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "JFIF 格式标识": "JFIF format identifier",
+    "EXIF 元数据": "EXIF metadata",
+    "EXIF 元数据（TIFF 头无效）": "EXIF metadata (invalid TIFF header)",
+    "ICC 色彩配置 / FPXR": "ICC color profile / FPXR",
+    "Adobe 版权信息": "Adobe copyright info",
+    "XMP 扩展数据": "XMP extension data",
+    "FF D8 · 文件起始标记": "FF D8 · Start of image",
+    "FF D9 · 文件结束标记": "FF D9 · End of image",
+    "FF {:02X} · 临时标记": "FF {:02X} · Temporary marker",
+    "FF {:02X} · 重启标记": "FF {:02X} · Restart marker",
+    "FF {:02X} · 段头被截断": "FF {:02X} · Segment header truncated",
+    "FF {:02X} · 段长非法（{}），已跳过": (
+        "FF {:02X} · Invalid segment length ({}), skipped"
+    ),
+    "FF DA · 压缩数据过大，长度未计算": (
+        "FF DA · Compressed data too large; length not computed"
+    ),
+    "FF DA · 扫描数据（{} B）": "FF DA · Scan data ({} B)",
+    "{} 张量化表": "quantization tables: {}",
+    "量化表": "Quantization table",
+    "{} 量化表": "{} quantization table",
+    "表 {}": "Table {}",
+    "霍夫曼表": "Huffman table",
+    "注释: {}": "Comment: {}",
+    "注释": "Comment",
+    "重启间隔 {} MCU": "Restart interval {} MCU",
+    "SOS 头部（{} 个颜色分量）": "SOS header ({} color components)",
+    "压缩图像数据（{} B）": "Compressed image data ({} B)",
+    "不是有效的 JPEG 文件（缺少 SOI 标记）": (
+        "Not a valid JPEG file (SOI marker missing)"
+    ),
+    "文件为空，无法解析 JPEG 结构": "File is empty; JPEG structure cannot be parsed",
+})
 
 JPEG_REFERENCES = (
     StructureReference(label="JFIF v1.02", url="https://www.w3.org/Graphics/JPEG/jfif3.pdf"),
@@ -90,15 +127,15 @@ _MARKER_NAMES: dict[int, str] = {
 }
 
 # APP 标记描述
-_APP_DESCRIPTIONS: dict[int, str] = {
-    0xE0: "JFIF 格式标识",
-    0xE1: "EXIF 元数据",
-    0xE2: "ICC 色彩配置 / FPXR",
+_APP_DESCRIPTIONS: dict[int, object] = {
+    0xE0: _M("JFIF 格式标识"),
+    0xE1: _M("EXIF 元数据"),
+    0xE2: _M("ICC 色彩配置 / FPXR"),
     0xE3: "Photoshop IRB",
     0xEB: "Adobe XMP",
     0xEC: "Adobe Photoshop",
     0xED: "Photoshop 3D / IPTC",
-    0xEE: "Adobe 版权信息",
+    0xEE: _M("Adobe 版权信息"),
 }
 
 # DQT 采样精度
@@ -152,7 +189,7 @@ def _iter_segments(ctx: dict):
         "label": "SOI",
         "start": 0,
         "end": 2,
-        "description": "FF D8 · 文件起始标记",
+        "description": _M("FF D8 · 文件起始标记"),
         "value": ("hex", 0, 2),
     }
 
@@ -171,14 +208,18 @@ def _iter_segments(ctx: dict):
         # TEM 与 RST 均无长度字段
         if marker == 0x01 or 0xD0 <= marker <= 0xD7:
             name = _marker_name(marker)
-            note = "临时标记" if marker == 0x01 else "重启标记"
+            note = (
+                _M("FF {:02X} · 临时标记", marker)
+                if marker == 0x01
+                else _M("FF {:02X} · 重启标记", marker)
+            )
             end = min(marker_pos + 2, size)
             yield {
                 "type": "segment",
                 "label": name,
                 "start": marker_pos,
                 "end": end,
-                "description": f"FF {marker:02X} · {note}",
+                "description": note,
                 "value": ("hex", marker_pos, end),
             }
             pos = end
@@ -192,7 +233,7 @@ def _iter_segments(ctx: dict):
                 "label": "EOI",
                 "start": marker_pos,
                 "end": end,
-                "description": "FF D9 · 文件结束标记",
+                "description": _M("FF D9 · 文件结束标记"),
                 "value": ("hex", marker_pos, end),
             }
             return
@@ -204,7 +245,7 @@ def _iter_segments(ctx: dict):
                 "label": _marker_name(marker),
                 "start": marker_pos,
                 "end": size,
-                "description": f"FF {marker:02X} · 段头被截断",
+                "description": _M("FF {:02X} · 段头被截断", marker),
                 "truncated": True,
                 "value": ("hex", marker_pos, size),
             }
@@ -218,7 +259,9 @@ def _iter_segments(ctx: dict):
                 "label": _marker_name(marker),
                 "start": marker_pos,
                 "end": end,
-                "description": f"FF {marker:02X} · 段长非法（{seg_length}），已跳过",
+                "description": _M(
+                    "FF {:02X} · 段长非法（{}），已跳过", marker, seg_length
+                ),
                 "truncated": True,
                 "value": ("hex", marker_pos, end),
             }
@@ -241,7 +284,7 @@ def _iter_segments(ctx: dict):
                     "label": "SOS",
                     "start": marker_pos,
                     "end": payload_end,
-                    "description": "FF DA · 压缩数据过大，长度未计算",
+                    "description": _M("FF DA · 压缩数据过大，长度未计算"),
                     "container": True,
                     "has_children": header_len > 0,
                     "truncated": True,
@@ -254,7 +297,7 @@ def _iter_segments(ctx: dict):
                 "label": "SOS",
                 "start": marker_pos,
                 "end": max(scan_end, payload_end),
-                "description": f"FF DA · 扫描数据（{data_len} B）",
+                "description": _M("FF DA · 扫描数据（{} B）", data_len),
                 "container": True,
                 "has_children": header_len > 0 or data_len > 0,
                 "truncated": truncated,
@@ -280,7 +323,7 @@ def _segment_descriptor(
     """普通段（APPn / DQT / DHT / SOF / COM / DRI 等）的描述符。"""
     data = ctx["data"]
     payload_len = max(0, payload_end - payload_start)
-    desc = ""
+    desc: object = ""
     child: tuple | None = None
     has_children = False
     value: tuple | None = None
@@ -306,13 +349,13 @@ def _segment_descriptor(
             if ident == b"Exif\x00\x00":
                 tctx = tiff.context(data, payload_start + 6, payload_len - 6)
                 if tctx is None:
-                    desc = "EXIF 元数据（TIFF 头无效）"
+                    desc = _M("EXIF 元数据（TIFF 头无效）")
                 else:
-                    desc = "EXIF 元数据"
+                    desc = _M("EXIF 元数据")
                     child = ("tiff", tctx)
                     has_children = True
             elif ident == b"http:/":
-                desc = "XMP 扩展数据"
+                desc = _M("XMP 扩展数据")
                 # XMP 是已知的 XML 文本资源：显式声明预览类型，不做内容嗅探
                 child = (
                     "raw",
@@ -327,12 +370,12 @@ def _segment_descriptor(
             has_children = True
     elif marker == 0xDB:  # DQT
         tables = _dqt_tables(data, payload_start, payload_len)
-        desc = f"{len(tables)} 张量化表" if tables else "量化表"
+        desc = _M("{} 张量化表", len(tables)) if tables else _M("量化表")
         if tables:
             child = ("tables", tables)
             has_children = True
     elif marker == 0xC4:  # DHT
-        desc = "霍夫曼表"
+        desc = _M("霍夫曼表")
         if payload_len > 0:
             child = ("raw", payload_start, payload_end)
             has_children = True
@@ -343,11 +386,11 @@ def _segment_descriptor(
             min(payload_end, payload_start + lazy_common.PREVIEW_MAX_BYTES),
         ).rstrip("\x00")
         shown, cut = lazy_common.preview(text) if text else ("", False)
-        desc = f"注释: {shown}" if shown else "注释"
+        desc = _M("注释: {}", shown) if shown else _M("注释")
         value = ("text", payload_start, payload_end)
     elif marker == 0xDD:  # DRI
         if payload_len >= 2:
-            desc = f"重启间隔 {_read_be16(data, payload_start)} MCU"
+            desc = _M("重启间隔 {} MCU", _read_be16(data, payload_start))
         child = ("raw", payload_start, payload_end)
         has_children = True
     elif payload_len > 0:
@@ -360,7 +403,7 @@ def _segment_descriptor(
         "label": _marker_name(marker),
         "start": marker_pos,
         "end": payload_end,
-        "description": f"{head} · {desc}" if desc else head,
+        "description": (head + " · " + desc) if desc else head,
         "container": has_children,
         "has_children": has_children,
         "truncated": cut,
@@ -383,10 +426,10 @@ def _dqt_tables(data, start: int, length: int) -> list[dict]:
             break
         tables.append({
             "type": "table",
-            "label": f"表 {table_id}",
+            "label": _M("表 {}", table_id),
             "start": pos,
             "end": pos + 1 + body,
-            "description": f"{_DQT_PRECISIONS[precision]} 量化表",
+            "description": _M("{} 量化表", _DQT_PRECISIONS[precision]),
             "container": True,
             "has_children": True,
             "child": ("raw", pos + 1, pos + 1 + body),
@@ -415,14 +458,14 @@ def _sos_descriptors(
             "Header",
             header_start,
             header_start + header_len,
-            f"SOS 头部（{components} 个颜色分量）",
+            _M("SOS 头部（{} 个颜色分量）", components),
         )
     if data_len > 0:
         yield lazy_common.data_descriptor(
             "Data",
             data_start,
             data_start + data_len,
-            f"压缩图像数据（{data_len} B）",
+            _M("压缩图像数据（{} B）", data_len),
         )
 
 
@@ -465,7 +508,7 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < 2 or data[0] != 0xFF or data[1] != 0xD8:
-        raise JpegStructureError("不是有效的 JPEG 文件（缺少 SOI 标记）")
+        raise JpegStructureError(_M("不是有效的 JPEG 文件（缺少 SOI 标记）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -486,7 +529,7 @@ def build_result(
         error_cls=JpegStructureError,
         format="jpeg",
         references=JPEG_REFERENCES,
-        empty_message="文件为空，无法解析 JPEG 结构",
+        empty_message=_M("文件为空，无法解析 JPEG 结构"),
         ctx_factory=_context,
         children=_children,
         resolve=_resolve_value,

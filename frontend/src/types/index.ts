@@ -84,6 +84,8 @@ export interface SearchResult {
 export interface DataNodeTarget {
   path: string;
   label: string;
+  /** label 的英文版；为空回退中文 */
+  label_en?: string;
   offset: number;
   length: number;
 }
@@ -96,9 +98,13 @@ export interface StructureNode {
   kind: StructureKind;
   name: string;
   label: string;
+  /** label 的英文版（后端随节点一起下发，英文界面直接使用；为空回退中文） */
+  label_en?: string;
   offset: number;
   length: number;
   description: string;
+  /** description 的英文版；为空回退中文 */
+  description_en?: string;
   children: StructureNode[];
   /** 格式专属字段（如 EXIF tag_id）；数据类节点带 tree_data 标记 */
   extra: Record<string, unknown>;
@@ -107,6 +113,7 @@ export interface StructureNode {
 /** 结构规范链接 */
 export interface StructureReference {
   label: string;
+  label_en?: string;
   url: string;
 }
 
@@ -115,12 +122,14 @@ export interface NodePreviewCapability {
   kind: "image" | "text" | "html";
   mime: string;
   note: string;
+  note_en?: string;
 }
 
 /** 压缩条目解压后可用的结构分析格式 */
 export interface NodeStructureCapability {
   format: string;
   label: string;
+  label_en?: string;
   page_size: number;
 }
 
@@ -134,6 +143,7 @@ export interface DataNodeInfo {
   preview: NodePreviewCapability | null;
   structure: NodeStructureCapability | null;
   note: string;
+  note_en?: string;
 }
 
 /** 节点内的 Hex 分页：offset 相对节点起点，地址列取文件绝对偏移 */
@@ -154,11 +164,12 @@ export interface NodeTextPreview {
   text: string;
   truncated: boolean;
   note: string;
+  note_en?: string;
 }
 
 /** 节点预览结果：图片给可直接渲染的 Blob URL，文本 / HTML 给文本 */
 export type NodePreview =
-  | { kind: "image"; mime: string; url: string; note: string }
+  | { kind: "image"; mime: string; url: string; note: string; note_en?: string }
   | (NodeTextPreview & { kind: "text" | "html" });
 
 /** 文件结构解析结果 */
@@ -184,6 +195,8 @@ export interface FileAnalysis {
   structure_kind: StructureKind;
   format: string;
   format_label: string;
+  /** format_label 的英文版 */
+  format_label_en?: string;
   /** 附加预览能力：图片 / Markdown / EPUB、PDF 书籍 */
   preview: "image" | "markdown" | "epub" | "pdf" | null;
   /** 文本类文件的检测编码 */
@@ -206,6 +219,7 @@ export interface EpubOutline {
   chapter_count: number;
   declared_bytes: number;
   note: string;
+  note_en?: string;
 }
 
 /** EPUB 章节内容：已净化的 HTML（图片走 data-epub-path）与可读提示 */
@@ -216,6 +230,7 @@ export interface EpubChapter {
   chapter_count: number;
   truncated: boolean;
   note: string;
+  note_en?: string;
 }
 
 /** PDF 书籍目录：书名、页数与可读提示 */
@@ -224,12 +239,16 @@ export interface PdfOutline {
   page_count: number;
   encrypted: boolean;
   note: string;
+  note_en?: string;
 }
 
 /** 大段字节属性展开后的节点（XMP 树 / ICC 头部与 tag / MakerNote IFD） */
 export interface ExifDetailNode {
   label: string;
+  label_en?: string;
   value: string;
+  /** value 的英文版；为空回退中文 */
+  value_en?: string;
   children?: ExifDetailNode[];
 }
 
@@ -237,6 +256,7 @@ export interface ExifDetailNode {
 export interface ExifDetail {
   kind: "xmp" | "icc" | "makernote" | string;
   note: string;
+  note_en?: string;
   nodes: ExifDetailNode[];
 }
 
@@ -245,6 +265,8 @@ export interface ExifEntry {
   tag_id: number;
   tag_name: string;
   value: string;
+  /** value 的英文版；为空回退中文 */
+  value_en?: string;
   ifd: string;
   /** XMP / ICC / MakerNote 等大段属性的展开详情 */
   detail?: ExifDetail | null;

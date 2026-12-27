@@ -4,6 +4,7 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app import i18n
 from app.config import ENABLE_URL_IMPORT, MAX_UPLOAD_BYTES
 from app.models.schemas import (
     EpubChapter,
@@ -37,6 +38,69 @@ from app.structure.adapters import ai
 
 router = APIRouter(tags=["file"])
 
+# 路由层自有文案（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "文件大小超过上限（最大 {}MB）": "File exceeds the size limit ({} MB)",
+    "URL 导入功能已关闭": "URL import is disabled",
+    "下载失败: HTTP {}": "Download failed: HTTP {}",
+    "下载失败: {}": "Download failed: {}",
+    "不支持的编码: {}": "Unsupported encoding: {}",
+    "无法解析该文件的结构": "Unable to parse the structure of this file",
+    "无法读取该节点的数据": "Unable to read the data of this node",
+    "无法读取该节点的字节": "Unable to read the bytes of this node",
+    "无法预览该节点的数据": "Unable to preview the data of this node",
+    "该文件不是压缩包，无法读取包内资源": (
+        "This file is not an archive; bundled resources cannot be read"
+    ),
+    "无法读取该图片资源": "Unable to read the image resource",
+    "无法生成该节点的解压结构": (
+        "Unable to build the extracted structure of this node"
+    ),
+    "无法读取该电子书的目录": (
+        "Unable to read the table of contents of this e-book"
+    ),
+    "无法读取该章节的内容": "Unable to read the content of this chapter",
+    "无法读取该 PDF 的页信息": "Unable to read the page information of this PDF",
+    "无法渲染该 PDF 页面": "Unable to render this PDF page",
+    "无法读取 EXIF: {}": "Unable to read EXIF: {}",
+    "该 AI 文件不是 PDF 兼容格式，无法按页预览": (
+        "This AI file is not PDF compatible and cannot be previewed page by page"
+    ),
+    "文件不存在或已过期": "The file does not exist or has expired",
+    "上传失败": "Upload failed",
+})
+
+
+def _detail(message: object, code: str = "", params: list | None = None) -> dict:
+    """把一条消息组装成前端约定的 ``{code, message, message_en, params}``。"""
+    text, text_en = i18n.split(message)
+    return {
+        "code": code,
+        "message": text,
+        "message_en": text_en,
+        "params": list(params or []),
+    }
+
+
+def _error_detail(exc: Exception, code: str = "") -> dict:
+    """把带双语消息的异常（MessageError 及其子类）转成 detail。"""
+    return {
+        "code": getattr(exc, "code", "") or code,
+        "message": getattr(exc, "message", str(exc)),
+        "message_en": getattr(exc, "message_en", ""),
+        "params": list(getattr(exc, "params", []) or []),
+    }
+
+
+def _not_found(exc: Exception) -> HTTPException:
+    """文件缺失：中文沿用底层消息（含文件名等上下文），英文给通用说明。"""
+    return HTTPException(
+        status_code=404,
+        detail=_detail(
+            i18n.Msg(((str(exc), _M("文件不存在或已过期").en),)), "FILE_NOT_FOUND"
+        ),
+    )
+
 
 @router.post("/file/upload")
 def upload_file(file: UploadFile = File(...)):
@@ -48,13 +112,18 @@ def upload_file(file: UploadFile = File(...)):
     except file_service.FileTooLargeError:
         raise HTTPException(
             status_code=413,
-            detail={
-                "code": "FILE_TOO_LARGE",
-                "message": f"文件大小超过上限（最大 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB）",
-            },
+            detail=_detail(
+                _M("文件大小超过上限（最大 {}MB）", MAX_UPLOAD_BYTES // (1024 * 1024)),
+                "FILE_TOO_LARGE",
+            ),
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=_detail(
+                i18n.Msg(((str(e), _M("上传失败").en),)), "UPLOAD_FAILED"
+            ),
+        )
 
 
 @router.post("/file/url")
@@ -64,10 +133,7 @@ def load_from_url(req: URLRequest):
         # 关闭状态直接短路：不解析 URL、不发起任何出站请求，避免 SSRF
         raise HTTPException(
             status_code=403,
-            detail={
-                "code": "URL_IMPORT_DISABLED",
-                "message": "URL 导入功能已关闭",
-            },
+            detail=_detail(_M("URL 导入功能已关闭"), "URL_IMPORT_DISABLED"),
         )
     try:
         info = file_service.download_from_url(req.url)
@@ -75,12 +141,21 @@ def load_from_url(req: URLRequest):
         return FileUploadResponse(**info)
     except httpx.HTTPStatusError as e:
         raise HTTPException(
-            status_code=502, detail=f"下载失败: HTTP {e.response.status_code}"
+            status_code=502,
+            detail=_detail(
+                _M("下载失败: HTTP {}", e.response.status_code), "DOWNLOAD_FAILED"
+            ),
         )
     except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"下载失败: {str(e)}")
+        raise HTTPException(
+            status_code=502,
+            detail=_detail(_M("下载失败: {}", str(e)), "DOWNLOAD_FAILED"),
+        )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=_detail(i18n.Msg(((str(e), str(e)),)), "DOWNLOAD_FAILED"),
+        )
 
 
 @router.get("/stats")
@@ -100,7 +175,7 @@ def get_meta(file_id: str):
         info["sha256"] = hashes["sha256"]
         return FileInfo(**info)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
 
 
 @router.get("/file/{file_id}/analysis")
@@ -116,7 +191,7 @@ def get_analysis(file_id: str):
             info["mime_type_detected"],
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
 
 
 @router.get("/file/{file_id}/structure")
@@ -148,15 +223,18 @@ def get_structure(
             want_value=value,
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
         # 结构无法解析（格式错误、路径不存在、节点没有值）：给出可读原因
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "STRUCTURE_ERROR"))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "STRUCTURE_ERROR"))
     except Exception:
         # 兜底：不把 Python 异常原文暴露给前端
-        raise HTTPException(status_code=400, detail="无法解析该文件的结构")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法解析该文件的结构"), "STRUCTURE_ERROR"),
+        )
 
 
 def _data_builder(file_id: str):
@@ -167,7 +245,15 @@ def _data_builder(file_id: str):
         info["filename"], info["mime_type"], info["mime_type_detected"]
     )
     if spec.paged_builder is None:
-        raise node_view.NodeViewError(f"{spec.label}不支持结构解析")
+        raise node_view.NodeViewError(
+            i18n.Msg((
+                (
+                    f"{spec.label}不支持结构解析",
+                    f"Structure parsing is not supported for {spec.label_en or spec.label}",
+                ),
+            )),
+            "NODE_STRUCTURE_UNSUPPORTED",
+        )
     return spec.paged_builder, file_path
 
 
@@ -178,11 +264,14 @@ def get_data_node(file_id: str, path: str = ""):
         builder, file_path = _data_builder(file_id)
         return NodeInfo(**node_view.node_info(builder, file_path, path))
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "NODE_DATA_ERROR"))
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该节点的数据")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该节点的数据"), "NODE_DATA_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/node/hex")
@@ -201,11 +290,14 @@ def get_data_node_hex(
             )
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "NODE_HEX_ERROR"))
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该节点的字节")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该节点的字节"), "NODE_HEX_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/node/preview")
@@ -226,13 +318,19 @@ def get_data_node_preview(file_id: str, path: str = ""):
             text=preview["text"],
             truncated=preview["truncated"],
             note=preview["note"],
+            note_en=preview.get("note_en", ""),
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "NODE_PREVIEW_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法预览该节点的数据")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法预览该节点的数据"), "NODE_PREVIEW_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/node/resource")
@@ -244,7 +342,9 @@ def get_data_node_resource(file_id: str, path: str = ""):
             info["filename"], info["mime_type"], info["mime_type_detected"]
         )
         if spec.id not in ("zip", "epub"):
-            raise node_view.NodeViewError("该文件不是压缩包，无法读取包内资源")
+            raise node_view.NodeViewError(
+                _M("该文件不是压缩包，无法读取包内资源"), "NODE_RESOURCE_ERROR"
+            )
         raw, mime = node_view.node_resource(
             file_service.get_file_path(file_id), path
         )
@@ -254,11 +354,16 @@ def get_data_node_resource(file_id: str, path: str = ""):
             headers={"Cache-Control": "private, max-age=600"},
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "NODE_RESOURCE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该图片资源")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该图片资源"), "NODE_RESOURCE_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/node/structure")
@@ -284,13 +389,20 @@ def get_data_node_structure(
             want_value=value,
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "NODE_STRUCTURE_ERROR")
+        )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "NODE_STRUCTURE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法生成该节点的解压结构")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法生成该节点的解压结构"), "NODE_STRUCTURE_ERROR"),
+        )
 
 
 def _epub_path(file_id: str):
@@ -301,7 +413,15 @@ def _epub_path(file_id: str):
         path, info["filename"], info["mime_type"], info["mime_type_detected"]
     )
     if spec.id != "epub":
-        raise epub_book.EpubBookError(f"{spec.label}不是 EPUB，无法按书籍预览")
+        raise epub_book.EpubBookError(
+            i18n.Msg((
+                (
+                    f"{spec.label}不是 EPUB，无法按书籍预览",
+                    f"{spec.label_en or spec.label} is not an EPUB and cannot be previewed as a book",
+                ),
+            )),
+            "EPUB_BOOK_UNSUPPORTED",
+        )
     return path
 
 
@@ -312,11 +432,16 @@ def get_epub_outline(file_id: str):
         path = _epub_path(file_id)
         return EpubOutline(**epub_book.outline(path))
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "EPUB_OUTLINE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该电子书的目录")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该电子书的目录"), "EPUB_OUTLINE_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/epub/chapter")
@@ -326,11 +451,16 @@ def get_epub_chapter(file_id: str, index: int = 0):
         path = _epub_path(file_id)
         return EpubChapter(**epub_book.chapter(path, index))
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "EPUB_CHAPTER_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该章节的内容")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该章节的内容"), "EPUB_CHAPTER_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/epub/resource")
@@ -345,11 +475,16 @@ def get_epub_resource(file_id: str, path: str = ""):
             headers={"Cache-Control": "private, max-age=600"},
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "EPUB_RESOURCE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该图片资源")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该图片资源"), "EPUB_RESOURCE_ERROR"),
+        )
 
 
 def _pdf_path(file_id: str):
@@ -365,10 +500,20 @@ def _pdf_path(file_id: str):
     )
     if spec.id == "ai":
         if not ai.is_pdf_compatible(path):
-            raise pdf_book.PdfBookError("该 AI 文件不是 PDF 兼容格式，无法按页预览")
+            raise pdf_book.PdfBookError(
+                _M("该 AI 文件不是 PDF 兼容格式，无法按页预览"), "PDF_BOOK_UNSUPPORTED"
+            )
         return path
     if spec.id != "pdf":
-        raise pdf_book.PdfBookError(f"{spec.label}不是 PDF，无法按书籍预览")
+        raise pdf_book.PdfBookError(
+            i18n.Msg((
+                (
+                    f"{spec.label}不是 PDF，无法按书籍预览",
+                    f"{spec.label_en or spec.label} is not a PDF and cannot be previewed as a book",
+                ),
+            )),
+            "PDF_BOOK_UNSUPPORTED",
+        )
     return path
 
 
@@ -379,11 +524,16 @@ def get_pdf_outline(file_id: str):
         path = _pdf_path(file_id)
         return PdfOutline(**pdf_book.outline(path))
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "PDF_OUTLINE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法读取该 PDF 的页信息")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取该 PDF 的页信息"), "PDF_OUTLINE_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/pdf/page")
@@ -398,11 +548,16 @@ def get_pdf_page(file_id: str, index: int = 0, width: int = pdf_book.DEFAULT_PAG
             headers={"Cache-Control": "private, max-age=600"},
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LazyStructureError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(
+            status_code=400, detail=_error_detail(e, "PDF_PAGE_ERROR")
+        )
     except Exception:
-        raise HTTPException(status_code=400, detail="无法渲染该 PDF 页面")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法渲染该 PDF 页面"), "PDF_PAGE_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/text")
@@ -420,11 +575,16 @@ def get_text(
         )
         return TextPage(**result)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LookupError:
-        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(
+                _M("不支持的编码: {}", encoding), "TEXT_ENCODING_UNSUPPORTED"
+            ),
+        )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "TEXT_ERROR"))
 
 
 @router.get("/file/{file_id}/text/full")
@@ -435,11 +595,16 @@ def get_full_text(file_id: str, encoding: str = "utf-8"):
         result = text_service.read_text(path, encoding)
         return TextContent(**result)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LookupError:
-        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(
+                _M("不支持的编码: {}", encoding), "TEXT_ENCODING_UNSUPPORTED"
+            ),
+        )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "TEXT_ERROR"))
 
 
 @router.get("/file/{file_id}/hex")
@@ -450,7 +615,7 @@ def get_hex(file_id: str, offset: int = 0, length: int = 256):
         result = bytes_view.read_hex(path, offset, length)
         return HexData(**result)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
 
 
 @router.get("/file/{file_id}/stats")
@@ -461,11 +626,16 @@ def get_stats(file_id: str, encoding: str = "utf-8"):
         result = text_service.get_stats(path, encoding)
         return TextStats(**result)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except LookupError:
-        raise HTTPException(status_code=400, detail=f"不支持的编码: {encoding}")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(
+                _M("不支持的编码: {}", encoding), "TEXT_ENCODING_UNSUPPORTED"
+            ),
+        )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "TEXT_ERROR"))
 
 
 @router.post("/file/{file_id}/search")
@@ -476,9 +646,9 @@ def search(file_id: str, req: SearchRequest, encoding: str = "utf-8"):
         result = text_service.search(path, req.query, req.regex, encoding)
         return SearchResult(**result)
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_error_detail(e, "SEARCH_ERROR"))
 
 
 @router.get("/file/{file_id}/exif")
@@ -517,9 +687,12 @@ def get_exif(file_id: str, debug: bool = False):
             result["_debug"] = raw_info
         return result
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"无法读取 EXIF: {str(e)}")
+        raise HTTPException(
+            status_code=400,
+            detail=_detail(_M("无法读取 EXIF: {}", str(e)), "EXIF_ERROR"),
+        )
 
 
 @router.get("/file/{file_id}/raw")
@@ -534,4 +707,4 @@ def get_raw(file_id: str):
             filename=info.get("filename", ""),
         )
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise _not_found(e)

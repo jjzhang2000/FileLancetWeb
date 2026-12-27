@@ -30,10 +30,85 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from app import i18n
 from app.services import bytes_view
 from app.structure import node_view
 from app.structure.adapters import epub, zip_tree
 from app.structure.adapters.lazy_common import LazyStructureError, ProbeDeadline
+
+# 本模块自有文案（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "文件为空或过短，不是有效的 EPUB": (
+        "The file is empty or too short to be a valid EPUB"
+    ),
+    "不是有效的 EPUB 文件（文件头签名不符）": (
+        "Not a valid EPUB file (header signature mismatch)"
+    ),
+    "缺少 META-INF/container.xml，无法按书籍顺序预览": (
+        "META-INF/container.xml is missing; the book cannot be previewed in order"
+    ),
+    "container.xml 无法读取：{}": "container.xml cannot be read: {}",
+    "container.xml 不是合法 XML，无法按书籍顺序预览": (
+        "container.xml is not valid XML; the book cannot be previewed in order"
+    ),
+    "container.xml 未声明 OPF 路径": "container.xml declares no OPF path",
+    "OPF 文件不在压缩包内：{}": "The OPF file is not inside the archive: {}",
+    "OPF 无法读取：{}": "The OPF cannot be read: {}",
+    "OPF 不是合法 XML，无法按书籍顺序预览": (
+        "The OPF is not valid XML; the book cannot be previewed in order"
+    ),
+    "OPF 缺少 spine，无法确定阅读顺序": (
+        "The OPF has no spine; the reading order is unknown"
+    ),
+    "阅读顺序里没有可预览的章节": "The reading order has no previewable chapter",
+    "全书约 {:.1f} MB，超过整书预览上限（{} MB），按需读取当前章节": (
+        "The book is about {:.1f} MB, beyond the whole-book preview limit ({} MB); "
+        "chapters are read on demand"
+    ),
+    "阅读顺序超过 {} 项，仅预览前 {} 章": (
+        "The reading order has more than {} items; only the first {} chapters are previewed"
+    ),
+    "章节序号 {} 超出范围（共 {} 章）": (
+        "Chapter index {} is out of range ({} chapters in total)"
+    ),
+    "章节文件不在压缩包内：{}": "The chapter file is not inside the archive: {}",
+    "该章节已加密，无法预览": "This chapter is encrypted and cannot be previewed",
+    "该章节解压后 {:,} B，超过单章预览上限（{} KB），请用结构 Tab 查看": (
+        "This chapter inflates to {:,} B, beyond the per-chapter preview limit ({} KB); "
+        "use the Structure tab instead"
+    ),
+    "该章节无法解压：{}": "This chapter cannot be inflated: {}",
+    "该章节内容较长，已截断到预览上限": (
+        "This chapter is long and has been truncated to the preview limit"
+    ),
+    "该章节没有可显示的正文": "This chapter has no body text to display",
+    "该章节 xhtml 解析失败，已按纯文本显示。": (
+        "This chapter could not be parsed as XHTML; showing plain text."
+    ),
+    "该文档解析失败，已按纯文本显示。": (
+        "This document could not be parsed; showing plain text."
+    ),
+    "图片缺少地址": "Image has no address",
+    "外链图片不加载：{}": "External image not loaded: {}",
+    "资源不存在：{}": "Resource not found: {}",
+    "资源已加密，无法预览：{}": "Resource is encrypted and cannot be previewed: {}",
+    "不是可预览的图片：{}": "Not a previewable image: {}",
+    "图片 {:,} B 超过预览上限（{} MB）": (
+        "Image ({:,} B) exceeds the preview limit ({} MB)"
+    ),
+    "预览只取图片资源（{}）": "Only image resources can be previewed ({})",
+    "资源不在压缩包内：{}": "The resource is not inside the archive: {}",
+    "该资源已加密，无法预览": "This resource is encrypted and cannot be previewed",
+    "资源 {:,} B 超过预览上限（{} MB）": (
+        "Resource ({:,} B) exceeds the preview limit ({} MB)"
+    ),
+    "资源数据区无法定位": "The resource data area cannot be located",
+    "资源数据为空": "The resource data is empty",
+    "压缩数据 {:,} B 超过解压上限（{} MB）": (
+        "Compressed data ({:,} B) exceeds the inflation limit ({} MB)"
+    ),
+    "资源解压结果为空": "The inflated resource is empty",
+})
 
 # 单章解压上限：一页一屏的阅读体验不需要更大的章节，超出即降级为说明
 MAX_CHAPTER_BYTES = 1024 * 1024
@@ -517,10 +592,10 @@ def _opened(path: Path) -> Iterator[tuple[bytes, int, dict]]:
     """只读映射文件并给出请求上下文；空文件/过短直接给可读原因。"""
     size = path.stat().st_size
     if size < 4:
-        raise EpubBookError("文件为空或过短，不是有效的 EPUB")
+        raise EpubBookError(_M("文件为空或过短，不是有效的 EPUB"))
     with bytes_view.mapped(path) as data:
         if bytes(data[0:4]) not in zip_tree.SIGNATURES:
-            raise EpubBookError("不是有效的 EPUB 文件（文件头签名不符）")
+            raise EpubBookError(_M("不是有效的 EPUB 文件（文件头签名不符）"))
         ctx = {"data": data, "size": size, "deadline": ProbeDeadline()}
         yield data, size, ctx
 
@@ -532,13 +607,13 @@ def _open_book(ctx: dict) -> _Book:
 
     container_info = epub._lookup(index, epub.CONTAINER_PATH)
     if container_info is None:
-        raise EpubBookError("缺少 META-INF/container.xml，无法按书籍顺序预览")
+        raise EpubBookError(_M("缺少 META-INF/container.xml，无法按书籍顺序预览"))
     text, error = zip_tree.entry_text(ctx, container_info, epub.MAX_XML_BYTES)
     if error:
-        raise EpubBookError(f"container.xml 无法读取：{error}")
+        raise EpubBookError(_M("container.xml 无法读取：{}", error))
     container_root = epub._parse_xml(text)
     if container_root is None:
-        raise EpubBookError("container.xml 不是合法 XML，无法按书籍顺序预览")
+        raise EpubBookError(_M("container.xml 不是合法 XML，无法按书籍顺序预览"))
 
     rootfile = next(
         (el for el in container_root.iter() if epub._local(el.tag) == "rootfile"),
@@ -546,17 +621,17 @@ def _open_book(ctx: dict) -> _Book:
     )
     opf_path = epub._attr(rootfile, "full-path")
     if not opf_path:
-        raise EpubBookError("container.xml 未声明 OPF 路径")
+        raise EpubBookError(_M("container.xml 未声明 OPF 路径"))
     opf_info = epub._lookup(index, opf_path)
     if opf_info is None:
-        raise EpubBookError(f"OPF 文件不在压缩包内：{opf_path}")
+        raise EpubBookError(_M("OPF 文件不在压缩包内：{}", opf_path))
 
     opf_text, error = zip_tree.entry_text(ctx, opf_info, epub.MAX_XML_BYTES)
     if error:
-        raise EpubBookError(f"OPF 无法读取：{error}")
+        raise EpubBookError(_M("OPF 无法读取：{}", error))
     package = epub._parse_xml(opf_text)
     if package is None:
-        raise EpubBookError("OPF 不是合法 XML，无法按书籍顺序预览")
+        raise EpubBookError(_M("OPF 不是合法 XML，无法按书籍顺序预览"))
 
     book.title = epub._text(epub._first(package, "title"))
     book.opf_dir = opf_path.rsplit("/", 1)[0] if "/" in opf_path else ""
@@ -576,7 +651,7 @@ def _open_book(ctx: dict) -> _Book:
 
     spine = epub._first(package, "spine")
     if spine is None:
-        raise EpubBookError("OPF 缺少 spine，无法确定阅读顺序")
+        raise EpubBookError(_M("OPF 缺少 spine，无法确定阅读顺序"))
 
     for element in spine:
         if epub._local(element.tag) != "itemref":
@@ -602,7 +677,7 @@ def _open_book(ctx: dict) -> _Book:
             break
 
     if not book.chapters:
-        raise EpubBookError("阅读顺序里没有可预览的章节")
+        raise EpubBookError(_M("阅读顺序里没有可预览的章节"))
     book.titles = _toc_titles(ctx, index, book.opf_dir, hrefs, properties)
     return book
 
@@ -631,7 +706,8 @@ def _toc_titles(
     def walk(nodes: list[dict], base_dir: str) -> None:
         for node in nodes:
             label = (node.get("label") or "").strip()
-            source = (node.get("description") or "").split(" · ")[0]
+            # 说明可能是双语消息，取中文再按「 · 」切出第一个字段（包内路径）
+            source = (i18n.split(node.get("description"))[0]).split(" · ")[0]
             if label and source:
                 name = epub._resolve_href(base_dir, source)
                 if name:
@@ -660,18 +736,21 @@ def _toc_titles(
     return titles
 
 
-def _book_note(book: _Book) -> str:
-    notes: list[str] = []
+def _book_note(book: _Book) -> object:
+    notes: list[object] = []
     if book.declared_bytes > MAX_BOOK_BYTES:
-        notes.append(
-            f"全书约 {book.declared_bytes / (1024 * 1024):.1f} MB，超过整书预览上限"
-            f"（{MAX_BOOK_BYTES // (1024 * 1024)} MB），按需读取当前章节"
-        )
+        notes.append(_M(
+            "全书约 {:.1f} MB，超过整书预览上限（{} MB），按需读取当前章节",
+            book.declared_bytes / (1024 * 1024),
+            MAX_BOOK_BYTES // (1024 * 1024),
+        ))
     if book.chapter_count >= MAX_PREVIEW_CHAPTERS:
-        notes.append(
-            f"阅读顺序超过 {MAX_PREVIEW_CHAPTERS} 项，仅预览前 {MAX_PREVIEW_CHAPTERS} 章"
-        )
-    return " · ".join(notes)
+        notes.append(_M(
+            "阅读顺序超过 {} 项，仅预览前 {} 章",
+            MAX_PREVIEW_CHAPTERS,
+            MAX_PREVIEW_CHAPTERS,
+        ))
+    return i18n.join(" · ", *notes)
 
 
 # ---------------------------------------------------------------------------
@@ -683,6 +762,7 @@ def outline(path: Path) -> dict:
     """书籍目录：书名、按 spine 顺序的章节表与提示。"""
     with _opened(path) as (_data, _size, ctx):
         book = _open_book(ctx)
+        note, note_en = i18n.split(_book_note(book))
         return {
             "title": book.title,
             "chapters": [
@@ -695,8 +775,15 @@ def outline(path: Path) -> dict:
             ],
             "chapter_count": book.chapter_count,
             "declared_bytes": book.declared_bytes,
-            "note": _book_note(book),
+            "note": note,
+            "note_en": note_en,
         }
+
+
+def _with_note(result: dict, note: object) -> dict:
+    """把提示拆成中英两份写入结果（前端按语言取）。"""
+    result["note"], result["note_en"] = i18n.split(note)
+    return result
 
 
 def chapter(path: Path, index: int) -> dict:
@@ -704,9 +791,9 @@ def chapter(path: Path, index: int) -> dict:
     with _opened(path) as (_data, _size, ctx):
         book = _open_book(ctx)
         if index < 0 or index >= book.chapter_count:
-            raise EpubBookError(
-                f"章节序号 {index} 超出范围（共 {book.chapter_count} 章）"
-            )
+            raise EpubBookError(_M(
+                "章节序号 {} 超出范围（共 {} 章）", index, book.chapter_count
+            ))
 
         item = book.chapters[index]
         result = {
@@ -716,28 +803,28 @@ def chapter(path: Path, index: int) -> dict:
             "chapter_count": book.chapter_count,
             "truncated": False,
             "note": "",
+            "note_en": "",
         }
         info = item["info"]
         if info is None:
-            result["note"] = f"章节文件不在压缩包内：{item['name']}"
-            return result
+            return _with_note(
+                result, _M("章节文件不在压缩包内：{}", item["name"])
+            )
         if info.get("encrypted"):
-            result["note"] = "该章节已加密，无法预览"
-            return result
+            return _with_note(result, _M("该章节已加密，无法预览"))
 
         declared = info.get("uncomp")
         if isinstance(declared, int) and declared > MAX_CHAPTER_BYTES:
             result["truncated"] = True
-            result["note"] = (
-                f"该章节解压后 {declared:,} B，超过单章预览上限"
-                f"（{MAX_CHAPTER_BYTES // 1024} KB），请用结构 Tab 查看"
-            )
-            return result
+            return _with_note(result, _M(
+                "该章节解压后 {:,} B，超过单章预览上限（{} KB），请用结构 Tab 查看",
+                declared,
+                MAX_CHAPTER_BYTES // 1024,
+            ))
 
         text, error = zip_tree.entry_text(ctx, info, MAX_CHAPTER_BYTES)
         if error:
-            result["note"] = f"该章节无法解压：{error}"
-            return result
+            return _with_note(result, _M("该章节无法解压：{}", error))
 
         markup, title, truncated = _render_chapter(
             book.index, item["name"], text, _book_class_sizes(ctx, book.index)
@@ -745,11 +832,12 @@ def chapter(path: Path, index: int) -> dict:
         result["html"] = markup
         result["truncated"] = truncated
         if not result["title"]:
-            result["title"] = title or f"第 {index + 1} 章"
+            # 标题缺失时留空，由前端按语言补「第 N 章」
+            result["title"] = title
         if truncated:
-            result["note"] = "该章节内容较长，已截断到预览上限"
-        elif not markup:
-            result["note"] = "该章节没有可显示的正文"
+            return _with_note(result, _M("该章节内容较长，已截断到预览上限"))
+        if not markup:
+            return _with_note(result, _M("该章节没有可显示的正文"))
         return result
 
 
@@ -889,37 +977,39 @@ def resource(path: Path, resource_path: str) -> tuple[bytes, str]:
     name = (resource_path or "").lstrip("/")
     mime = _RESOURCE_MIMES.get(Path(name).suffix.lower(), "")
     if not mime:
-        raise EpubBookError(f"预览只取图片资源（{name or '未知路径'}）")
+        raise EpubBookError(_M("预览只取图片资源（{}）", name or "未知路径"))
 
     with _opened(path) as (data, size, ctx):
         info = epub._lookup(epub._entry_index(ctx), name)
         if info is None:
-            raise EpubBookError(f"资源不在压缩包内：{name}")
+            raise EpubBookError(_M("资源不在压缩包内：{}", name))
         if info.get("encrypted"):
-            raise EpubBookError("该资源已加密，无法预览")
+            raise EpubBookError(_M("该资源已加密，无法预览"))
 
         declared = info.get("uncomp")
         if isinstance(declared, int) and declared > MAX_RESOURCE_BYTES:
-            raise EpubBookError(
-                f"资源 {declared:,} B 超过预览上限"
-                f"（{MAX_RESOURCE_BYTES // (1024 * 1024)} MB）"
-            )
+            raise EpubBookError(_M(
+                "资源 {:,} B 超过预览上限（{} MB）",
+                declared,
+                MAX_RESOURCE_BYTES // (1024 * 1024),
+            ))
         layout = zip_tree._local_layout(data, size, info)
         if not layout.get("ok"):
-            raise EpubBookError(layout["note"] or "资源数据区无法定位")
+            raise EpubBookError(layout["note"] or _M("资源数据区无法定位"))
         start, end = layout["data_start"], layout["data_end"]
         if end <= start:
-            raise EpubBookError("资源数据为空")
+            raise EpubBookError(_M("资源数据为空"))
         if end - start > zip_tree.MAX_INFLATE_INPUT:
-            raise EpubBookError(
-                f"压缩数据 {end - start:,} B 超过解压上限"
-                f"（{zip_tree.MAX_INFLATE_INPUT // (1024 * 1024)} MB）"
-            )
+            raise EpubBookError(_M(
+                "压缩数据 {:,} B 超过解压上限（{} MB）",
+                end - start,
+                zip_tree.MAX_INFLATE_INPUT // (1024 * 1024),
+            ))
         raw, error = zip_tree._inflate(
             data, start, end, info["method"], MAX_RESOURCE_BYTES
         )
         if error:
             raise EpubBookError(error)
         if not raw:
-            raise EpubBookError("资源解压结果为空")
+            raise EpubBookError(_M("资源解压结果为空"))
     return raw, mime

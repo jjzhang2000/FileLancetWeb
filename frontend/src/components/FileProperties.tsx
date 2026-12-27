@@ -1,6 +1,8 @@
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { Copy, Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { ExifDetail, ExifDetailNode, ExifEntry, FileInfo } from "@/types";
+import { useLocale } from "@/i18n";
+import type { MessageKey } from "@/i18n/zh";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -11,6 +13,7 @@ function formatSize(bytes: number): string {
 }
 
 function CopyButton({ value }: { value: string }) {
+  const { t } = useLocale();
   const [copied, setCopied] = useState(false);
   const handleCopy = async () => {
     await navigator.clipboard.writeText(value);
@@ -22,7 +25,7 @@ function CopyButton({ value }: { value: string }) {
     <button
       onClick={handleCopy}
       className="ml-1 p-0.5 rounded hover:bg-muted transition-colors shrink-0"
-      title="复制"
+      title={t("props.copy")}
     >
       {copied ? (
         <Check className="size-3 text-emerald-400" />
@@ -42,6 +45,7 @@ interface PropItem {
 
 /** 展开树的一行：有子节点时可继续展开，缩进逐层累加 */
 function DetailNode({ node, depth }: { node: ExifDetailNode; depth: number }) {
+  const { t, pick } = useLocale();
   const children = node.children ?? [];
   const hasChildren = children.length > 0;
   // 默认展开前几层（XMP 的属性、ICC 的 tag 列表），更深的按需点开
@@ -58,7 +62,7 @@ function DetailNode({ node, depth }: { node: ExifDetailNode; depth: number }) {
             type="button"
             onClick={() => setOpen((prev) => !prev)}
             className="shrink-0 self-start mt-0.5 rounded p-0.5 hover:bg-muted"
-            title={open ? "收起" : "展开"}
+            title={open ? t("props.collapse") : t("props.expand")}
           >
             {open ? (
               <ChevronDown className="size-3" />
@@ -69,10 +73,12 @@ function DetailNode({ node, depth }: { node: ExifDetailNode; depth: number }) {
         ) : (
           <span className="size-3 shrink-0" />
         )}
-        <span className="break-all text-muted-foreground">{node.label}</span>
+        <span className="break-all text-muted-foreground">
+          {pick(node.label, node.label_en)}
+        </span>
         {node.value && (
           <span className="min-w-0 break-all text-foreground/90">
-            {node.value}
+            {pick(node.value, node.value_en)}
           </span>
         )}
       </div>
@@ -89,11 +95,12 @@ function DetailNode({ node, depth }: { node: ExifDetailNode; depth: number }) {
 
 /** 属性展开面板：可选提示 + 节点树；ICC 走两列表格，其余保持缩进树 */
 function DetailPanel({ detail }: { detail: ExifDetail }) {
+  const { pick } = useLocale();
   return (
     <div className="mb-1 flex min-w-0 flex-col gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
       {detail.note && (
         <span className="break-all text-[11px] text-amber-300">
-          {detail.note}
+          {pick(detail.note, detail.note_en)}
         </span>
       )}
       {detail.kind === "icc" ? (
@@ -111,15 +118,16 @@ function DetailPanel({ detail }: { detail: ExifDetail }) {
 
 /** ICC：名称列右对齐、值列左对齐，跨行对齐 */
 function IccTable({ nodes }: { nodes: ExifDetailNode[] }) {
+  const { pick } = useLocale();
   return (
     <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5">
       {nodes.map((node, i) => (
         <Fragment key={i}>
           <span className="break-all text-right text-muted-foreground">
-            {node.label}
+            {pick(node.label, node.label_en)}
           </span>
           <span className="min-w-0 break-all text-left text-foreground/90">
-            {node.value}
+            {pick(node.value, node.value_en)}
           </span>
         </Fragment>
       ))}
@@ -136,6 +144,7 @@ function PropRow({
   onToggle?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { t } = useLocale();
   const detail = item.detail;
   const toggle = () => {
     const next = !open;
@@ -157,9 +166,9 @@ function PropRow({
                 type="button"
                 onClick={toggle}
                 className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                title={open ? "收起解析" : "展开解析"}
+                title={open ? t("props.collapseDetail") : t("props.expandDetail")}
               >
-                解析
+                {t("props.analyze")}
                 {open ? (
                   <ChevronDown className="size-3" />
                 ) : (
@@ -214,10 +223,10 @@ interface PropCategory {
 const EXIF_IFD_ORDER = ["Image", "Exif", "GPS", "Interop"];
 
 /** IFD 名 → 类别标题：Image/Exif 用约定名，其余沿用「XX 属性」 */
-function ifdTitle(ifd: string): string {
-  if (ifd === "Image") return "图片属性";
-  if (ifd === "Exif") return "EXIF";
-  return `${ifd} 属性`;
+function ifdTitle(ifd: string, t: (key: MessageKey, ...params: (string | number)[]) => string): string {
+  if (ifd === "Image") return t("props.categoryImage");
+  if (ifd === "Exif") return t("props.categoryExif");
+  return t("props.categoryOther", ifd);
 }
 
 /** 一个属性类别：标题 + 属性表；可折叠的类别标题带展开箭头 */
@@ -271,23 +280,29 @@ export function FileProps({
   exifEntries = [],
 }: FilePropsProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const { t, pick, formatNumber } = useLocale();
 
   const baseItems = useMemo<PropItem[]>(() => {
     const result: PropItem[] = [
-      { label: "文件名", value: info.filename },
-      { label: "大小", value: formatSize(info.size) },
-      { label: "MIME", value: info.mime_type || "—" },
-      { label: "内容检测", value: info.mime_type_detected || "无法识别" },
+      { label: t("props.filename"), value: info.filename },
+      { label: t("props.size"), value: formatSize(info.size) },
+      { label: t("props.mime"), value: info.mime_type || "—" },
+      {
+        label: t("props.detected"),
+        value: info.mime_type_detected || t("props.unknown"),
+      },
       ...(info.mime_mismatch
         ? [
             {
-              label: "类型告警",
-              value: <span className="text-amber-300">扩展名与内容不符</span>,
+              label: t("props.mismatchLabel"),
+              value: (
+                <span className="text-amber-300">{t("props.mismatchValue")}</span>
+              ),
             },
           ]
         : []),
       {
-        label: "MD5",
+        label: t("props.md5"),
         value: (
           <>
             <span className="font-mono text-xs">{info.md5 || "—"}</span>
@@ -296,7 +311,7 @@ export function FileProps({
         ),
       },
       {
-        label: "SHA256",
+        label: t("props.sha256"),
         value: (
           <>
             <span className="font-mono text-xs">{info.sha256 || "—"}</span>
@@ -306,13 +321,13 @@ export function FileProps({
       },
     ];
     if (lines !== undefined) {
-      result.push({ label: "行数", value: lines.toLocaleString() });
+      result.push({ label: t("props.lines"), value: formatNumber(lines) });
     }
     if (chars !== undefined) {
-      result.push({ label: "字符数", value: chars.toLocaleString() });
+      result.push({ label: t("props.chars"), value: formatNumber(chars) });
     }
     return result;
-  }, [info, lines, chars]);
+  }, [info, lines, chars, t, formatNumber]);
 
   /** EXIF 按 IFD 分组，各自成为一个类别；无数据的 IFD 不出现 */
   const exifCategories = useMemo<PropCategory[]>(() => {
@@ -324,10 +339,10 @@ export function FileProps({
 
     const build = (ifd: string): PropCategory => ({
       key: `ifd-${ifd}`,
-      title: ifdTitle(ifd),
+      title: ifdTitle(ifd, t),
       items: groups[ifd].map((e) => ({
         label: e.tag_name,
-        value: e.value,
+        value: pick(e.value, e.value_en),
         detail: e.detail ?? undefined,
       })),
     });
@@ -341,10 +356,10 @@ export function FileProps({
       if (!EXIF_IFD_ORDER.includes(ifd)) result.push(build(ifd));
     }
     return result;
-  }, [exifEntries]);
+  }, [exifEntries, t, pick]);
 
   const categories: PropCategory[] = [
-    { key: "base", title: "基础属性", items: baseItems },
+    { key: "base", title: t("props.categoryBase"), items: baseItems },
     ...exifCategories,
   ];
 

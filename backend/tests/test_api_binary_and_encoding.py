@@ -79,7 +79,11 @@ class FileApiTest(unittest.TestCase):
                     params={"encoding": "utf-16"},
                 )
                 self.assertEqual(resp.status_code, 400)
-                self.assertIn("无法按 utf-16 解码", resp.json()["detail"])
+                # 错误 detail 已统一为 {code, message, message_en, params}
+                detail = resp.json()["detail"]
+                self.assertEqual(detail["code"], "TEXT_DECODE_ERROR")
+                self.assertIn("无法按 utf-16 解码", detail["message"])
+                self.assertIn("Cannot decode this file as utf-16", detail["message_en"])
 
         self.assertEqual(
             self.client.get(
@@ -94,7 +98,10 @@ class FileApiTest(unittest.TestCase):
             f"/api/file/{file_id}/text", params={"encoding": "no-such-encoding"}
         )
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("不支持的编码", resp.json()["detail"])
+        detail = resp.json()["detail"]
+        self.assertEqual(detail["code"], "TEXT_ENCODING_UNSUPPORTED")
+        self.assertIn("不支持的编码", detail["message"])
+        self.assertIn("Unsupported encoding", detail["message_en"])
 
 
 if __name__ == "__main__":

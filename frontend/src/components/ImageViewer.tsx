@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_BASE_URL } from "@/services/api";
+import { useT } from "@/i18n";
 
 interface ImageViewerProps {
   fileId: string;
@@ -7,6 +8,7 @@ interface ImageViewerProps {
 
 /** 图片预览：结构展示由通用 StructureView 负责，这里只做渲染预览。 */
 export function ImageViewer({ fileId }: ImageViewerProps) {
+  const t = useT();
   const [objectUrl, setObjectUrl] = useState("");
 
   useEffect(() => {
@@ -34,11 +36,11 @@ export function ImageViewer({ fileId }: ImageViewerProps) {
           {objectUrl ? (
             <img
               src={objectUrl}
-              alt="图片预览"
+              alt={t("image.alt")}
               className="object-contain max-w-full max-h-full"
             />
           ) : (
-            <p className="text-sm text-muted-foreground">无法加载图片</p>
+            <p className="text-sm text-muted-foreground">{t("image.failed")}</p>
           )}
         </div>
       </div>

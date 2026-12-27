@@ -19,8 +19,32 @@ import io
 import threading
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import pdf
 from app.structure.adapters.lazy_common import LazyStructureError
+
+# 本模块自有文案（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "未安装 PDF 渲染组件（pypdfium2），暂时无法按页预览": (
+        "The PDF rendering component (pypdfium2) is not installed; "
+        "page preview is unavailable"
+    ),
+    "该 PDF 已加密，无法预览页面": (
+        "This PDF is encrypted and its pages cannot be previewed"
+    ),
+    "无法打开该 PDF（文件损坏或格式不支持）": (
+        "Cannot open this PDF (damaged file or unsupported format)"
+    ),
+    "该 PDF 没有可显示的页面": "This PDF has no displayable page",
+    "该 PDF 已加密，只能预览空口令可读的部分": (
+        "This PDF is encrypted; only the part readable with an empty password is shown"
+    ),
+    "该 PDF 已加密，无法渲染页面": (
+        "This PDF is encrypted and its pages cannot be rendered"
+    ),
+    "页码 {} 超出范围（共 {} 页）": "Page {} is out of range ({} pages in total)",
+    "页面尺寸异常，无法渲染": "The page size is invalid and cannot be rendered",
+})
 
 # 页宽范围：太窄看不清，太宽浪费带宽（前端按内容框宽度请求）
 MIN_PAGE_WIDTH = 120
@@ -39,7 +63,7 @@ def _pdfium():
     try:
         import pypdfium2 as pdfium  # noqa: PLC0415 - 缺失时降级为可读说明
     except Exception:  # noqa: BLE001 - 导入失败一律按组件缺失处理
-        raise PdfBookError("未安装 PDF 渲染组件（pypdfium2），暂时无法按页预览") from None
+        raise PdfBookError(_M("未安装 PDF 渲染组件（pypdfium2），暂时无法按页预览")) from None
     return pdfium
 
 
@@ -52,8 +76,8 @@ def outline(path: Path) -> dict:
             document = pdfium.PdfDocument(str(path))
         except Exception:  # noqa: BLE001 - PDFium 的异常类型随版本变化
             if probe["encrypted"]:
-                raise PdfBookError("该 PDF 已加密，无法预览页面") from None
-            raise PdfBookError("无法打开该 PDF（文件损坏或格式不支持）") from None
+                raise PdfBookError(_M("该 PDF 已加密，无法预览页面")) from None
+            raise PdfBookError(_M("无法打开该 PDF（文件损坏或格式不支持）")) from None
         try:
             count = len(document)
             title = probe["title"]
@@ -67,14 +91,16 @@ def outline(path: Path) -> dict:
 
     note = ""
     if count <= 0:
-        note = "该 PDF 没有可显示的页面"
+        note = _M("该 PDF 没有可显示的页面")
     elif probe["encrypted"]:
-        note = "该 PDF 已加密，只能预览空口令可读的部分"
+        note = _M("该 PDF 已加密，只能预览空口令可读的部分")
+    note_text, note_en = i18n.split(note)
     return {
         "title": title,
         "page_count": count,
         "encrypted": bool(probe["encrypted"]),
-        "note": note,
+        "note": note_text,
+        "note_en": note_en,
     }
 
 
@@ -88,17 +114,17 @@ def page_png(path: Path, index: int, width: int = DEFAULT_PAGE_WIDTH) -> bytes:
             document = pdfium.PdfDocument(str(path))
         except Exception:  # noqa: BLE001
             if pdf.probe(path)["encrypted"]:
-                raise PdfBookError("该 PDF 已加密，无法渲染页面") from None
-            raise PdfBookError("无法打开该 PDF（文件损坏或格式不支持）") from None
+                raise PdfBookError(_M("该 PDF 已加密，无法渲染页面")) from None
+            raise PdfBookError(_M("无法打开该 PDF（文件损坏或格式不支持）")) from None
         try:
             count = len(document)
             if index < 0 or index >= count:
-                raise PdfBookError(f"页码 {index + 1} 超出范围（共 {count} 页）")
+                raise PdfBookError(_M("页码 {} 超出范围（共 {} 页）", index + 1, count))
             page = document[index]
             try:
                 page_width, _page_height = page.get_size()
                 if page_width <= 0:
-                    raise PdfBookError("页面尺寸异常，无法渲染")
+                    raise PdfBookError(_M("页面尺寸异常，无法渲染"))
                 scale = width / page_width
                 bitmap = page.render(scale=scale)
                 try:

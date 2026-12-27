@@ -13,6 +13,7 @@
     "e2e:bmp-psd": "node e2e/bmp-psd-structure.mjs",
     "e2e:epub-preview": "node e2e/epub-preview.mjs",
     "e2e:pdf-preview": "node e2e/pdf-preview.mjs",
+    "e2e:i18n": "node e2e/i18n-smoke.mjs",
     "e2e:install": "node e2e/smoke.mjs --install-browsers --skip-run"
   },
   "dependencies": {

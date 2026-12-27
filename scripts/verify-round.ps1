@@ -107,6 +107,7 @@ try {
         }
         if (-not $ready) { throw 'vite preview 未在 20 次探测内就绪' }
         Invoke-Step 'E2E 冒烟' (Join-Path $repo 'frontend') { npm run e2e }
+        Invoke-Step 'E2E 英文冒烟' (Join-Path $repo 'frontend') { npm run e2e:i18n }
         Invoke-Step 'E2E 节点框' (Join-Path $repo 'frontend') { npm run e2e:node-box }
         Invoke-Step 'E2E EPUB 预览' (Join-Path $repo 'frontend') { npm run e2e:epub-preview }
         Invoke-Step 'E2E PDF 预览' (Join-Path $repo 'frontend') { npm run e2e:pdf-preview }

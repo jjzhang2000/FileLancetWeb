@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Search, ArrowUp, ArrowDown, Regex } from "lucide-react";
+import { useLocale } from "@/i18n";
 
 interface SearchBarProps {
   onSearch: (query: string, regex: boolean) => void;
@@ -23,6 +24,7 @@ export function SearchBar({
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [isRegex, setIsRegex] = useState(false);
+  const { t, formatNumber } = useLocale();
 
   const handleSearch = () => {
     const trimmed = query.trim();
@@ -46,7 +48,7 @@ export function SearchBar({
             // 清空输入框立即退出搜索态
             if (!value.trim()) onClear();
           }}
-          placeholder="搜索(支持正则)..."
+          placeholder={t("search.placeholder")}
           className="flex-1 min-w-0 px-2 py-1 bg-transparent outline-none text-xs"
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
         />
@@ -57,7 +59,7 @@ export function SearchBar({
               : "text-muted-foreground hover:text-foreground"
           }`}
           onClick={() => setIsRegex(!isRegex)}
-          title="正则"
+          title={t("search.regex")}
         >
           <Regex className="size-3.5" />
         </button>
@@ -68,8 +70,8 @@ export function SearchBar({
       {matchCount > 0 && (
         <>
           <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-            {matchCount}
-            <span className="hidden sm:inline"> 个匹配</span>
+            {formatNumber(matchCount)}
+            <span className="hidden sm:inline"> {t("search.matches")}</span>
           </span>
           <Button
             size="xs"
@@ -99,7 +101,7 @@ export function SearchBar({
       )}
       {loading && (
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-          搜索中...
+          {t("search.searching")}
         </span>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { getLocale, tx } from "../i18n";
 import type {
   DataNodeInfo,
   EpubChapter,
@@ -222,7 +223,7 @@ export async function getDataNodeStructure(
 
 /** 读取失败响应的业务提示（与 request 保持同一口径） */
 async function failure(res: Response): Promise<ApiError> {
-  let message = `请求失败（HTTP ${res.status}）`;
+  let message = tx("api.requestFailed", res.status);
   let code: string | undefined;
   try {
     const body = await res.json();
@@ -232,6 +233,10 @@ async function failure(res: Response): Promise<ApiError> {
     } else if (detail && typeof detail === "object") {
       if (typeof detail.message === "string") message = detail.message;
       if (typeof detail.code === "string") code = detail.code;
+      // 后端同时下发中英两份文案，按当前界面语言取
+      if (getLocale() === "en" && typeof detail.message_en === "string") {
+        message = detail.message_en;
+      }
     }
   } catch {
     // 响应体不是 JSON 时沿用默认提示

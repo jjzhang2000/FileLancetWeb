@@ -10,6 +10,16 @@ from typing import Iterator
 
 import chardet
 
+from app import i18n
+
+# 本模块自有文案（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "无法按 {} 解码该文件，请切换其他编码后重试（{}）": (
+        "Cannot decode this file as {}; try another encoding ({})"
+    ),
+    "无效的正则表达式: {}": "Invalid regular expression: {}",
+})
+
 
 def detect_encoding(file_path: Path) -> dict:
     """检测文件编码，返回编码名和置信度。"""
@@ -47,8 +57,9 @@ SEARCH_MATCH_LIMIT = 5000
 
 def _decode_error(encoding: str, exc: UnicodeError) -> ValueError:
     """把底层解码异常转换为可直接返回给前端的明确错误。"""
-    return ValueError(
-        f"无法按 {encoding} 解码该文件，请切换其他编码后重试（{exc}）"
+    return i18n.MessageError(
+        _M("无法按 {} 解码该文件，请切换其他编码后重试（{}）", encoding, exc),
+        "TEXT_DECODE_ERROR",
     )
 
 
@@ -156,7 +167,7 @@ def search(
         try:
             pattern = re.compile(query)
         except re.error as e:
-            raise ValueError(f"无效的正则表达式: {e}")
+            raise i18n.MessageError(_M("无效的正则表达式: {}", e), "SEARCH_REGEX_ERROR")
 
     truncated = False
     for line_no, line in iterate_lines(file_path, encoding):

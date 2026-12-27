@@ -164,7 +164,7 @@ server {
         add_header Cache-Control "no-cache";
     }
 
-    location = /filelancet/about.md {
+    location ~ ^/filelancet/about\.(zh|en)\.md$ {
         rewrite ^/filelancet/(.*)$ /$1 break;
         root /var/www/filelancet/dist;
         add_header Cache-Control "no-cache";
@@ -398,17 +398,20 @@ tar -czf ..\.tmp\pkg\filelancet-dist-YYYYMMDD.tar.gz -C dist .
 当前线上产物（每次构建 hash 会变）：
 
 ```
-dist/index.html                      600 B   # sha256 3988f652340e9fff…
-dist/assets/index-CqtubgeA.js    434515 B   # sha256 ac47bdd8bb6f414e…
-dist/assets/index-CU6QCVqS.css    34553 B   # sha256 d123d89ccda739e7…
+dist/index.html                      600 B   # sha256 e0bf71a5212f5c9f…
+dist/assets/index-CsFm9xjn.js    453160 B   # sha256 ad74766b450397a0…
+dist/assets/index-B5Q0brEV.css    34696 B   # sha256 ed8ff295a6d94e5b…
 dist/assets/material-symbols-outlined-u0_-x7pA.woff2  4248 B
-dist/about.md                         589 B   # 图片分类：JPG / JPEG / PNG / GIF / BMP 与 TIFF / PSD / PSB 两行
+dist/about.zh.md                     615 B   # sha256 f2d74fbadbd7fc58…
+dist/about.en.md                     693 B   # sha256 006546c6a1c29445…（缺失时前端回退 about.zh.md）
 dist/favicon-quick-reference.svg      577 B   # 当前引用，带版本文件名用于绕过 favicon 缓存
 dist/favicon.svg                      577 B   # 过渡保留
 dist/icons.svg                       5031 B
 ```
 
 > 数据节点框 E2E（`frontend/e2e/node-box.mjs`）用 `vite preview` 提供产物，所以 `vite.config.ts` 的 `preview.proxy` 与 `server.proxy` 共用同一份 `/filelancet/api → 127.0.0.1:8000` 反代配置；本地跑该项 E2E 需先启动后端，再执行 `npm run e2e:node-box -- http://localhost:4173/filelancet/`。
+
+> 国际化相关 E2E：中文脚本一律以 `?lang=zh` 打开（持久 profile 里可能残留手选语言），并给浏览器上下文固定 `locale: 'zh-CN'`；英文冒烟 `npm run e2e:i18n` 用 `?lang=en` 走「首页 → 上传 → 切 Tab → 搜索 → 节点框」，并验证切换器与 `<html lang>`。两者都并入 `scripts/verify-round.ps1 -WithE2E`。
 
 > EPUB 书籍预览 E2E（`frontend/e2e/epub-preview.mjs`）同样用 `vite preview` 提供产物：先启动后端，再执行 `npm run e2e:epub-preview -- http://localhost:4173/filelancet/`。脚本会在 `.tmp/fixtures/epub-preview` 下现场生成一本含大图/多图/长段落/连续段落/多级标题/粗斜体/有序无序列表/引用/代码块/表格/图注 + toc.ncx + nav.xhtml 的多章电子书，断言 Tab 顺序与默认选中、整页分页、滚轮一次一页、跨章续页、首页/末页边界、无内部与横向滚动、切 Tab 不位移；排版部分读取计算样式断言标题逐级递减（h1 24 > h2 20.8 > h3 18.4 > h4 16.8 > 正文 14）、强调/列表/引用/代码/表格/图注样式生效且行内语义未被降级，并断言无 h1~h6 的书也能出层级（`<p class="title1">` → h2、整段加粗短段落 → h4、`<p class="tz">` → `p.epub-caption` 且字号小于正文、居中）；并在 1440×1000 / 1024×820 / 760×720 三种视口下逐页体检「不可分割单元」分页（段落/标题/列表项/图片不跨页、行盒不跨列、无空白页、大图等比缩进一页、页数随页宽减小而增加），逐页截图存到 `.screenshots/epub-pages/<视口>/`，排版样张存到 `.screenshots/epub-typography-1/2.png`。该脚本也可直接指向公网地址做发布后复核。
 
@@ -729,6 +732,7 @@ sudo systemctl reload nginx
 | 2026-12-17 | 仅前端发布：拖拽框高度改为跟随右侧属性区实际高度。`FileDropZone` 去掉左右两栏容器的 `min-h-[200px]`（该下限会让 6 行属性表（图片文件）下方空出约 35px），高度改由属性内容决定，保留右侧 `max-h-[45vh]` 滚动上限；未上传文件的空白态不变（仍为 `p-6` 单栏居中，实测 116px）。产物 `index-CZIG_DD_.js` / `index-DJBg-Hkz.css`；scp 上传后原子替换并 reload nginx，公网实测空白态 116px、TXT（8 行属性）209px、图片（6 行属性）169px 且右侧无滚动，页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：预览区 Tab 规则调整。`buildTabs` 改为对所有文件无条件追加 `bytes`（Hex）标签并固定排在最后，不再只对二进制文件提供；类型无法识别、没有其他可用标签时唯一标签即 Hex，默认停留 Hex 作为兜底。产物 `index-HNZrdhNG.js` / `index-DJBg-Hkz.css`；scp 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用与 `/filelancet/api/health` 正常，验证后删除 `dist.old`、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：修复「源文」切到「Hex」时拖拽框闪动。原因不是属性区被清空或重挂载（实测属性区 DOM 与尺寸全程不变、拖拽框 640×209 恒定），而是 `HexViewer` 数据未到时先渲染一张 `p-8` 的「加载中」矮卡片：该帧预览列高度由约 460px 跌到约 56px，整页高度 1089px → 900px（正好等于视口高）→ 1035px，滚动条随之出现又消失，居中的左右两栏因此横向抖动 5px 一帧，同排拖拽框看起来闪了一下。修法：`HexViewer` 去掉提前返回的加载卡片，首帧即渲染满 16 行占位表格（占位单元用不换行空格撑出行高，地址列加载中留空），加载提示并入底部工具栏，卡片高度与数据态/翻页态完全一致（grid 高度 862px 恒定）；另在 `index.css` 为 `html` 加 `scrollbar-gutter: stable`，兜住其他标签页（预览/结构加载态）同类的滚动条抖动。产物 `index-T6j61K28.js` / `index-C6wmnvoc.css`；scp 上传后原子替换并 reload nginx，公网逐帧实测拖拽框 rect 全程恒定（仅页面高度 1089→1035 的单次变化）、Hex 表格 16 行、翻页前后卡片等高，页面 200、新产物引用与 `/filelancet/api/health` 正常；`/tmp` 上传包与本地构建包已清理，经验证并获用户明确授权后删除 `dist.old`，服务器不保留产物/版本备份 |
+| 2026-12-27 | 中英双语（国际化）前后端同批发布：新增 `frontend/src/i18n`（`zh.ts` 唯一键源、`en.ts` 以 `Messages` 类型约束漏译）与 `LocaleSwitcher`（页首右列、与计数同行），语言优先级 `?lang=` > localStorage 手选 > 浏览器探测（`zh` 前缀即中文）> 英文，同步 `<html lang>`/标题，数字统一 `Intl.NumberFormat`；后端新增 `app/i18n.py`（`Catalog`/`Msg`/`MessageError`），结构节点与提示在中文之外同时下发 `label_en`/`description_en`/`note_en`/`value_en`/`format_label_en`，错误 detail 统一 `{code,message,message_en,params}`；13 个适配器与 EXIF/EPUB/PDF 视图共约 1100 条深层说明与术语双语化（中文措辞逐字未变，原 248 条中文断言保留，新增 `tests/test_i18n.py` 守住英文侧）；`about.md` 拆为 `about.zh.md` / `about.en.md`，nginx 改为 `^/filelancet/about\.(zh|en)\.md$` 正则；e2e 五个中文脚本固定 `locale:'zh-CN'` 且 URL 带 `?lang=zh`，新增英文冒烟 `npm run e2e:i18n`。产物 `index-CsFm9xjn.js` / `index-B5Q0brEV.css`；本地 `verify-round.ps1 -WithE2E` 全绿（后端 419 用例 + 6 个 e2e），workbench 上传后原子替换并 reload nginx、备份并覆盖后端后重启 `filelancet-backend`；公网复验页面/静态资源/`api/health`/`about.zh.md`/`about.en.md` 均 200，英文冒烟脚本直连公网 14 项断言全部通过（含中英切换与 `<html lang>`），验证后清理 `dist.old`、后端备份、`/tmp` 上传包与本地构建包 |
 | 2026-12-17 | 仅前端发布：Markdown 文件「预览」标签置首并默认选中，同时修复 MD 预览代码块换行失效。`MainPage` 的 `buildTabs` 对 `preview === "markdown"` 的文件先追加 `markdown`（标签文案「预览」），列表结构再追加 `source`，默认标签仍取 `tabs[0]`，因此 MD 打开即停在整体预览；`MarkdownPreview` 原以 `!className` 判断行内代码，导致无语言围栏代码块被当成行内代码渲染（`bg-muted px-1`、`white-space: normal`）而丢失换行，改为「有 `language-` 类或内容含换行」判定为代码块，并在 `<pre>` 与内部 `<code>` 显式加 `whitespace-pre`。产物 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；本地 dev 起后端 + 前端实测上传测试 MD：首标签为「预览」且带 `border-primary` 选中态，无语言代码块 `line one/line two/line three` 三行独占；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器实测同样两项通过，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
 | 2026-12-17 | 仅前端发布：MD 预览代码块空格对齐修复（字体核对 + 中文等宽）。核查结论：围栏代码块与行内代码原本就落在等宽栈（Windows 实测 Consolas，ASCII 单元格 6.598px、i/M/空格同宽、无字距调整与合字），纯 ASCII 用空格对齐是精确的；真正错位来自中文——汉字 1em=12px ≈ 1.82 个单元格，中英混排表格每列逐行偏移（实测 `\|` 坐标 45/117.56/190.14/262.72 对 45/115.17/185.36/255.55，分别偏 2.39/4.78/7.17px）。修法：`index.css` 新增 `@theme --font-code`（优先 `Sarasa Mono SC` / `Sarasa Term SC` / `Noto Sans Mono CJK SC` / `Microsoft YaHei Mono` / `MS Gothic` / `NSimSun`，再回退 ui-monospace 与 Consolas），`MarkdownPreview` 的 `<pre>`、块内 `<code>` 与行内代码改用 `font-code`；其中块内 `<code>` 必须显式加类，因为 Tailwind 预置样式会给 `code` 单独指定默认等宽字体、不继承 `pre`（首轮只改 `pre` 时实测仍偏 2.39/4.78/7.17px）；行内代码同时加 `whitespace-pre-wrap`，保留多个空格。本机命中 MS Gothic（半角 6px、全角 12px），四行 `\|` 实测均为 45/111/177/243，偏差 0px。产物 `index-CAXvNCDP.js` / `index-B6hLen6E.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、新产物引用、`/filelancet/api/health` 正常，线上浏览器复测偏差 0px，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |
 | 2026-12-17 | 仅前端发布：按用户要求回退上一批等宽字体改动。删除 `index.css` 中新增的 `@theme --font-code`，`MarkdownPreview` 的 `<pre>`、块内 `<code>`、行内代码恢复为 `font-mono`（行内代码同时去掉 `whitespace-pre-wrap`）；保留此前两项修复：Markdown「预览」标签置首并默认选中（`buildTabs`）、代码块按「`language-` 类或内容含换行」判定且 `<pre>`/`<code>` 保留 `whitespace-pre`。回退后源码与上一版产物完全等价，构建 hash 回到 `index-DyvKj_Km.js` / `index-Dz82zCAL.css`；workbench 上传后原子替换并 reload nginx，公网验证页面 200、引用上述产物、`/filelancet/api/health` 正常，验证后删除服务器 `dist.old`、`/tmp` 上传包与本地 `.tmp` 构建包 |

@@ -37,6 +37,7 @@ from __future__ import annotations
 import zlib
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -49,9 +50,80 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "存储": "Stored",
+    "AES 加密": "AES encryption",
+    "方法 {}": "Method {}",
+    "中央目录结束记录被截断": "End of central directory record is truncated",
+    "Zip64 记录不完整（条目数/偏移按 32 位字段处理）": (
+        "Zip64 record is incomplete (entry count/offset from 32-bit fields)"
+    ),
+    "Zip64 扩展记录": "Zip64 extended record",
+    "中央目录偏移 {:,} 越界": "Central directory offset {:,} is out of range",
+    "中央目录长度越界，已截断": (
+        "Central directory length is out of range, truncated"
+    ),
+    "条目数 {:,} 与中央目录长度不符": (
+        "Entry count {:,} does not match central directory length"
+    ),
+    "Zip64 扩展字段缺失，大小/偏移未知": (
+        "Zip64 extra field is missing; sizes/offsets unknown"
+    ),
+    "条目名称/扩展字段被截断": "Entry name/extra field is truncated",
+    "本地文件头偏移未知": "Local header offset is unknown",
+    "本地文件头偏移 {:,} 越界": "Local header offset {:,} is out of range",
+    "本地文件头签名不符": "Local header signature mismatch",
+    "本地文件头被截断": "Local header is truncated",
+    "压缩大小未知，数据区未计算": "Compressed size unknown; data area not computed",
+    "数据区越过文件末尾（已截断）": "Data area runs past end of file (truncated)",
+    "CRC 不符": "CRC mismatch",
+    "（无名条目）": "(unnamed entry)",
+    "目录": "Directory",
+    "大小未知": "Unknown size",
+    "加密": "Encrypted",
+    "中央目录异常": "Central directory error",
+    "中央目录条目签名不符（已截断）": (
+        "Central directory entry signature mismatch (truncated)"
+    ),
+    "中央目录条目头被截断": "Central directory entry header is truncated",
+    "不支持解压预览": "does not support inflate preview",
+    "压缩数据损坏，无法解压": "Compressed data is corrupt and cannot be inflated",
+    "压缩数据 {:,} B": "Compressed data {:,} B",
+    "条目已加密，无法读取": "Entry is encrypted and cannot be read",
+    "压缩数据 {:,} B 超过解压上限": (
+        "Compressed data {:,} B exceeds the inflate limit"
+    ),
+    "解压后 {:,} B 超过读取上限（{} KB）": (
+        "Inflated size {:,} B exceeds the read limit ({} KB)"
+    ),
+    "本地文件头": "Local file header",
+    "数据": "Data",
+    "30 B 头 + 名称 {} B + 扩展 {} B": "30 B header + {} B name + {} B extra",
+    "中央目录结束记录": "End of central directory record",
+    "未找到中央目录结束记录（文件可能被截断）": (
+        "Central directory end record not found (file may be truncated)"
+    ),
+    "中央目录": "Central directory",
+    "{:,} 个条目": "{:,} entries",
+    "条目取自中央目录（含名称/CRC/偏移，无需扫描数据区）": (
+        "Entries come from the central directory (name/CRC/offset, no data scan)"
+    ),
+    "中央目录 @{:,}": "Central directory @{:,}",
+    "注释 {:,} B": "Comment {:,} B",
+    "ZIP 本地文件头签名": "ZIP local file header signature",
+    "ZIP 结束记录（空压缩包）": "ZIP end record (empty archive)",
+    "非 ZIP 本地文件头签名": "Not a ZIP local file header signature",
+    "不是有效的 ZIP 文件（文件头签名不符）": (
+        "Not a valid ZIP file (header signature mismatch)"
+    ),
+    "文件为空，无法解析 ZIP 结构": "File is empty; ZIP structure cannot be parsed",
+})
+
 ZIP_REFERENCES = (
     StructureReference(
         label="ZIP 规范 (PKWARE APPNOTE)",
+        label_en="ZIP specification (PKWARE APPNOTE)",
         url="https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT",
     ),
 )
@@ -70,8 +142,8 @@ EOCD_MIN_SIZE = 22
 EOCD_SEARCH_WINDOW = 66_000
 
 # 压缩方法（APPNOTE 4.4.5）常见取值
-_COMPRESSION_METHODS: dict[int, str] = {
-    0: "存储",
+_COMPRESSION_METHODS: dict[int, object] = {
+    0: _M("存储"),
     1: "Shrink",
     2: "Reduce(1)",
     3: "Reduce(2)",
@@ -87,7 +159,7 @@ _COMPRESSION_METHODS: dict[int, str] = {
     96: "JPEG",
     97: "WavPack",
     98: "PPMd",
-    99: "AES 加密",
+    99: _M("AES 加密"),
 }
 
 # 解压读取的输入/输出上限：单条目超过输入上限只给字节节点，绝不整包解压
@@ -105,8 +177,8 @@ def _hex_head(raw: bytes) -> str:
     return " ".join(f"{byte:02X}" for byte in raw)
 
 
-def _method_name(method: int) -> str:
-    return _COMPRESSION_METHODS.get(method, f"方法 {method}")
+def _method_name(method: int) -> object:
+    return _COMPRESSION_METHODS.get(method, _M("方法 {}", method))
 
 
 def _dos_datetime(date: int, time_value: int) -> str:
@@ -162,7 +234,7 @@ def _locate_eocd(data, size: int) -> dict | None:
             "cd_end": size,
             "cd_size": 0,
             "comment": 0,
-            "note": "中央目录结束记录被截断",
+            "note": _M("中央目录结束记录被截断"),
             "zip64": False,
             "truncated": True,
         }
@@ -178,22 +250,22 @@ def _locate_eocd(data, size: int) -> dict | None:
     if zip64:
         real = _zip64_eocd(data, size, pos)
         if real is None:
-            note = "Zip64 记录不完整（条目数/偏移按 32 位字段处理）"
+            note = _M("Zip64 记录不完整（条目数/偏移按 32 位字段处理）")
             truncated = True
         else:
             entries, cd_size, cd_offset = real
-            note = "Zip64 扩展记录"
+            note = _M("Zip64 扩展记录")
 
     if cd_offset > size:
-        note = _join(note, f"中央目录偏移 {cd_offset:,} 越界")
+        note = _join(note, _M("中央目录偏移 {:,} 越界", cd_offset))
         cd_offset, cd_size = size, 0
         truncated = True
     end = min(cd_offset + cd_size, size)
     if cd_offset + cd_size > size:
-        note = _join(note, "中央目录长度越界，已截断")
+        note = _join(note, _M("中央目录长度越界，已截断"))
         truncated = True
     if cd_size and entries and entries > cd_size // 46 + 1:
-        note = _join(note, f"条目数 {entries:,} 与中央目录长度不符")
+        note = _join(note, _M("条目数 {:,} 与中央目录长度不符", entries))
         truncated = True
 
     return {
@@ -252,7 +324,7 @@ def _zip64_entry_fields(data, info: dict, extra_start: int, extra_end: int) -> N
     info["uncomp"] = None
     info["comp"] = None
     info["local"] = None
-    info["note"] = _join(info["note"], "Zip64 扩展字段缺失，大小/偏移未知")
+    info["note"] = _join(info["note"], _M("Zip64 扩展字段缺失，大小/偏移未知"))
 
 
 def _entry_info(data, size: int, pos: int, cd_end: int) -> dict:
@@ -292,7 +364,7 @@ def _entry_info(data, size: int, pos: int, cd_end: int) -> dict:
     if 0xFFFFFFFF in (info["comp"], info["uncomp"], info["local"]):
         _zip64_entry_fields(data, info, name_end, extra_end)
     if info["truncated"]:
-        info["note"] = _join(info["note"], "条目名称/扩展字段被截断")
+        info["note"] = _join(info["note"], _M("条目名称/扩展字段被截断"))
     return info
 
 
@@ -300,11 +372,11 @@ def _local_layout(data, size: int, info: dict) -> dict:
     """本地文件头布局：返回 ok / 头部结束 / 数据区区间与说明。"""
     local = info["local"]
     if local is None:
-        return {"ok": False, "note": "本地文件头偏移未知"}
+        return {"ok": False, "note": _M("本地文件头偏移未知")}
     if local < 0 or local + 30 > size:
-        return {"ok": False, "note": f"本地文件头偏移 {local:,} 越界"}
+        return {"ok": False, "note": _M("本地文件头偏移 {:,} 越界", local)}
     if bytes(data[local:local + 4]) != LOCAL_SIGNATURE:
-        return {"ok": False, "note": "本地文件头签名不符"}
+        return {"ok": False, "note": _M("本地文件头签名不符")}
 
     name_len = _read_u16(data, local + 26)
     extra_len = _read_u16(data, local + 28)
@@ -312,7 +384,7 @@ def _local_layout(data, size: int, info: dict) -> dict:
     if header_end > size:
         return {
             "ok": False,
-            "note": "本地文件头被截断",
+            "note": _M("本地文件头被截断"),
             "header_end": size,
             "truncated": True,
         }
@@ -328,12 +400,12 @@ def _local_layout(data, size: int, info: dict) -> dict:
     }
     comp = info["comp"]
     if comp is None:
-        layout["note"] = "压缩大小未知，数据区未计算"
+        layout["note"] = _M("压缩大小未知，数据区未计算")
         return layout
     end = header_end + max(0, comp)
     layout["data_end"] = min(end, size)
     if end > size:
-        layout["note"] = "数据区越过文件末尾（已截断）"
+        layout["note"] = _M("数据区越过文件末尾（已截断）")
         layout["truncated"] = True
     return layout
 
@@ -342,7 +414,7 @@ def _crc_mismatch(raw: bytes, crc: int) -> bool:
     return (zlib.crc32(raw) & 0xFFFFFFFF) != (crc & 0xFFFFFFFF)
 
 
-def _stored_crc_note(ctx: dict, info: dict, layout: dict) -> str:
+def _stored_crc_note(ctx: dict, info: dict, layout: dict) -> object:
     """存储条目在预算内做 CRC 校验：只标记，不拒绝解析。"""
     if info["method"] != 0 or not layout.get("ok"):
         return ""
@@ -350,7 +422,7 @@ def _stored_crc_note(ctx: dict, info: dict, layout: dict) -> str:
     if end - start > STORED_CRC_MAX_BYTES or ctx["deadline"].due():
         return ""
     if _crc_mismatch(bytes(ctx["data"][start:end]), info["crc"]):
-        return "CRC 不符"
+        return _M("CRC 不符")
     return ""
 
 
@@ -368,12 +440,12 @@ def _entry_descriptor(ctx: dict, info: dict) -> dict:
     else:
         end = min(start + 46, size)
 
-    name = info["name"] or "（无名条目）"
+    name = info["name"]
     is_dir = name.endswith("/")
-    parts = ["目录" if is_dir else ""]
+    parts = [_M("目录") if is_dir else ""]
     parts.append(_method_name(info["method"]))
     if info["comp"] is None or info["uncomp"] is None:
-        parts.append("大小未知")
+        parts.append(_M("大小未知"))
     else:
         parts.append(f"{info['comp']:,} B → {info['uncomp']:,} B")
     parts.append(f"CRC {info['crc']:08X}")
@@ -381,7 +453,7 @@ def _entry_descriptor(ctx: dict, info: dict) -> dict:
     if stamp:
         parts.append(stamp)
     if info["encrypted"]:
-        parts.append("加密")
+        parts.append(_M("加密"))
     if info["zip64"]:
         parts.append("Zip64")
 
@@ -398,7 +470,7 @@ def _entry_descriptor(ctx: dict, info: dict) -> dict:
     expandable = not is_dir
     return {
         "type": "folder" if is_dir else "entry",
-        "label": name,
+        "label": name or _M("（无名条目）"),
         "start": start,
         "end": end,
         "description": _join(*parts, *notes),
@@ -418,10 +490,10 @@ def _iter_entries(ctx: dict, cd: dict):
         if pos + 4 > end or bytes(data[pos:pos + 4]) != CENTRAL_SIGNATURE:
             yield {
                 "type": "entry",
-                "label": "中央目录异常",
+                "label": _M("中央目录异常"),
                 "start": pos,
                 "end": end,
-                "description": "中央目录条目签名不符（已截断）",
+                "description": _M("中央目录条目签名不符（已截断）"),
                 "truncated": True,
                 "value": ("hex", pos, end),
             }
@@ -429,10 +501,10 @@ def _iter_entries(ctx: dict, cd: dict):
         if pos + 46 > min(end, size):
             yield {
                 "type": "entry",
-                "label": "中央目录异常",
+                "label": _M("中央目录异常"),
                 "start": pos,
                 "end": min(end, size),
-                "description": "中央目录条目头被截断",
+                "description": _M("中央目录条目头被截断"),
                 "truncated": True,
                 "value": ("hex", pos, min(end, size)),
             }
@@ -455,11 +527,11 @@ def _inflate(data, start: int, end: int, method: int, limit: int):
     if method == 0:
         return raw[:limit], ""
     if method != 8:
-        return b"", f"{_method_name(method)} 不支持解压预览"
+        return b"", i18n.join(" ", _method_name(method), _M("不支持解压预览"))
     try:
         return zlib.decompressobj(-15).decompress(raw, limit), ""
     except zlib.error:
-        return b"", "压缩数据损坏，无法解压"
+        return b"", _M("压缩数据损坏，无法解压")
 
 
 def data_meta(info: dict, start: int, end: int) -> dict:
@@ -505,7 +577,7 @@ def _data_descriptor(
         "start": start,
         "end": end,
         "description": _join(
-            lazy_common.data_text(length, f"压缩数据 {length:,} B"), note
+            lazy_common.data_text(length, _M("压缩数据 {:,} B", length)), note
         ),
         "data": meta,
     }
@@ -520,7 +592,7 @@ def _entry_children(ctx: dict, info: dict):
         end = min(start + 46, size)
         yield {
             "type": "local-header",
-            "label": "本地文件头",
+            "label": _M("本地文件头"),
             "start": start,
             "end": end,
             "description": layout["note"],
@@ -532,11 +604,13 @@ def _entry_children(ctx: dict, info: dict):
     local = info["local"]
     yield {
         "type": "local-header",
-        "label": "本地文件头",
+        "label": _M("本地文件头"),
         "start": local,
         "end": layout["header_end"],
-        "description": (
-            f"30 B 头 + 名称 {layout['name_len']} B + 扩展 {layout['extra_len']} B"
+        "description": _M(
+            "30 B 头 + 名称 {} B + 扩展 {} B",
+            layout["name_len"],
+            layout["extra_len"],
         ),
         "value": ("hex", local, layout["header_end"]),
     }
@@ -544,7 +618,7 @@ def _entry_children(ctx: dict, info: dict):
     data_start, data_end = layout["data_start"], layout["data_end"]
     if data_end > data_start:
         yield _data_descriptor(
-            data, "数据", data_start, data_end, layout["note"], info
+            data, _M("数据"), data_start, data_end, layout["note"], info
         )
 
 
@@ -565,39 +639,41 @@ def entry_text(ctx: dict, info: dict, limit: int = MAX_INFLATE_BYTES):
     """按需读取单个条目的文本：返回 (文本, 错误说明)，不完整解压时降级。"""
     data, size = ctx["data"], ctx["size"]
     if info["encrypted"]:
-        return None, "条目已加密，无法读取"
+        return None, _M("条目已加密，无法读取")
     layout = _local_layout(data, size, info)
     if not layout.get("ok"):
         return None, layout["note"]
     start, end = layout["data_start"], layout["data_end"]
     if end - start > MAX_INFLATE_INPUT:
-        return None, f"压缩数据 {end - start:,} B 超过解压上限"
+        return None, _M("压缩数据 {:,} B 超过解压上限", end - start)
     raw, error = _inflate(data, start, end, info["method"], limit)
     if error:
         return None, error
     declared = info["uncomp"]
     if declared is not None and declared > len(raw):
-        return None, f"解压后 {declared:,} B 超过读取上限（{limit // 1024} KB）"
+        return None, _M(
+            "解压后 {:,} B 超过读取上限（{} KB）", declared, limit // 1024
+        )
     return raw.decode("utf-8", "replace"), ""
 
 
-def signature_descriptor(data, size: int, note: str = "") -> dict:
+def signature_descriptor(data, size: int, note="") -> dict:
     """文件头签名节点：EPUB 与 ZIP 共用，note 用于覆写签名含义。"""
     head = bytes(data[0:4])
     if note:
         head_note = note
     elif head == LOCAL_SIGNATURE:
-        head_note = "ZIP 本地文件头签名"
+        head_note = _M("ZIP 本地文件头签名")
     elif head == EOCD_SIGNATURE:
-        head_note = "ZIP 结束记录（空压缩包）"
+        head_note = _M("ZIP 结束记录（空压缩包）")
     else:
-        head_note = "非 ZIP 本地文件头签名"
+        head_note = _M("非 ZIP 本地文件头签名")
     return {
         "type": "signature",
         "label": "Signature",
         "start": 0,
         "end": min(4, size),
-        "description": f"{_hex_head(head)} · {head_note}",
+        "description": _join(_hex_head(head), head_note),
         "value": ("hex", 0, min(4, size)),
     }
 
@@ -606,10 +682,10 @@ def missing_eocd_descriptor(size: int) -> dict:
     """EOCD 缺失时的可读节点。"""
     return {
         "type": "record",
-        "label": "中央目录结束记录",
+        "label": _M("中央目录结束记录"),
         "start": max(0, size - EOCD_MIN_SIZE),
         "end": size,
-        "description": "未找到中央目录结束记录（文件可能被截断）",
+        "description": _M("未找到中央目录结束记录（文件可能被截断）"),
         "truncated": True,
         "value": ("hex", max(0, size - 64), size),
     }
@@ -620,14 +696,14 @@ def central_directory_descriptor(info: dict) -> dict:
     expandable = info["cd_end"] > info["cd_offset"]
     return {
         "type": "central-directory",
-        "label": "中央目录",
+        "label": _M("中央目录"),
         "start": info["cd_offset"],
         "end": info["cd_end"],
         "description": _join(
-            f"{info['entries']:,} 个条目",
+            _M("{:,} 个条目", info['entries']),
             f"{info['cd_size']:,} B",
             info["note"],
-            "条目取自中央目录（含名称/CRC/偏移，无需扫描数据区）",
+            _M("条目取自中央目录（含名称/CRC/偏移，无需扫描数据区）"),
         ),
         "container": expandable,
         "has_children": expandable,
@@ -641,13 +717,13 @@ def eocd_descriptor(info: dict, size: int) -> dict:
     eocd_end = min(info["pos"] + EOCD_MIN_SIZE + info["comment"], size)
     return {
         "type": "record",
-        "label": "中央目录结束记录",
+        "label": _M("中央目录结束记录"),
         "start": info["pos"],
         "end": eocd_end,
         "description": _join(
-            f"中央目录 @{info['cd_offset']:,}",
+            _M("中央目录 @{:,}", info['cd_offset']),
             f"{info['cd_size']:,} B",
-            f"注释 {info['comment']:,} B",
+            _M("注释 {:,} B", info['comment']),
             "Zip64" if info["zip64"] else "",
         ),
         "truncated": bool(info["truncated"]),
@@ -690,7 +766,7 @@ def _children(ctx: dict, desc: dict | None):
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < 4 or bytes(data[0:4]) not in SIGNATURES:
-        raise ZipStructureError("不是有效的 ZIP 文件（文件头签名不符）")
+        raise ZipStructureError(_M("不是有效的 ZIP 文件（文件头签名不符）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -711,7 +787,7 @@ def build_result(
         error_cls=ZipStructureError,
         format="zip",
         references=ZIP_REFERENCES,
-        empty_message="文件为空，无法解析 ZIP 结构",
+        empty_message=_M("文件为空，无法解析 ZIP 结构"),
         ctx_factory=_context,
         children=_children,
     )

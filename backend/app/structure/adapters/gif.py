@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app import i18n
 from app.structure.adapters import lazy_common
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
@@ -34,9 +35,60 @@ from app.structure.adapters.lazy_common import (
 )
 from app.structure.model import StructureReference, StructureResult
 
+# 本适配器的文案表（中文模板 → 英文模板）
+_M = i18n.Catalog({
+    "未指定": "Not specified",
+    "不处置": "Do not dispose",
+    "恢复背景色": "Restore background color",
+    "恢复前一帧": "Restore previous frame",
+    "{} 种颜色": "colors: {}",
+    "（调色板被截断）": " (palette truncated)",
+    "子块过多，长度未计算（已截断）": (
+        "Too many sub-blocks; length not computed (truncated)"
+    ),
+    "图像描述符被截断": "Image descriptor is truncated",
+    "（局部调色板被截断）": " (local color table truncated)",
+    "缺少 LZW 最小码长（已截断）": (
+        "LZW minimum code size is missing (truncated)"
+    ),
+    "（图像数据未扫描）": " (image data not scanned)",
+    "LZW 最小码长 {} · {} 个子块，共 {} B": (
+        "LZW minimum code size {} · sub-blocks: {}, {} B total"
+    ),
+    " · 隔行": " · Interlaced",
+    " · 局部调色板": " · Local color table",
+    "扩展块头被截断": "Extension header is truncated",
+    "注释: {}": "Comment: {}",
+    "注释（空）": "Comment (empty)",
+    " · 循环 无限": " · Loops: infinite",
+    " · 循环 {} 次": " · Loops: {}",
+    "{} × {} 文本网格": "{} × {} text grid",
+    " · {} 个子块，共 {} B": " · sub-blocks: {}, {} B total",
+    "空扩展块": "Empty extension block",
+    "图形控制扩展被截断": "Graphic control extension is truncated",
+    "图形控制扩展": "Graphic control extension",
+    "未知": "unknown",
+    "延迟 {:.2f} 秒": "Delay {:.2f} s",
+    " · 处置方式 ": " · Disposal method ",
+    " · 透明色索引 {}": " · Transparent color index {}",
+    " · GIF 文件头": " · GIF header",
+    "逻辑屏幕描述符被截断": "Logical screen descriptor is truncated",
+    "{} × {} · 背景色索引 {}": "{} × {} · Background color index {}",
+    " · 全局调色板 {} 色": " · Global color table: {} colors",
+    " · 无全局调色板": " · No global color table",
+    "0x3B · GIF 结束符": "0x3B · GIF trailer",
+    "0x{:02X} · 未知块标识（已截断）": "0x{:02X} · Unknown block marker (truncated)",
+    "子块 {}": "Sub-block {}",
+    "不是有效的 GIF 文件（文件头不是 GIF87a/89a）": (
+        "Not a valid GIF file (header is not GIF87a/89a)"
+    ),
+    "文件为空，无法解析 GIF 结构": "File is empty; GIF structure cannot be parsed",
+})
+
 GIF_REFERENCES = (
     StructureReference(
         label="GIF89a 规范",
+        label_en="GIF89a specification",
         url="https://www.w3.org/Graphics/GIF/spec-gif89a.txt",
     ),
 )
@@ -52,11 +104,11 @@ _EXTENSION_LABELS: dict[int, str] = {
 }
 
 # 图像描述符里的处置方式
-_DISPOSALS = {
-    0: "未指定",
-    1: "不处置",
-    2: "恢复背景色",
-    3: "恢复前一帧",
+_DISPOSALS: dict[int, object] = {
+    0: _M("未指定"),
+    1: _M("不处置"),
+    2: _M("恢复背景色"),
+    3: _M("恢复前一帧"),
 }
 
 
@@ -78,9 +130,8 @@ def _palette_descriptor(
         "label": label,
         "start": start,
         "end": end,
-        "description": (
-            f"{entries} 种颜色" + ("（调色板被截断）" if truncated else "")
-        ),
+        "description": _M("{} 种颜色", entries)
+        + (_M("（调色板被截断）") if truncated else ""),
         "container": entries > 0,
         "has_children": entries > 0,
         "truncated": truncated,
@@ -123,7 +174,7 @@ def _subblock_timeout(ctx: dict, node_type: str, label: str, start: int) -> dict
         "label": label,
         "start": start,
         "end": ctx["size"],
-        "description": "子块过多，长度未计算（已截断）",
+        "description": _M("子块过多，长度未计算（已截断）"),
         "truncated": True,
     }
 
@@ -142,7 +193,7 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
             "label": f"Image {index}",
             "start": pos,
             "end": size,
-            "description": "图像描述符被截断",
+            "description": _M("图像描述符被截断"),
             "truncated": True,
             "value": ("hex", pos, size),
         }, size, True
@@ -171,7 +222,8 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
                 "label": f"Image {index}",
                 "start": pos,
                 "end": size,
-                "description": f"{left},{top} · {width} × {height}（局部调色板被截断）",
+                "description": f"{left},{top} · {width} × {height}"
+                + _M("（局部调色板被截断）"),
                 "container": True,
                 "has_children": True,
                 "truncated": True,
@@ -184,7 +236,7 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
             "label": "Image Data",
             "start": cursor,
             "end": size,
-            "description": "缺少 LZW 最小码长（已截断）",
+            "description": _M("缺少 LZW 最小码长（已截断）"),
             "truncated": True,
         })
         return {
@@ -212,7 +264,8 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
             "label": f"Image {index}",
             "start": pos,
             "end": size,
-            "description": f"{left},{top} · {width} × {height}（图像数据未扫描）",
+            "description": f"{left},{top} · {width} × {height}"
+            + _M("（图像数据未扫描）"),
             "container": True,
             "has_children": True,
             "truncated": True,
@@ -225,8 +278,8 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
         "label": "Image Data",
         "start": cursor,
         "end": end_pos,
-        "description": (
-            f"LZW 最小码长 {lzw_min} · {len(blocks)} 个子块，共 {total} B"
+        "description": _M(
+            "LZW 最小码长 {} · {} 个子块，共 {} B", lzw_min, len(blocks), total
         ),
         "container": bool(blocks),
         "has_children": bool(blocks),
@@ -236,9 +289,9 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
 
     desc = f"{left},{top} · {width} × {height}"
     if interlace:
-        desc += " · 隔行"
+        desc += _M(" · 隔行")
     if has_lct:
-        desc += " · 局部调色板"
+        desc += _M(" · 局部调色板")
     return {
         "type": "image",
         "label": f"Image {index}",
@@ -266,7 +319,7 @@ def _extension_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
             "label": "Extension",
             "start": pos,
             "end": size,
-            "description": "扩展块头被截断",
+            "description": _M("扩展块头被截断"),
             "truncated": True,
             "value": ("hex", pos, size),
         }, size, True
@@ -298,7 +351,7 @@ def _extension_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
             "label": name,
             "start": pos,
             "end": end_pos,
-            "description": f'注释: {shown}' if shown else "注释（空）",
+            "description": _M("注释: {}", shown) if shown else _M("注释（空）"),
             "truncated": cut or preview_cut,
             "value": ("gif_text", tuple(blocks)),
         }, end_pos, cut
@@ -315,20 +368,23 @@ def _extension_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
         for block_start, block_data_start, block_data_end in blocks[1:]:
             if block_data_end - block_data_start >= 3 and data[block_data_start] == 1:
                 loops = _read_le16(data, block_data_start + 1)
-                desc += " · 循环 无限" if loops == 0 else f" · 循环 {loops} 次"
+                desc += (
+                    _M(" · 循环 无限") if loops == 0 else _M(" · 循环 {} 次", loops)
+                )
                 break
     elif label == 0x01 and blocks:
         _, start, end = blocks[0]
         if end - start >= 12:
-            desc = (
-                f"{_read_le16(data, start + 4)} × {_read_le16(data, start + 6)} "
-                "文本网格"
+            desc = _M(
+                "{} × {} 文本网格",
+                _read_le16(data, start + 4),
+                _read_le16(data, start + 6),
             )
 
     if blocks:
-        desc += f" · {len(blocks)} 个子块，共 {total} B"
+        desc += _M(" · {} 个子块，共 {} B", len(blocks), total)
     else:
-        desc = desc or "空扩展块"
+        desc = desc or _M("空扩展块")
 
     return {
         "type": "application" if label == 0xFF else "extension",
@@ -354,7 +410,7 @@ def _graphic_control(
             "label": name,
             "start": pos,
             "end": size,
-            "description": "图形控制扩展被截断",
+            "description": _M("图形控制扩展被截断"),
             "truncated": True,
             "value": ("hex", pos, size),
         }, size, True
@@ -362,15 +418,19 @@ def _graphic_control(
     block_size = data[body_start]
     body_end = min(body_start + 1 + block_size, size)
     truncated = body_start + 1 + block_size > size
-    desc = "图形控制扩展"
+    desc = _M("图形控制扩展")
     if block_size >= 4 and not truncated:
         packed = data[body_start + 1]
         delay = _read_le16(data, body_start + 2)
         transparent = data[body_start + 4]
-        disposal = _DISPOSALS.get((packed >> 2) & 0x07, "未知")
-        desc = f"延迟 {delay / 100:.2f} 秒 · 处置方式 {disposal}"
+        disposal = _DISPOSALS.get((packed >> 2) & 0x07, _M("未知"))
+        desc = (
+            _M("延迟 {:.2f} 秒", delay / 100)
+            + _M(" · 处置方式 ")
+            + disposal
+        )
         if packed & 0x01:
-            desc += f" · 透明色索引 {transparent}"
+            desc += _M(" · 透明色索引 {}", transparent)
     next_pos = min(body_end + 1, size) if not truncated else size
     return {
         "type": "extension",
@@ -397,7 +457,7 @@ def _iter_blocks(ctx: dict):
         "label": "Header",
         "start": 0,
         "end": 6,
-        "description": f"{version} · GIF 文件头",
+        "description": version + _M(" · GIF 文件头"),
         "value": ("hex", 0, 6),
     }
 
@@ -407,7 +467,7 @@ def _iter_blocks(ctx: dict):
             "label": "Logical Screen Descriptor",
             "start": 6,
             "end": size,
-            "description": "逻辑屏幕描述符被截断",
+            "description": _M("逻辑屏幕描述符被截断"),
             "truncated": True,
             "value": ("hex", 6, size),
         }
@@ -418,8 +478,10 @@ def _iter_blocks(ctx: dict):
     packed = data[10]
     has_gct = bool(packed & 0x80)
     gct_entries = 2 << (packed & 0x07) if has_gct else 0
-    desc = f"{width} × {height} · 背景色索引 {data[11]}"
-    desc += f" · 全局调色板 {gct_entries} 色" if has_gct else " · 无全局调色板"
+    desc = _M("{} × {} · 背景色索引 {}", width, height, data[11])
+    desc += (
+        _M(" · 全局调色板 {} 色", gct_entries) if has_gct else _M(" · 无全局调色板")
+    )
     yield {
         "type": "screen",
         "label": "Logical Screen Descriptor",
@@ -447,7 +509,7 @@ def _iter_blocks(ctx: dict):
                 "label": "Trailer",
                 "start": pos,
                 "end": pos + 1,
-                "description": "0x3B · GIF 结束符",
+                "description": _M("0x3B · GIF 结束符"),
                 "value": ("hex", pos, pos + 1),
             }
             return
@@ -470,7 +532,7 @@ def _iter_blocks(ctx: dict):
             "label": "Unknown",
             "start": pos,
             "end": size,
-            "description": f"0x{marker:02X} · 未知块标识（已截断）",
+            "description": _M("0x{:02X} · 未知块标识（已截断）", marker),
             "truncated": True,
             "value": ("hex", pos, size),
         }
@@ -480,9 +542,12 @@ def _iter_blocks(ctx: dict):
 def _subblock_descriptors(blocks: tuple):
     for index, (start, _data_start, data_end) in enumerate(blocks):
         # 节点区间含 1 字节长度前缀，描述按节点实际字节数给，与大小列一致
-        yield lazy_common.data_descriptor(
-            f"子块 {index}", start, data_end, node_type="subblock"
+        label = _M("子块 {}", index)
+        node = lazy_common.data_descriptor(
+            str(label), start, data_end, node_type="subblock"
         )
+        node["label"] = label
+        yield node
 
 
 def _children(ctx: dict, desc: dict | None):
@@ -520,7 +585,7 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
 
 def _context(data, size: int, deadline: ProbeDeadline) -> dict:
     if size < 6 or bytes(data[0:6]) not in SIGNATURES:
-        raise GifStructureError("不是有效的 GIF 文件（文件头不是 GIF87a/89a）")
+        raise GifStructureError(_M("不是有效的 GIF 文件（文件头不是 GIF87a/89a）"))
     return {"data": data, "size": size, "deadline": deadline}
 
 
@@ -541,7 +606,7 @@ def build_result(
         error_cls=GifStructureError,
         format="gif",
         references=GIF_REFERENCES,
-        empty_message="文件为空，无法解析 GIF 结构",
+        empty_message=_M("文件为空，无法解析 GIF 结构"),
         ctx_factory=_context,
         children=_children,
         resolve=_resolve_value,

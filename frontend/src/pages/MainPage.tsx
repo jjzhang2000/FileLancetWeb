@@ -13,8 +13,11 @@ import { PanelNotice } from "@/components/PanelNotice";
 import { NodeViewPanel } from "@/components/NodeViewPanel";
 import { BugReport, Disclaimer, SupportFormats } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
+import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
+import { useLocale } from "@/i18n";
+import type { MessageKey } from "@/i18n/zh";
 import {
   FILE_ANALYZED_EVENT,
   getFileAnalysis,
@@ -39,14 +42,14 @@ import type {
 /** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
 type TabKey = "source" | "markdown" | "epub" | "pdf" | "image" | "structure" | "bytes";
 
-const TAB_LABELS: Record<TabKey, string> = {
-  source: "源文",
-  markdown: "预览",
-  epub: "预览",
-  pdf: "预览",
-  image: "预览",
-  structure: "结构",
-  bytes: "Hex",
+const TAB_LABEL_KEYS: Record<TabKey, MessageKey> = {
+  source: "tab.source",
+  markdown: "tab.markdown",
+  epub: "tab.epub",
+  pdf: "tab.pdf",
+  image: "tab.image",
+  structure: "tab.structure",
+  bytes: "tab.bytes",
 };
 
 /** 单次请求的行数（与后端默认值保持一致）；实际展示行数按可视高度裁剪，支持软换行 */
@@ -56,10 +59,9 @@ const TEXT_FETCH_LINES = 200;
 const MARKDOWN_FULL_MAX_BYTES = 2 * 1024 * 1024;
 
 /** 分析接口不可用时的兜底：按字节序列处理 */
-const FALLBACK_ANALYSIS: FileAnalysis = {
+const FALLBACK_ANALYSIS: Omit<FileAnalysis, "format_label"> = {
   structure_kind: "bytes",
   format: "binary",
-  format_label: "二进制文件",
   preview: null,
   encoding: null,
   structure_available: false,
@@ -85,6 +87,7 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
 const CONTENT_MAX_WIDTH = "max-w-[800px]";
 
 export function MainPage() {
+  const { t, formatNumber } = useLocale();
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey | null>(null);
@@ -202,12 +205,12 @@ export function MainPage() {
         setTextError(null);
       } catch (e) {
         if (token !== textRequestRef.current) return;
-        setTextError(e instanceof Error ? e.message : "文本加载失败");
+        setTextError(e instanceof Error ? e.message : t("main.textLoadFailed"));
       } finally {
         if (token === textRequestRef.current) setTextLoading(false);
       }
     },
-    []
+    [t]
   );
 
   /** 行数/字符数需要全文扫描，放到首屏之后再算，不阻塞源文展示 */
@@ -286,12 +289,12 @@ export function MainPage() {
           md5: "",
           sha256: "",
         });
-        setAnalysis(FALLBACK_ANALYSIS);
+        setAnalysis({ ...FALLBACK_ANALYSIS, format_label: t("main.fallbackFormatLabel") });
         setActiveTab("bytes");
         setExifEntries([]);
       }
     },
-    [loadTextPage, loadStats, resetTextState]
+    [loadTextPage, loadStats, resetTextState, t]
   );
 
   const handleEncodingChange = useCallback(
@@ -362,21 +365,21 @@ export function MainPage() {
         // 新搜索结果：允许自动定位到第一处命中
         pendingMatchJumpRef.current = result.matches.length > 0;
         if (result.matches.length === 0) {
-          setSearchMessage("未找到匹配项");
+          setSearchMessage(t("main.searchNoMatch"));
         } else if (result.truncated) {
           setSearchMessage(
-            `匹配项过多，仅显示前 ${result.matches.length} 条`
+            t("main.searchTruncated", formatNumber(result.matches.length))
           );
         }
       } catch (e) {
         if (token !== searchRequestRef.current) return;
         setSearchMatches([]);
-        setSearchMessage(e instanceof Error ? e.message : "搜索失败");
+        setSearchMessage(e instanceof Error ? e.message : t("main.searchFailed"));
       } finally {
         if (token === searchRequestRef.current) setSearching(false);
       }
     },
-    [fileInfo, currentEncoding]
+    [fileInfo, currentEncoding, t, formatNumber]
   );
 
   /** 清空搜索：退出搜索态，保留当前页，翻页恢复普通行为 */
@@ -450,7 +453,7 @@ export function MainPage() {
       .catch((e) => {
         if (!cancelled) {
           setFullContentError(
-            e instanceof Error ? e.message : "Markdown 预览加载失败"
+            e instanceof Error ? e.message : t("main.markdownLoadFailed")
           );
         }
       })
@@ -461,7 +464,7 @@ export function MainPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, fileInfo, currentEncoding, fullContent]);
+  }, [activeTab, fileInfo, currentEncoding, fullContent, t]);
 
   // 拖拽框：右侧属性区按类别（基础 → 图片 → EXIF → 其他）单列展示
   const filePanel = (
@@ -499,7 +502,7 @@ export function MainPage() {
                   }`}
                   onClick={() => setActiveTab(key)}
                 >
-                  {TAB_LABELS[key]}
+                  {t(TAB_LABEL_KEYS[key])}
                 </button>
               ))}
             </div>
@@ -551,13 +554,11 @@ export function MainPage() {
 
             {activeTab === "markdown" &&
               (fileInfo.size > MARKDOWN_FULL_MAX_BYTES ? (
-                <PanelNotice>
-                  文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。
-                </PanelNotice>
+                <PanelNotice>{t("main.markdownTooLarge")}</PanelNotice>
               ) : fullContentError ? (
                 <PanelNotice error>{fullContentError}</PanelNotice>
               ) : fullContentLoading || fullContent === null ? (
-                <PanelNotice>正在加载...</PanelNotice>
+                <PanelNotice>{t("main.loading")}</PanelNotice>
               ) : (
                 <MarkdownPreview content={fullContent} />
               ))}
@@ -629,19 +630,22 @@ export function MainPage() {
               File Lancet
             </h1>
             <p className="text-base text-muted-foreground leading-6">v0.1.0</p>
-            <p className="text-base text-muted-foreground leading-6">
-              深入解析文件结构，查阅预览文件内容
+            <p className="truncate text-base text-muted-foreground leading-6">
+              {t("app.subtitle")}
             </p>
           </div>
-          {analyzedFiles !== null && (
-            <p className="shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground leading-6">
-              累计分析{" "}
-              <span className="text-base font-bold text-accent-foreground">
-                {analyzedFiles.toLocaleString()}
-              </span>{" "}
-              个文件
-            </p>
-          )}
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap leading-6">
+            {analyzedFiles !== null && (
+              <p className="text-right text-xs text-muted-foreground">
+                {t("main.counterPrefix")}{" "}
+                <span className="text-base font-bold text-accent-foreground">
+                  {formatNumber(analyzedFiles)}
+                </span>{" "}
+                {t("main.counterSuffix")}
+              </p>
+            )}
+            <LocaleSwitcher />
+          </div>
         </div>
       </header>
       <div className={`mx-auto flex w-full ${CONTENT_MAX_WIDTH} flex-col gap-3 p-4`}>
@@ -697,7 +701,7 @@ export function MainPage() {
         >
           <img
             src="/assets/police-badge.png"
-            alt="公安备案"
+            alt={t("main.policeBadgeAlt")}
             className="h-4 w-auto"
           />
           沪公网安备31010702011005号

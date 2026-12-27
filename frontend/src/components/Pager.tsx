@@ -6,6 +6,7 @@ import {
   ChevronsRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 
 interface PagerProps {
   canPrev: boolean;
@@ -32,6 +33,7 @@ export function Pager({
   title,
   children,
 }: PagerProps) {
+  const t = useT();
   return (
     <div className="shrink-0 flex items-center gap-2 px-2 py-0.5 text-xs border-t border-border">
       <div className="flex gap-1">
@@ -40,7 +42,7 @@ export function Pager({
           variant="ghost"
           disabled={!canPrev}
           onClick={onFirst}
-          title="首页"
+          title={t("pager.first")}
         >
           <ChevronsLeft className="size-4" />
         </Button>
@@ -49,7 +51,7 @@ export function Pager({
           variant="ghost"
           disabled={!canPrev}
           onClick={onPrev}
-          title="上一页"
+          title={t("pager.prev")}
         >
           <ChevronLeft className="size-4" />
         </Button>
@@ -63,7 +65,7 @@ export function Pager({
           variant="ghost"
           disabled={!canNext}
           onClick={onNext}
-          title="下一页"
+          title={t("pager.next")}
         >
           <ChevronRight className="size-4" />
         </Button>
@@ -72,7 +74,7 @@ export function Pager({
           variant="ghost"
           disabled={!canNext}
           onClick={onLast}
-          title="末页"
+          title={t("pager.last")}
         >
           <ChevronsRight className="size-4" />
         </Button>
