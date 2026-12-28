@@ -109,6 +109,7 @@ const TYPE_LABEL_KEYS: Record<string, MessageKey> = {
   record: "tree.type.record",
   folder: "tree.type.folder",
   "local-header": "tree.type.local-header",
+  extra: "tree.type.extra",
   epub: "tree.type.epub",
   container: "tree.type.container",
   rootfile: "tree.type.rootfile",

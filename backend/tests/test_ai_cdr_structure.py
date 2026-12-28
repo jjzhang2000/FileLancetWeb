@@ -212,9 +212,11 @@ class AiPdfCompatibleTest(_TempCase):
 
     def test_info_fields_delegate_to_pdf_adapter(self):
         info = self.build(sample_ai_pdf(), pointer="/2")
+        # 与 PDF 适配器共用 /Info 本地化字段名与日期串换算
         self.assertEqual(
-            self.labels(info.root.children), ["Title", "Creator", "Producer"]
+            self.labels(info.root.children), ["标题", "创建程序", "生成程序"]
         )
+        self.assertEqual(info.root.children[0].description, '"logo.ai"')
 
     def test_page_tree_and_objects(self):
         pages = self.build(sample_ai_pdf(), pointer="/7")
@@ -517,6 +519,143 @@ class AiCdrRegistryTest(_TempCase):
         self.assertEqual(result.format_label, "CDR 矢量图")
         self.assertIsNone(result.preview)
         self.assertTrue(result.structure_available)
+
+
+PS_AI_FIELDS = (
+    b"%!PS-Adobe-3.0\n"
+    b"%%Creator: Adobe Illustrator(R) 8.0\n"
+    b"%%CreationDate: Fri Dec 19 10:30:00 2025\n"
+    b"%%BoundingBox: 0 0 612 792\n"
+    b"%%DocumentProcSets: Adobe_level2_AI5 1.0\n"
+    b"%%DocumentFonts: Helvetica, Courier\n"
+    b"%%Pages: 1\n"
+    b"%%EndComments\n"
+    b"%%Page: 1 1\n"
+    b"showpage\n"
+    b"%%EOF\n"
+)
+
+
+def cdr_ppdt_payload() -> bytes:
+    """ppdt（CDR9 / 32 位精度）：2 个点 + 2 个结点。"""
+    points = struct.pack("<iiii", 254000, 127000, -254000, 0)
+    knots = struct.pack("<II", 1, 2)
+    return struct.pack("<H", 2) + b"\x00" * 4 + points + knots
+
+
+def cdr_font_payload(name: bytes, encoding: int = 0) -> bytes:
+    return struct.pack("<HH", 7, encoding) + b"\x00" * 14 + name + b"\x00"
+
+
+def cdr_v12_font_payload(text: str) -> bytes:
+    return (
+        struct.pack("<HH", 3, 0)
+        + b"\x00" * 14
+        + text.encode("utf-16-le")
+        + b"\x00\x00"
+    )
+
+
+class AiDscFieldTest(_TempCase):
+    """DSC 头注释的值拆字段。"""
+
+    def build(self, content: bytes, **kwargs):
+        return ai.build_result(self.write(content, "fields.ai"), **kwargs)
+
+    def dsc(self, label: str, content: bytes = PS_AI_FIELDS):
+        root = self.build(content, pointer="/1").root
+        labels = self.labels(root.children)
+        index = labels.index(label)
+        return self.build(content, pointer=f"/1/{index}").root
+
+    def test_bounding_box_fields(self):
+        node = self.dsc("BoundingBox")
+        self.assertIn("612 × 792 pt", node.description)
+        self.assertEqual(
+            self.labels(node.children), ["左", "下", "右", "上"]
+        )
+        self.assertEqual(
+            [child.description for child in node.children],
+            ["0", "0", "612", "792"],
+        )
+
+    def test_creation_date_field(self):
+        node = self.dsc("CreationDate")
+        self.assertEqual(self.labels(node.children), ["创建日期"])
+        self.assertIn("2025-12-19 10:30:00", node.description)
+
+    def test_fonts_and_procsets(self):
+        fonts = self.dsc("DocumentFonts")
+        self.assertEqual(self.labels(fonts.children), ["字体 1", "字体 2"])
+        self.assertEqual(
+            [child.description for child in fonts.children],
+            ["Helvetica", "Courier"],
+        )
+        procsets = self.dsc("DocumentProcSets")
+        self.assertEqual(self.labels(procsets.children), ["ProcSet 1"])
+        self.assertEqual(procsets.children[0].description, "Adobe_level2_AI5 1.0")
+
+    def test_plain_comment_gets_value_field(self):
+        node = self.dsc("Creator")
+        self.assertEqual(self.labels(node.children), ["值"])
+        self.assertIn("Adobe Illustrator", node.children[0].description)
+
+
+class CdrPayloadTest(_TempCase):
+    """ppdt / font / txsm 载荷（按 libcdr 的字段布局）。"""
+
+    def build(self, content: bytes, **kwargs):
+        return cdr.build_result(self.write(content, "payload.cdr"), **kwargs)
+
+    def test_ppdt_envelope_points(self):
+        content = cdr_with_chunk(riff_chunk(b"ppdt", cdr_ppdt_payload()))
+        result = self.build(content)
+        self.assertEqual(self.labels(result.root.children)[-1], "ppdt")
+        chunk = result.root.children[-1]
+        self.assertIn("2 点", chunk.description)
+        self.assertIn("16 位精度 ÷1000", chunk.description)
+
+        fields = self.build(content, pointer="/3").root.children
+        self.assertEqual(
+            self.labels(fields),
+            ["点 0 X", "点 0 Y", "点 1 X", "点 1 Y", "结点 0", "结点 1"],
+        )
+        self.assertEqual(fields[0].description, "1.0000")
+        self.assertEqual(fields[1].description, "0.5000")
+        self.assertEqual(fields[2].description, "-1.0000")
+        self.assertEqual(fields[4].description, "1")
+
+    def test_ppdt_truncated_keeps_bytes(self):
+        content = cdr_with_chunk(riff_chunk(b"ppdt", struct.pack("<H", 5) + b"\x00" * 4))
+        chunk = self.build(content).root.children[-1]
+        self.assertTrue(chunk.extra["tree_truncated"])
+        self.assertIn("点数据被截断", chunk.description)
+
+    def test_font_name_single_byte(self):
+        content = cdr_with_chunk(riff_chunk(b"font", cdr_font_payload(b"Arial")))
+        chunk = self.build(content).root.children[-1]
+        self.assertEqual(chunk.label, "font")
+        self.assertIn('"Arial"', chunk.description)
+        fields = self.build(content, pointer="/3").root.children
+        self.assertEqual(self.labels(fields), ["字体 ID", "字符集编码", "名称"])
+        self.assertEqual(fields[0].description, "7")
+        self.assertEqual(fields[2].description, '"Arial"')
+
+    def test_font_name_utf16_from_v12(self):
+        content = cdr_with_chunk(
+            riff_chunk(b"font", cdr_v12_font_payload("微软雅黑"))
+        )
+        # CDR9 版本按单字节读名称；换成 vrsn 1300 才会走 UTF-16 分支
+        content = bytearray(content)
+        struct.pack_into("<H", content, 20, 1300)
+        chunk = self.build(bytes(content)).root.children[-1]
+        self.assertIn("微软雅黑", chunk.description)
+
+    def test_txsm_keeps_hex_with_note(self):
+        content = cdr_with_chunk(riff_chunk(b"txsm", b"text payload"))
+        chunk = self.build(content).root.children[-1]
+        self.assertIn("保留 Hex", chunk.description)
+        self.assertFalse(chunk.extra["tree_has_children"])
 
 
 if __name__ == "__main__":

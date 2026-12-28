@@ -99,6 +99,7 @@ export const en: Messages = {
   "tree.type.record": "Record",
   "tree.type.folder": "Folder",
   "tree.type.local-header": "LocalHdr",
+  "tree.type.extra": "Extra",
   "tree.type.epub": "EPUB",
   "tree.type.container": "Container",
   "tree.type.rootfile": "Rootfile",

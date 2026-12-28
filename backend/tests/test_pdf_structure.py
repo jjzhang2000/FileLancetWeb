@@ -398,5 +398,87 @@ class PdfLargeFileTest(_TempCase):
         self.assertEqual(page.next_offset, 100)
 
 
+def info_pdf() -> bytes:
+    """带 /Info 的 PDF：标题、UTF-16 作者与两个日期串。"""
+    objects = sample_objects(1)
+    objects.append(
+        b"<< /Title (Quarterly report) /Author <FEFF4F5C8005> "
+        b"/CreationDate (D:20240102030405+08'00') /ModDate (D:20231231235959Z) >>"
+    )
+    return build_pdf(objects, trailer_extra=b" /Info %d 0 R" % len(objects))
+
+
+def rotated_pdf() -> bytes:
+    objects = sample_objects(1)
+    objects[2] = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 "
+        b"/Contents 4 0 R >>"
+    )
+    return build_pdf(objects)
+
+
+def image_pdf() -> bytes:
+    """/Subtype /Image 的 XObject：宽高、色深、颜色空间、Decode 与插值。"""
+    objects = sample_objects(1)
+    objects.append(
+        b"<< /Type /XObject /Subtype /Image /Width 800 /Height 600 "
+        b"/BitsPerComponent 8 /ColorSpace /DeviceRGB "
+        b"/Decode [1 0 1 0 1 0] /Interpolate true /Length 0 >>\nstream\n\nendstream"
+    )
+    return build_pdf(objects)
+
+
+class PdfFieldTest(_TempCase):
+    """/Info 字段名与日期、页面 /Rotate、图像 XObject 关键项。"""
+
+    def test_info_fields_are_localized(self):
+        result = self.build(info_pdf())
+        trailer = result.root.children[2]
+        self.assertIn("3 个字段", trailer.description)
+        fields = self.build(info_pdf(), pointer="/2").root.children
+        info_index = self.labels(fields).index("Info")
+        info = self.build(info_pdf(), pointer=f"/2/{info_index}").root
+        self.assertIn("文档信息", info.description)
+        self.assertIn("4 个字段", info.description)
+
+        names = info.children
+        self.assertEqual(
+            self.labels(names), ["标题", "作者", "创建时间", "修改时间"]
+        )
+        by_label = {node.label: node for node in names}
+        self.assertEqual(by_label["标题"].description, '"Quarterly report"')
+        self.assertEqual(by_label["作者"].description, '"作者"')
+        self.assertIn("2024-01-02 03:04:05 +08:00", by_label["创建时间"].description)
+        self.assertIn("2023-12-31 23:59:59 UTC", by_label["修改时间"].description)
+
+    def test_info_field_stays_expandable_without_dict(self):
+        content = build_pdf(sample_objects(1), trailer_extra=b" /Info 99 0 R")
+        fields = self.build(content, pointer="/2").root.children
+        info = next(node for node in fields if node.label == "Info")
+        self.assertFalse(info.extra["tree_has_children"])
+
+    def test_page_rotate_field(self):
+        result = self.build(rotated_pdf(), pointer="/5")
+        page = result.root.children[0]
+        self.assertIn("MediaBox 612 × 792 pt", page.description)
+        self.assertIn("旋转 90°", page.description)
+        self.assertIn("旋转后 792 × 612 pt", page.description)
+
+    def test_image_xobject_key_items(self):
+        content = image_pdf()
+        # 对象号从 1 开始：图像对象是第 6 个，对象列表里下标为 5
+        image_index = len(sample_objects(1))
+        result = self.build(content, pointer=f"/3/{image_index}")
+        fields = result.root.children
+        by_key = {node.label: node for node in fields}
+        self.assertEqual(by_key["Width"].description, "800 px")
+        self.assertEqual(by_key["Height"].description, "600 px")
+        self.assertEqual(by_key["BitsPerComponent"].description, "8 位")
+        self.assertIn("RGB 三通道", by_key["ColorSpace"].description)
+        self.assertIn("反相（1 → 0）", by_key["Decode"].description)
+        self.assertIn("启用插值", by_key["Interpolate"].description)
+        self.assertEqual(by_key["Decode"].description_en != "", True)
+
+
 if __name__ == "__main__":
     unittest.main()

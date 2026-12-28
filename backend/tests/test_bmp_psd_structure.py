@@ -66,6 +66,33 @@ def palette_bytes(entries: int, unit: int = 4) -> bytes:
     return bytes(out)
 
 
+def tiny_jpeg() -> bytes:
+    """最小可解码 JPEG：SOI + SOF0 + SOS + EOI（1 × 1）。"""
+    sof = b"\xff\xc0" + struct.pack(">H", 11) + b"\x08\x00\x01\x00\x01\x01\x01\x11\x00"
+    sos = b"\xff\xda" + struct.pack(">H", 8) + b"\x01\x01\x00\x00\x3f\x00" + b"\x00"
+    return b"\xff\xd8" + sof + sos + b"\xff\xd9"
+
+
+def build_v4_bmp() -> bytes:
+    """BITMAPV4HEADER：写入 CIEXYZ 端点与 Gamma，用于字段校验。"""
+    pixel = bytes(16)
+    dib = bytearray(
+        struct.pack(
+            "<IiiHHIIiiII",
+            108, 2, 2, 1, 24, 0, len(pixel), 2835, 2835, 0, 0,
+        )
+    )
+    dib += b"\x00" * (60 - len(dib))
+    for value in (0.64, 0.33, 0.03, 0.30, 0.60, 0.10, 0.15, 0.06, 0.79):
+        dib += struct.pack("<i", int(round(value * 65536)))
+    dib += struct.pack("<III", 0, 0, 0)
+    offset = 14 + len(dib)
+    header = b"BM" + struct.pack(
+        "<IHHI", offset + len(pixel), 0, 0, offset
+    )
+    return bytes(header + dib + pixel)
+
+
 def big_bmp_bytes() -> bytes:
     """约 12MB 的 24 位 BMP（2048 × 2048），用于大文件首屏测试。"""
     return build_bmp(
@@ -136,6 +163,36 @@ def resource_block(res_id: int, data: bytes, name: bytes = b"") -> bytes:
     if len(data) & 1:
         raw += b"\x00"
     return raw
+
+
+def utf16_string(text: str) -> bytes:
+    """PSD 的 Unicode 字符串：4 字节字符数 + UTF-16BE。"""
+    raw = text.encode("utf-16-be")
+    return struct.pack(">I", len(raw) // 2) + raw
+
+
+def resolution_info(h_res: float = 72, v_res: float = 300, unit: int = 1) -> bytes:
+    return (
+        struct.pack(">iHH", int(round(h_res * 65536)), unit, 1)
+        + struct.pack(">iHH", int(round(v_res * 65536)), unit, 1)
+    )
+
+
+def version_info(version: int = 1, writer: str = "Writer 25.0",
+                 reader: str = "Reader 25.0") -> bytes:
+    return (
+        struct.pack(">I", version)
+        + b"\x01"
+        + utf16_string(writer)
+        + utf16_string(reader)
+    )
+
+
+def thumbnail_resource(jpeg: bytes, width: int = 16, height: int = 16) -> bytes:
+    return (
+        struct.pack(">IIIIIIHH", 1, width, height, width * 3, len(jpeg), len(jpeg), 24, 1)
+        + jpeg
+    )
 
 
 def build_psd(
@@ -359,6 +416,48 @@ class BmpStructureTest(_TempCase):
         pixel = self.build(content, "sample.bmp").root.children[-1]
         self.assertIn("行 12 B 对齐", pixel.description)
         self.assertIn("按 3 × 2 应为 24 B", pixel.description)
+
+    def test_embedded_jpeg_pixel_preview(self):
+        content = build_bmp(
+            width=1, height=1, bit_count=24, compression=4, pixel=tiny_jpeg()
+        )
+        path = self.write(content, "embed.bmp")
+        pixel = bmp.build_result(path).root.children[-1]
+        self.assertEqual(pixel.label, "Pixel Data")
+        self.assertIn("内嵌 JPEG", pixel.description)
+        info = node_view.node_info(bmp.build_result, path, "/2")
+        self.assertEqual(info["preview"], {"kind": "image", "mime": "image/jpeg", "note": ""})
+
+    def test_embedded_png_pixel_preview(self):
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+        content = build_bmp(
+            width=1, height=1, bit_count=24, compression=5, pixel=png_bytes
+        )
+        path = self.write(content, "embed-png.bmp")
+        pixel = bmp.build_result(path).root.children[-1]
+        self.assertIn("内嵌 PNG", pixel.description)
+        info = node_view.node_info(bmp.build_result, path, "/2")
+        self.assertEqual(info["preview"]["mime"], "image/png")
+
+    def test_broken_embedded_image_has_no_preview(self):
+        content = build_bmp(
+            width=1, height=1, bit_count=24, compression=5, pixel=b"not a png"
+        )
+        path = self.write(content, "bad.bmp")
+        pixel = bmp.build_result(path).root.children[-1]
+        self.assertNotIn("可在节点框预览", pixel.description)
+        info = node_view.node_info(bmp.build_result, path, "/2")
+        self.assertIsNone(info["preview"])
+
+    def test_v4_ciexyz_endpoints(self):
+        path = self.write(build_v4_bmp(), "v4.bmp")
+        fields = bmp.build_result(path, "/1").root.children
+        labels = self.labels(fields)
+        self.assertIn("红端点 X", labels)
+        self.assertIn("色彩空间", labels)
+        endpoint = fields[labels.index("红端点 X")]
+        self.assertEqual(endpoint.description, "0.64000")
+        self.assertEqual(fields[labels.index("绿端点 Y")].description, "0.60001")
 
     def test_paging_palette(self):
         content = build_bmp(
@@ -779,7 +878,8 @@ class PsbStructureTest(_TempCase):
         self.assertEqual(channels[-1].offset + 3, info.offset + info.length)
         # 8 字节长度被正确读取时，附加信息块才能落在名字之后
         self.assertIn("Unicode", detail.children[5].description)
-        self.assertEqual(detail.children[5].length, 5)
+        # 附加块节点覆盖 8BIM + 键 + 8 B 长度 + 5 B 数据
+        self.assertEqual(detail.children[5].length, 21)
 
     def test_image_data_rle_row_table_is_64bit(self):
         content = self.psb(
@@ -956,6 +1056,127 @@ class BmpPsdLargeFileTest(_TempCase):
         # 资源超过扫描上限时只统计前 500 个，首屏不被拖死
         self.assertIn("资源", resources.description)
         self.assertTrue(resources.extra["tree_has_children"])
+
+
+class PsdResourceFieldTest(_TempCase):
+    """PSD 图像资源字段、缩略图预览与图层附加块解析。"""
+
+    def resources(self, items) -> bytes:
+        return build_psd(
+            width=64,
+            height=32,
+            resources=items,
+            layers=[layer_record(name=b"Layer A")],
+            image_data=bytes(8),
+        )
+
+    def test_resolution_info_fields(self):
+        content = self.resources([(1005, resolution_info(72, 300))])
+        resource = self.build(content, "res.psd", pointer="/2").root.children[0]
+        self.assertIn("72.00 × 300.00 dpi", resource.description)
+        fields = self.build(content, "res.psd", pointer="/2/0").root.children
+        self.assertEqual(
+            self.labels(fields),
+            [
+                "水平分辨率",
+                "水平分辨率单位",
+                "宽度单位",
+                "垂直分辨率",
+                "垂直分辨率单位",
+                "高度单位",
+            ],
+        )
+        self.assertEqual(fields[0].description, "72.00 dpi")
+        self.assertEqual(fields[3].description, "300.00 dpi")
+        self.assertEqual(fields[1].description, "像素/英寸")
+
+    def test_background_color_fields(self):
+        content = self.resources([
+            (1009, struct.pack(">HHHH", 1000, 2000, 3000, 4000))
+        ])
+        resource = self.build(content, "res.psd", pointer="/2").root.children[0]
+        self.assertIn("CMYK (1000, 2000, 3000, 4000)", resource.description)
+        fields = self.build(content, "res.psd", pointer="/2/0").root.children
+        self.assertEqual(self.labels(fields), ["青", "洋红", "黄", "黑"])
+        self.assertEqual(fields[3].description, "4000")
+
+    def test_copyright_and_global_angle(self):
+        content = self.resources([
+            (1016, b"\x01"),
+            (1019, struct.pack(">i", 120)),
+        ])
+        resources = self.build(content, "res.psd", pointer="/2").root.children
+        copyright_fields = self.build(
+            content, "res.psd", pointer="/2/0"
+        ).root.children
+        self.assertEqual(self.labels(copyright_fields), ["版权标志"])
+        self.assertEqual(copyright_fields[0].description, "已声明版权")
+        angle_fields = self.build(content, "res.psd", pointer="/2/1").root.children
+        self.assertEqual(self.labels(angle_fields), ["全局光源角度"])
+        self.assertIn("120°", angle_fields[0].description)
+        self.assertIn("全局光源角度", resources[1].description)
+
+    def test_version_info_fields(self):
+        content = self.resources([(1057, version_info())])
+        fields = self.build(content, "res.psd", pointer="/2/0").root.children
+        self.assertEqual(
+            self.labels(fields), ["版本号", "合并数据", "写入器", "读取器"]
+        )
+        self.assertEqual(fields[0].description, "1")
+        self.assertEqual(fields[1].description, "有")
+        self.assertEqual(fields[2].description, '"Writer 25.0"')
+        self.assertEqual(fields[3].description, '"Reader 25.0"')
+
+    def test_thumbnail_preview(self):
+        jpeg = tiny_jpeg()
+        content = self.resources([(1036, thumbnail_resource(jpeg))])
+        path = self.write(content, "thumb.psd")
+        items = psd.build_result(path, "/2/0").root.children
+        labels = [item.label for item in items]
+        self.assertIn("缩略图宽度", labels)
+        self.assertEqual(items[labels.index("缩略图宽度")].description, "16 px")
+        self.assertEqual(items[-1].label, "缩略图数据")
+        info = node_view.node_info(psd.build_result, path, "/2/0/8")
+        self.assertEqual(info["preview"]["mime"], "image/jpeg")
+        self.assertEqual(info["preview"]["kind"], "image")
+
+    def test_thumbnail_without_jpeg_has_no_preview(self):
+        content = self.resources([(1036, thumbnail_resource(b"not a jpeg"))])
+        path = self.write(content, "bad-thumb.psd")
+        items = psd.build_result(path, "/2/0").root.children
+        self.assertEqual(items[-1].description, "缩略图无法解码")
+        info = node_view.node_info(psd.build_result, path, "/2/0/8")
+        self.assertIsNone(info["preview"])
+
+    def test_layer_extra_blocks(self):
+        layer = layer_record(
+            name=b"Group",
+            extra=(
+                extra_block(b"luni", utf16_string("标题图层"))
+                + extra_block(b"lyid", struct.pack(">I", 42))
+                + extra_block(b"lsct", struct.pack(">I", 2))
+            ),
+        )
+        content = build_psd(
+            width=64, height=32, resources=[], layers=[layer], image_data=bytes(8)
+        )
+        detail = self.build(content, "layer.psd", pointer="/3/0/0").root
+        self.assertEqual(
+            self.labels(detail.children)[-3:], ["luni", "lyid", "lsct"]
+        )
+        self.assertIn("标题图层", detail.children[-3].description)
+
+        luni = self.build(content, "layer.psd", pointer="/3/0/0/5").root.children
+        self.assertEqual(self.labels(luni), ["图层名称"])
+        self.assertEqual(luni[0].description, '"标题图层"')
+
+        lyid = self.build(content, "layer.psd", pointer="/3/0/0/6").root.children
+        self.assertEqual(self.labels(lyid), ["图层 ID 值"])
+        self.assertEqual(lyid[0].description, "42")
+
+        lsct = self.build(content, "layer.psd", pointer="/3/0/0/7").root.children
+        self.assertEqual(self.labels(lsct), ["分节类型"])
+        self.assertEqual(lsct[0].description, "闭合文件夹")
 
 
 if __name__ == "__main__":

@@ -121,6 +121,8 @@ _M = i18n.Catalog({
     "版权标志": "Copyright flag",
     "缩略图": "Thumbnail",
     "全局光源角度": "Global angle",
+    "压缩方式": "Compression",
+    "图像数据": "Image data",
     "ICC 色彩配置文件": "ICC color profile",
     "Photoshop 5.0 图像信息": "Photoshop 5.0 image info",
     "IPTC-NAA 记录": "IPTC-NAA record",
@@ -177,6 +179,55 @@ _M = i18n.Catalog({
     "元数据块": "Metadata block",
     "图层蒙版（16 位）": "Layer mask (16-bit)",
     "附加信息 {}": "Additional info {}",
+    # 图像资源与图层附加块的字段
+    "水平分辨率": "Horizontal resolution",
+    "垂直分辨率": "Vertical resolution",
+    "水平分辨率单位": "Horizontal resolution unit",
+    "垂直分辨率单位": "Vertical resolution unit",
+    "宽度单位": "Width unit",
+    "高度单位": "Height unit",
+    "像素/英寸": "pixels/inch",
+    "像素/厘米": "pixels/cm",
+    "单位 {}": "Unit {}",
+    "{:.2f} dpi": "{:.2f} dpi",
+    "{:.2f} ppcm": "{:.2f} ppcm",
+    "{} × {}": "{} × {}",
+    "青": "Cyan",
+    "洋红": "Magenta",
+    "黄": "Yellow",
+    "黑": "Black",
+    "CMYK ({}, {}, {}, {})": "CMYK ({}, {}, {}, {})",
+    "已声明版权": "Copyright declared",
+    "未声明版权": "No copyright declared",
+    "全局光源角度 {}": "Global angle {}",
+    "版本号": "Version",
+    "合并数据": "Merged data",
+    "写入器": "Writer",
+    "读取器": "Reader",
+    "有": "Yes",
+    "无": "No",
+    "缩略图格式": "Thumbnail format",
+    "缩略图宽度": "Thumbnail width",
+    "缩略图高度": "Thumbnail height",
+    "每行字节": "Bytes per row",
+    "总大小": "Total size",
+    "压缩大小": "Compressed size",
+    "位深": "Bit depth",
+    "平面数": "Planes",
+    "JPEG": "JPEG",
+    "格式 {}": "Format {}",
+    "缩略图数据": "Thumbnail data",
+    "JPEG 缩略图（可在节点框预览）": (
+        "JPEG thumbnail (preview in the node panel)"
+    ),
+    "缩略图无法解码": "Thumbnail cannot be decoded",
+    "图层名称": "Layer name",
+    "图层 ID 值": "Layer ID",
+    "分节类型": "Section type",
+    "打开文件夹": "Open folder",
+    "闭合文件夹": "Closed folder",
+    "分节边界": "Section divider",
+    "其他": "Other",
     "8BPS · Photoshop 文档": "8BPS · Photoshop document",
     "2（PSB 大文件）· 上限 300000 px / 30000 图层": (
         "2 (PSB large document) · up to 300000 px / 30000 layers"
@@ -648,14 +699,246 @@ def _resource_blocks(ctx: dict, start: int, end: int) -> tuple[list[dict], int, 
     return blocks, pos, cut
 
 
-def _resource_descriptor(block: dict) -> dict:
+def _unit_label(unit: int) -> object:
+    """分辨率 / 尺寸单位：1 = 英寸，2 = 厘米，其余按原值。"""
+    if unit == 1:
+        return _M("像素/英寸")
+    if unit == 2:
+        return _M("像素/厘米")
+    return _M("单位 {}", unit)
+
+
+def _density_text(unit: int, value: float) -> object:
+    if unit == 1:
+        return _M("{:.2f} dpi", value)
+    if unit == 2:
+        return _M("{:.2f} ppcm", value)
+    return f"{value:.2f}"
+
+
+def _resolution_items(data, start: int, end: int):
+    """资源 1005 分辨率信息：4×s15Fixed16 + 2×u16 单位（16 B）。"""
+    if end - start < 16:
+        return None
+    h_res = _read_i32(data, start) / 65536
+    h_unit = _read_u16(data, start + 4)
+    width_unit = _read_u16(data, start + 6)
+    v_res = _read_i32(data, start + 8) / 65536
+    v_unit = _read_u16(data, start + 12)
+    height_unit = _read_u16(data, start + 14)
+    items = [
+        _field(data, _M("水平分辨率"), start, 4, _density_text(h_unit, h_res)),
+        _field(
+            data, _M("水平分辨率单位"), start + 4, 2, _unit_label(h_unit)
+        ),
+        _field(data, _M("宽度单位"), start + 6, 2, _unit_label(width_unit)),
+        _field(
+            data, _M("垂直分辨率"), start + 8, 4, _density_text(v_unit, v_res)
+        ),
+        _field(
+            data, _M("垂直分辨率单位"), start + 12, 2, _unit_label(v_unit)
+        ),
+        _field(data, _M("高度单位"), start + 14, 2, _unit_label(height_unit)),
+    ]
+    unit_suffix = "dpi" if h_unit == 1 else "ppcm" if h_unit == 2 else ""
+    summary = (
+        f"{h_res:.2f} × {v_res:.2f} {unit_suffix}".strip()
+        if unit_suffix
+        else f"{h_res:.2f} × {v_res:.2f}"
+    )
+    return items, summary
+
+
+def _background_items(data, start: int, end: int):
+    """资源 1009 背景色：4×u16（CMYK）。"""
+    if end - start < 8:
+        return None
+    values = [_read_u16(data, start + index * 2) for index in range(4)]
+    labels = (_M("青"), _M("洋红"), _M("黄"), _M("黑"))
+    items = [
+        _field(data, labels[index], start + index * 2, 2, f"{values[index]}")
+        for index in range(4)
+    ]
+    summary = _M("CMYK ({}, {}, {}, {})", *values)
+    return items, summary
+
+
+def _copyright_items(data, start: int, end: int):
+    """资源 1016 版权标志：1 字节（0 / 1）。"""
+    if end - start < 1:
+        return None
+    flag = data[start]
+    text = _M("已声明版权") if flag else _M("未声明版权")
+    return [_field(data, _M("版权标志"), start, 1, text)], text
+
+
+def _angle_items(data, start: int, end: int):
+    """资源 1019 / 1049：i32 角度。"""
+    if end - start < 4:
+        return None
+    angle = _read_i32(data, start)
+    text = _M("全局光源角度 {}", f"{angle}°")
+    return [_field(data, _M("全局光源角度"), start, 4, text)], text
+
+
+def _unicode_string(data, cursor: int, end: int) -> tuple[str, int, int]:
+    """读 4 字节字符数 + UTF-16BE 文本：返回 (文本, 文本起点, 文本终点)。"""
+    if cursor + 4 > end:
+        return "", cursor, cursor
+    count = _read_u32(data, cursor)
+    text_start = cursor + 4
+    if count > 4096:
+        count = 4096
+    text_end = min(text_start + count * 2, end)
+    text = bytes(data[text_start:text_end]).decode("utf-16-be", "replace")
+    return text.rstrip("\x00"), text_start, text_end
+
+
+def _version_items(data, start: int, end: int):
+    """资源 1057 版本信息：u32 版本 + 1B 合并标记 + 写入器 / 读取器字符串。"""
+    if end - start < 5:
+        return None
+    version = _read_u32(data, start)
+    merged = data[start + 4]
+    writer, writer_start, writer_end = _unicode_string(data, start + 5, end)
+    reader, reader_start, reader_end = _unicode_string(data, writer_end, end)
+    items = [
+        _field(data, _M("版本号"), start, 4, f"{version}"),
+        _field(
+            data,
+            _M("合并数据"),
+            start + 4,
+            1,
+            _M("有") if merged else _M("无"),
+        ),
+        _field(
+            data,
+            _M("写入器"),
+            writer_start,
+            max(0, writer_end - writer_start),
+            f'"{writer}"',
+        ),
+        _field(
+            data,
+            _M("读取器"),
+            reader_start,
+            max(0, reader_end - reader_start),
+            f'"{reader}"',
+        ),
+    ]
+    return items, f"{version} · {writer}"
+
+
+# 资源 ID → 缩略图资源（28 B 头 + JPEG 数据）
+_THUMBNAIL_RESOURCES = frozenset({1015, 1028, 1036, 1058})
+
+
+def _thumbnail_items(ctx: dict, start: int, end: int):
+    """缩略图资源：28 字节头字段 + 可预览的 JPEG 数据节点。"""
+    data = ctx["data"]
+    if end - start < 28:
+        return None
+    fmt = _read_u32(data, start)
+    width = _read_u32(data, start + 4)
+    height = _read_u32(data, start + 8)
+    row_bytes = _read_u32(data, start + 12)
+    total = _read_u32(data, start + 16)
+    compressed = _read_u32(data, start + 20)
+    bits = _read_u16(data, start + 24)
+    planes = _read_u16(data, start + 26)
+    items = [
+        _field(
+            data,
+            _M("缩略图格式"),
+            start,
+            4,
+            _M("JPEG") if fmt == 1 else _M("格式 {}", fmt),
+        ),
+        _field(data, _M("缩略图宽度"), start + 4, 4, f"{width} px"),
+        _field(data, _M("缩略图高度"), start + 8, 4, f"{height} px"),
+        _field(data, _M("每行字节"), start + 12, 4, f"{row_bytes:,}"),
+        _field(data, _M("总大小"), start + 16, 4, f"{total:,} B"),
+        _field(data, _M("压缩大小"), start + 20, 4, f"{compressed:,} B"),
+        _field(data, _M("位深"), start + 24, 2, _M("{} 位", bits)),
+        _field(data, _M("平面数"), start + 26, 2, f"{planes}"),
+    ]
+    thumb_start = start + 28
+    thumb_end = min(thumb_start + max(compressed, total), end)
+    clean = lazy_common.jpeg_bytes(data, thumb_start, thumb_end)
+    if clean is not None:
+        items.append(
+            lazy_common.data_descriptor(
+                _M("缩略图数据"),
+                thumb_start,
+                thumb_start + len(clean),
+                _M("JPEG 缩略图（可在节点框预览）"),
+                "data",
+                preview="image",
+                mime="image/jpeg",
+            )
+        )
+    else:
+        items.append(
+            lazy_common.data_descriptor(
+                _M("缩略图数据"),
+                thumb_start,
+                thumb_end,
+                _M("缩略图无法解码"),
+                "data",
+            )
+        )
+    summary = f"{width} × {height} px"
+    return items, summary
+
+
+def _resource_field_items(ctx: dict, block: dict):
+    """已知资源 ID 的字段解析：返回 (子项列表, 摘要) 或 None。"""
+    start, end = block["data_start"], block["data_end"]
+    res_id = block["id"]
+    data = ctx["data"]
+    if res_id == 1005:
+        return _resolution_items(data, start, end)
+    if res_id == 1009:
+        return _background_items(data, start, end)
+    if res_id == 1016:
+        return _copyright_items(data, start, end)
+    if res_id in (1019, 1049):
+        return _angle_items(data, start, end)
+    if res_id == 1057:
+        return _version_items(data, start, end)
+    if res_id in _THUMBNAIL_RESOURCES:
+        return _thumbnail_items(ctx, start, end)
+    return None
+
+
+def _resource_descriptor(ctx: dict, block: dict) -> dict:
     meaning = _RESOURCE_IDS.get(block["id"], _M("未知资源"))
-    parts: list[object] = [meaning]
+    parsed = _resource_field_items(ctx, block)
+    if parsed is not None:
+        items, summary = parsed
+        parts: list[object] = [meaning, summary]
+        if block["name"]:
+            parts.append(f'"{block["name"]}"')
+        if block["truncated"]:
+            parts.append(_M("声明 {:,} B，超出段尾（已截断）", block["declared"]))
+        node = {
+            "type": "resource",
+            "label": f"0x{block['id']:04X}",
+            "start": block["start"],
+            "end": block["end"],
+            "description": i18n.join(" · ", *parts),
+            "container": True,
+            "has_children": True,
+            "truncated": bool(block["truncated"]),
+            "child": ("list", items),
+        }
+        return node
+    parts = [meaning]
     if block["name"]:
         parts.append(f'"{block["name"]}"')
     if block["truncated"]:
         parts.append(_M("声明 {:,} B，超出段尾（已截断）", block["declared"]))
-    # XMP 元数据是已知的 XML 文本资源；其余资源（ICC、缩略图等）不猜类型
+    # XMP 元数据是已知的 XML 文本资源；其余资源（ICC 等）不猜类型
     preview, mime = (
         ("text", "application/xml") if block["id"] == 1060 else ("", "")
     )
@@ -865,6 +1148,57 @@ def _layer_descriptor(data, record: dict) -> dict:
     }
 
 
+# 图层分节类型（lsct）
+_SECTION_TYPES: dict[int, object] = {
+    0: _M("其他"),
+    1: _M("打开文件夹"),
+    2: _M("闭合文件夹"),
+    3: _M("分节边界"),
+}
+
+
+def _extra_block_descriptor(data, block: dict, meaning: object) -> dict:
+    """图层附加块：luni / lyid / lsct 拆字段，其余保持字节节点。"""
+    start, end = block["data_start"], block["end"]
+    label = _name_of(block["key"]) or "????"
+    items: list[dict] = []
+    summary: object = None
+    if block["key"] == b"luni" and end - start >= 4:
+        text, text_start, text_end = _unicode_string(data, start, end)
+        if text_end > text_start:
+            items = [
+                _field(
+                    data,
+                    _M("图层名称"),
+                    text_start,
+                    text_end - text_start,
+                    f'"{text}"',
+                )
+            ]
+            summary = f'"{text}"'
+    elif block["key"] == b"lyid" and end - start >= 4:
+        layer_id = _read_u32(data, start)
+        items = [_field(data, _M("图层 ID 值"), start, 4, f"{layer_id}")]
+        summary = f"#{layer_id}"
+    elif block["key"] == b"lsct" and end - start >= 4:
+        section = _read_u32(data, start)
+        text = _SECTION_TYPES.get(section, _M("其他"))
+        items = [_field(data, _M("分节类型"), start, 4, text)]
+        summary = text
+    if not items:
+        return _data_descriptor(label, start, end, meaning, "additional-info")
+    return {
+        "type": "additional-info",
+        "label": label,
+        "start": block["start"],
+        "end": block["end"],
+        "description": i18n.join(" · ", meaning, summary),
+        "container": True,
+        "has_children": True,
+        "child": ("list", items),
+    }
+
+
 def _layer_children(ctx: dict, record: dict):
     data = ctx["data"]
     top, left, bottom, right = record["bounds"]
@@ -896,9 +1230,7 @@ def _layer_children(ctx: dict, record: dict):
     for block in record["extra"]:
         key = block["key"]
         meaning = _EXTRA_KEYS.get(key, _M("附加信息 {}", _name_of(key)))
-        yield _data_descriptor(
-            f"{_name_of(key) or '????'}", block["data_start"], block["end"], meaning, "additional-info"
-        )
+        yield _extra_block_descriptor(data, block, meaning)
 
 
 def _layer_info_children(ctx: dict, start: int, end: int):
@@ -977,7 +1309,7 @@ def _color_mode_children(ctx: dict, start: int, end: int):
 def _resource_children(ctx: dict, start: int, end: int):
     blocks, stop, cut = _resource_blocks(ctx, start, end)
     for block in blocks:
-        yield _resource_descriptor(block)
+        yield _resource_descriptor(ctx, block)
     if cut:
         yield {
             "type": "resource",
@@ -1260,6 +1592,8 @@ def _children(ctx: dict, desc: dict | None):
         return iter(())
     kind = child[0]
     if kind == "header-fields":
+        return iter(child[1])
+    if kind == "list":
         return iter(child[1])
     if kind == "color-mode":
         return _color_mode_children(ctx, child[1], child[2])

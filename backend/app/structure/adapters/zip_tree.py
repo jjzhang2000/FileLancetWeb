@@ -34,6 +34,7 @@
 
 from __future__ import annotations
 
+import datetime
 import zlib
 from pathlib import Path
 
@@ -118,6 +119,50 @@ _M = i18n.Catalog({
         "Not a valid ZIP file (header signature mismatch)"
     ),
     "文件为空，无法解析 ZIP 结构": "File is empty; ZIP structure cannot be parsed",
+    # 本地文件头字段
+    "版本需求": "Version needed",
+    "通用标志": "General purpose flags",
+    "压缩方法": "Compression method",
+    "修改时间": "Modified time",
+    "修改日期": "Modified date",
+    "CRC-32": "CRC-32",
+    "压缩大小": "Compressed size",
+    "原始大小": "Uncompressed size",
+    "名称长度": "Name length",
+    "扩展长度": "Extra length",
+    "文件名": "File name",
+    "数据描述符": "Data descriptor",
+    "UTF-8 文件名": "UTF-8 file name",
+    # 扩展字段
+    "扩展字段": "Extra field",
+    "{} 个字段": "{} fields",
+    "扩展时间戳": "Extended timestamp",
+    "Unix UID/GID": "Unix UID/GID",
+    "Unicode 路径": "Unicode path",
+    "AES 加密头": "AES header",
+    "标志": "Flags",
+    "访问时间": "Access time",
+    "创建时间": "Creation time",
+    "版本": "Version",
+    "UID": "UID",
+    "GID": "GID",
+    "名称 CRC": "Name CRC",
+    "UTF-8 名称": "UTF-8 name",
+    "厂商": "Vendor",
+    "强度": "Strength",
+    "实际压缩方法": "Actual method",
+    "AES-{}": "AES-{}",
+    "扩展字段 0x{:04X}（{:,} B）": "Extra field 0x{:04X} ({:,} B)",
+    "扩展字段被截断": "Extra field is truncated",
+    # EOCD 字段
+    "磁盘号": "Disk number",
+    "中央目录所在磁盘": "Central directory disk",
+    "本盘条目数": "Entries on this disk",
+    "总条目数": "Total entries",
+    "目录大小": "Directory size",
+    "目录偏移": "Directory offset",
+    "注释长度": "Comment length",
+    "注释": "Comment",
 })
 
 ZIP_REFERENCES = (
@@ -517,6 +562,297 @@ def _iter_entries(ctx: dict, cd: dict):
 
 
 # ---------------------------------------------------------------------------
+# 字段级解析：本地文件头 / 扩展字段 / EOCD
+# ---------------------------------------------------------------------------
+
+
+def _flag_text(flags: int) -> object:
+    """通用标志位的可读摘要：加密、数据描述符、UTF-8 文件名等。"""
+    parts: list[object] = []
+    if flags & 0x0001:
+        parts.append(_M("加密"))
+    if flags & 0x0008:
+        parts.append(_M("数据描述符"))
+    if flags & 0x0800:
+        parts.append(_M("UTF-8 文件名"))
+    prefix = f"0x{flags:04X}"
+    if not parts:
+        return prefix
+    return i18n.join("", prefix, "（", i18n.join(" · ", *parts), "）")
+
+
+def _dos_time_text(value: int) -> str:
+    return f"{value >> 11:02d}:{(value >> 5) & 0x3F:02d}:{(value & 0x1F) * 2:02d}"
+
+
+def _dos_date_text(value: int) -> str:
+    if not value:
+        return ""
+    return f"{1980 + (value >> 9):04d}-{(value >> 5) & 0x0F:02d}-{value & 0x1F:02d}"
+
+
+def _field(data, label: str, pos: int, length: int, text) -> dict:
+    return lazy_common.field_descriptor(data, label, pos, length, text)
+
+
+def _unix_time_text(timestamp: int) -> str:
+    """Unix 时间戳 → UTC 文本；越界时退回原始数值。"""
+    try:
+        stamp = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return f"{timestamp}"
+    return stamp.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _extra_timestamp_fields(data, start: int, end: int) -> tuple[list[dict], object]:
+    """0x5455 扩展时间戳：1 B 标志 + 按标志出现的 mtime/atime/ctime。"""
+    if end - start < 1:
+        return [], ""
+    flags = data[start]
+    items = [_field(data, _M("标志"), start, 1, f"0x{flags:02X}")]
+    cursor = start + 1
+    for bit, label in (
+        (0x01, _M("修改时间")),
+        (0x02, _M("访问时间")),
+        (0x04, _M("创建时间")),
+    ):
+        if not flags & bit:
+            continue
+        if cursor + 4 > end:
+            break
+        items.append(
+            _field(data, label, cursor, 4, _unix_time_text(_read_u32(data, cursor)))
+        )
+        cursor += 4
+    stamps = [item["description"] for item in items[1:]]
+    return items, stamps[0] if stamps else ""
+
+
+def _unix_id_fields(data, start: int, end: int) -> tuple[list[dict], object]:
+    """0x7875 Info-ZIP Unix：版本 + UID/GID（1 B 长度 + 小端整数）。"""
+    if end - start < 3:
+        return [], ""
+    items = [_field(data, _M("版本"), start, 1, f"{data[start]}")]
+    cursor = start + 1
+    summary = ""
+    for key, label in (("uid", _M("UID")), ("gid", _M("GID"))):
+        if cursor + 1 > end:
+            break
+        size = data[cursor]
+        value_start = cursor + 1
+        value_end = min(value_start + size, end)
+        value = int.from_bytes(bytes(data[value_start:value_end]), "little")
+        items.append(_field(data, label, value_start, value_end - value_start, f"{value}"))
+        if key == "uid":
+            summary = f"UID {value}"
+        cursor = value_end
+    return items, summary
+
+
+def _unicode_path_fields(data, start: int, end: int) -> tuple[list[dict], object]:
+    """0x7075 Unicode 路径：版本 + 原名称 CRC + UTF-8 名称。"""
+    if end - start < 5:
+        return [], ""
+    name_start = start + 5
+    name = bytes(data[name_start:end]).decode("utf-8", "replace")
+    items = [
+        _field(data, _M("版本"), start, 1, f"{data[start]}"),
+        _field(
+            data, _M("名称 CRC"), start + 1, 4, f"0x{_read_u32(data, start + 1):08X}"
+        ),
+        _field(data, _M("UTF-8 名称"), name_start, end - name_start, f'"{name}"'),
+    ]
+    return items, f'"{name}"'
+
+
+_AES_STRENGTHS = {1: 128, 2: 192, 3: 256}
+
+
+def _aes_fields(data, start: int, end: int) -> tuple[list[dict], object]:
+    """0x9901 AES 加密头：版本 / 厂商 / 强度 / 实际压缩方法。"""
+    if end - start < 7:
+        return [], ""
+    version = _read_u16(data, start)
+    vendor = bytes(data[start + 2:start + 4]).decode("ascii", "replace")
+    strength = data[start + 4]
+    method = _read_u16(data, start + 5)
+    items = [
+        _field(data, _M("版本"), start, 2, f"{version}"),
+        _field(data, _M("厂商"), start + 2, 2, vendor),
+        _field(
+            data,
+            _M("强度"),
+            start + 4,
+            1,
+            _M("AES-{}", _AES_STRENGTHS.get(strength, strength)),
+        ),
+        _field(
+            data, _M("实际压缩方法"), start + 5, 2, _method_name(method)
+        ),
+    ]
+    return items, _M("AES-{}", _AES_STRENGTHS.get(strength, strength))
+
+
+_EXTRA_BUILDERS = {
+    0x5455: _extra_timestamp_fields,
+    0x7875: _unix_id_fields,
+    0x7075: _unicode_path_fields,
+    0x9901: _aes_fields,
+}
+
+_EXTRA_TAGS: dict[int, object] = {
+    0x0001: "Zip64",
+    0x5455: _M("扩展时间戳"),
+    0x7875: _M("Unix UID/GID"),
+    0x7075: _M("Unicode 路径"),
+    0x9901: _M("AES 加密头"),
+}
+
+
+def _extra_field_descriptors(data, start: int, end: int):
+    """枚举扩展字段：已知标签拆字段，未知标签保留字节节点。"""
+    pos = start
+    while pos + 4 <= end:
+        tag = _read_u16(data, pos)
+        length = _read_u16(data, pos + 2)
+        body = pos + 4
+        body_end = min(body + length, end)
+        label = _EXTRA_TAGS.get(tag, f"0x{tag:04X}")
+        builder = _EXTRA_BUILDERS.get(tag)
+        items, summary = builder(data, body, body_end) if builder else ([], None)
+        cut = body_end < body + length
+        if items:
+            yield {
+                "type": "extra",
+                "label": label,
+                "start": pos,
+                "end": body_end,
+                "description": _join(
+                    summary, _M("扩展字段被截断") if cut else ""
+                ),
+                "container": True,
+                "has_children": True,
+                "truncated": cut,
+                "child": ("fields", items),
+            }
+        else:
+            yield {
+                "type": "extra",
+                "label": label,
+                "start": pos,
+                "end": body_end,
+                "description": _M(
+                    "扩展字段 0x{:04X}（{:,} B）", tag, body_end - body
+                ),
+                "truncated": cut,
+                "value": ("hex", pos, body_end),
+            }
+        pos = body_end
+
+
+def _extra_fields_descriptor(data, start: int, end: int) -> dict | None:
+    """本地文件头里的扩展字段集合：没有字段时返回 None。"""
+    if end <= start or start + 4 > end:
+        return None
+    entries = list(_extra_field_descriptors(data, start, end))
+    if not entries:
+        return None
+    return {
+        "type": "extra",
+        "label": _M("扩展字段"),
+        "start": start,
+        "end": end,
+        "description": _M("{} 个字段", len(entries)),
+        "container": True,
+        "has_children": True,
+        "child": ("extra-fields", (start, end)),
+    }
+
+
+def _local_header_fields(data, info: dict, layout: dict):
+    """本地文件头字段：版本 / 标志 / 方法 / 时间 / 大小 / 名称与扩展字段。"""
+    local = info["local"]
+    name_start = local + 30
+    name_end = name_start + layout["name_len"]
+    name = bytes(data[name_start:min(name_end, len(data))]).decode("utf-8", "replace")
+    version = _read_u16(data, local + 4)
+    flags = _read_u16(data, local + 6)
+    method = _read_u16(data, local + 8)
+    yield _field(
+        data,
+        _M("版本需求"),
+        local + 4,
+        2,
+        f"{version} ({version // 10}.{version % 10})",
+    )
+    yield _field(data, _M("通用标志"), local + 6, 2, _flag_text(flags))
+    yield _field(data, _M("压缩方法"), local + 8, 2, _method_name(method))
+    yield _field(
+        data,
+        _M("修改时间"),
+        local + 10,
+        2,
+        _dos_time_text(_read_u16(data, local + 10)),
+    )
+    yield _field(
+        data,
+        _M("修改日期"),
+        local + 12,
+        2,
+        _dos_date_text(_read_u16(data, local + 12)),
+    )
+    yield _field(
+        data, _M("CRC-32"), local + 14, 4, f"0x{_read_u32(data, local + 14):08X}"
+    )
+    yield _field(
+        data, _M("压缩大小"), local + 18, 4, f"{_read_u32(data, local + 18):,} B"
+    )
+    yield _field(
+        data, _M("原始大小"), local + 22, 4, f"{_read_u32(data, local + 22):,} B"
+    )
+    yield _field(data, _M("名称长度"), local + 26, 2, f"{layout['name_len']}")
+    yield _field(data, _M("扩展长度"), local + 28, 2, f"{layout['extra_len']}")
+    yield _field(data, _M("文件名"), name_start, name_end - name_start, f'"{name}"')
+    extra = _extra_fields_descriptor(data, name_end, layout["header_end"])
+    if extra is not None:
+        yield extra
+
+
+def _eocd_fields(data, info: dict, size: int):
+    """EOCD 字段：磁盘号 / 条目数 / 目录区间 / 注释。"""
+    pos = info["pos"]
+    yield _field(data, _M("磁盘号"), pos + 4, 2, f"{_read_u16(data, pos + 4)}")
+    yield _field(
+        data,
+        _M("中央目录所在磁盘"),
+        pos + 6,
+        2,
+        f"{_read_u16(data, pos + 6)}",
+    )
+    yield _field(
+        data, _M("本盘条目数"), pos + 8, 2, f"{_read_u16(data, pos + 8)}"
+    )
+    yield _field(data, _M("总条目数"), pos + 10, 2, f"{_read_u16(data, pos + 10)}")
+    yield _field(
+        data, _M("目录大小"), pos + 12, 4, f"{_read_u32(data, pos + 12):,} B"
+    )
+    yield _field(
+        data, _M("目录偏移"), pos + 16, 4, f"{_read_u32(data, pos + 16):,}"
+    )
+    yield _field(
+        data, _M("注释长度"), pos + 20, 2, f"{_read_u16(data, pos + 20):,} B"
+    )
+    comment_start = pos + EOCD_MIN_SIZE
+    comment_end = min(comment_start + info["comment"], size)
+    if comment_end > comment_start:
+        comment = bytes(data[comment_start:comment_end]).decode("utf-8", "replace")
+        yield _field(
+            data, _M("注释"), comment_start, comment_end - comment_start,
+            f'"{comment}"',
+        )
+
+
+# ---------------------------------------------------------------------------
 # 条目数据与文本预览
 # ---------------------------------------------------------------------------
 
@@ -612,6 +948,9 @@ def _entry_children(ctx: dict, info: dict):
             layout["name_len"],
             layout["extra_len"],
         ),
+        "container": True,
+        "has_children": True,
+        "child": ("local-fields", (info, layout)),
         "value": ("hex", local, layout["header_end"]),
     }
 
@@ -727,6 +1066,9 @@ def eocd_descriptor(info: dict, size: int) -> dict:
             "Zip64" if info["zip64"] else "",
         ),
         "truncated": bool(info["truncated"]),
+        "container": True,
+        "has_children": True,
+        "child": ("eocd-fields", (info, size)),
         "value": ("hex", info["pos"], eocd_end),
     }
 
@@ -756,6 +1098,15 @@ def _children(ctx: dict, desc: dict | None):
         return _iter_entries(ctx, child[1])
     if kind == "entry":
         return _entry_children(ctx, child[1])
+    if kind == "local-fields":
+        info, layout = child[1]
+        return _local_header_fields(ctx["data"], info, layout)
+    if kind == "extra-fields":
+        return _extra_field_descriptors(ctx["data"], *child[1])
+    if kind == "fields":
+        return iter(child[1])
+    if kind == "eocd-fields":
+        return _eocd_fields(ctx["data"], *child[1])
     return iter(())
 
 

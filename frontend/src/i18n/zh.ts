@@ -101,6 +101,7 @@ export const zh = {
   "tree.type.record": "记录",
   "tree.type.folder": "目录",
   "tree.type.local-header": "本地文件头",
+  "tree.type.extra": "扩展字段",
   "tree.type.epub": "EPUB",
   "tree.type.container": "容器",
   "tree.type.rootfile": "OPF 引用",

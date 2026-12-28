@@ -341,6 +341,176 @@ class PngErrorTest(_TempCase):
             self.build_png(sample_png(), pointer="/1", want_value=True)
 
 
+class PngFieldChunkTest(_TempCase):
+    """辅助块的字段级解析：eXIf / tRNS / sBIT / bKGD / gAMA / cHRM / pHYs。"""
+
+    def tiff_bytes(self) -> bytes:
+        """最小 TIFF：II 头 + IFD0（Make=Canon）。"""
+        return (
+            b"II*\x00" + struct.pack("<I", 8)
+            + struct.pack("<H", 1)
+            + struct.pack("<HHI", 0x010F, 2, 6) + struct.pack("<I", 26)
+            + struct.pack("<I", 0)
+            + b"Canon\x00"
+        )
+
+    def test_exif_chunk_reuses_tiff(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(),
+            chunk(b"eXIf", self.tiff_bytes()),
+            idat(),
+            IEND,
+        ])
+        result = self.build_png(content)
+        exif = result.root.children[2]
+        self.assertEqual(exif.label, "eXIf")
+        self.assertIn("EXIF 元数据", exif.description)
+        self.assertTrue(exif.extra["tree_has_children"])
+
+        inner = self.build_png(content, pointer="/2").root
+        self.assertEqual(self.labels(inner.children), ["TIFF Header", "IFD0"])
+        entry = self.build_png(content, pointer="/2/1").root.children[0]
+        self.assertIn("Make", entry.description)
+        value = self.build_png(content, pointer="/2/1/0", want_value=True)
+        self.assertEqual(value.value, '"Canon"')
+
+    def test_exif_chunk_with_invalid_tiff(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(),
+            chunk(b"eXIf", b"XX*\x00" + b"\x00" * 8),
+            IEND,
+        ])
+        exif = self.build_png(content).root.children[2]
+        self.assertIn("TIFF 头无效", exif.description)
+        self.assertFalse(exif.extra["tree_has_children"])
+        self.assertTrue(exif.extra["tree_truncated"])
+
+    def test_trns_indexed_alpha(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(color=3),
+            chunk(b"PLTE", bytes([255, 0, 0, 0, 255, 0])),
+            chunk(b"tRNS", bytes([255, 128])),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(content).root.children)
+        base = labels.index("tRNS")
+        trns = self.build_png(content, pointer=f"/{base}").root
+        self.assertIn("2 项调色板 Alpha", trns.description)
+        self.assertEqual(self.labels(trns.children), ["Alpha 0", "Alpha 1"])
+        self.assertEqual(trns.children[0].description, "255 / 255 · #FF0000")
+        self.assertEqual(trns.children[1].description, "128 / 255 · #00FF00")
+
+    def test_trns_truecolor_color_key(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(color=2),
+            chunk(b"tRNS", struct.pack(">HHH", 0xFFFF, 0x8000, 0x0000)),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(content).root.children)
+        trns = self.build_png(content, pointer=f"/{labels.index('tRNS')}").root
+        self.assertIn("透明色 #FFFF80000000", trns.description)
+        self.assertEqual(
+            self.labels(trns.children), ["透明 红", "透明 绿", "透明 蓝"]
+        )
+        self.assertEqual(trns.children[1].description, "32768")
+
+    def test_sbit_fields(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(color=2),
+            chunk(b"sBIT", bytes([5, 6, 5])),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(content).root.children)
+        sbit = self.build_png(content, pointer=f"/{labels.index('sBIT')}").root
+        self.assertEqual(
+            self.labels(sbit.children), ["有效位 红", "有效位 绿", "有效位 蓝"]
+        )
+        self.assertEqual(sbit.children[0].description, "5 位 → 32 级")
+        self.assertEqual(sbit.children[0].offset, sbit.offset + 8)
+
+    def test_sbit_truncated_payload(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(color=2),
+            chunk(b"sBIT", bytes([5])),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(content).root.children)
+        sbit = self.build_png(content, pointer=f"/{labels.index('sBIT')}").root
+        self.assertEqual(self.labels(sbit.children), ["有效位 红"])
+        self.assertIn("sBIT 长度不足（1 B）", sbit.description)
+
+    def test_bkgd_indexed_and_truecolor(self):
+        indexed = b"".join([
+            png.SIGNATURE,
+            ihdr(color=3),
+            chunk(b"PLTE", bytes([255, 0, 0, 0, 255, 0])),
+            chunk(b"bKGD", bytes([1])),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(indexed).root.children)
+        node = self.build_png(indexed, pointer=f"/{labels.index('bKGD')}").root
+        self.assertEqual(self.labels(node.children), ["背景索引"])
+        self.assertIn("#00FF00", node.children[0].description)
+
+        truecolor = b"".join([
+            png.SIGNATURE,
+            ihdr(color=2),
+            chunk(b"bKGD", struct.pack(">HHH", 0xFFFF, 0xFFFF, 0xFFFF)),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(truecolor).root.children)
+        node = self.build_png(
+            truecolor, pointer=f"/{labels.index('bKGD')}"
+        ).root
+        self.assertEqual(
+            self.labels(node.children), ["背景 红", "背景 绿", "背景 蓝"]
+        )
+        self.assertIn("建议背景色 #FFFFFFFFFFFF", node.description)
+
+    def test_gamma_chrm_phys_fields(self):
+        content = b"".join([
+            png.SIGNATURE,
+            ihdr(),
+            chunk(b"gAMA", struct.pack(">I", 45455)),
+            chunk(
+                b"cHRM",
+                b"".join(
+                    struct.pack(">I", value)
+                    for value in (
+                        31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000
+                    )
+                ),
+            ),
+            chunk(b"pHYs", struct.pack(">IIB", 2835, 2835, 1)),
+            IEND,
+        ])
+        labels = self.labels(self.build_png(content).root.children)
+
+        gamma = self.build_png(
+            content, pointer=f"/{labels.index('gAMA')}"
+        ).root
+        self.assertEqual(self.labels(gamma.children), ["伽马值"])
+        self.assertEqual(gamma.children[0].description, "0.45455")
+
+        chrm = self.build_png(content, pointer=f"/{labels.index('cHRM')}").root
+        self.assertEqual(len(chrm.children), 8)
+        self.assertEqual(chrm.children[0].label, "白点 x")
+        self.assertEqual(chrm.children[0].description, "0.3127")
+
+        phys = self.build_png(content, pointer=f"/{labels.index('pHYs')}").root
+        self.assertEqual(
+            self.labels(phys.children), ["X 轴像素密度", "Y 轴像素密度", "单位"]
+        )
+        self.assertEqual(phys.children[0].description, "72.0 dpi")
+        self.assertEqual(phys.children[2].description, "像素/米")
+
+
 class GifStructureTest(_TempCase):
     """GIF：头部、逻辑屏幕、调色板、逐块图像与扩展。"""
 
@@ -374,6 +544,60 @@ class GifStructureTest(_TempCase):
         self.assertIn("4 种颜色", palette.description)
         entries = self.build_gif(content, pointer="/2").root.children
         self.assertEqual(self.labels(entries), ["颜色 0", "颜色 1", "颜色 2", "颜色 3"])
+
+    def test_logical_screen_fields(self):
+        content = gif_header() + gif_lsd(320, 200, gct=4) + gif_palette(4) + b"\x3b"
+        screen = self.build_gif(content, pointer="/1").root
+        self.assertEqual(
+            self.labels(screen.children),
+            [
+                "宽度",
+                "高度",
+                "全局调色板",
+                "色彩分辨率",
+                "排列顺序",
+                "调色板大小",
+                "背景色索引",
+                "像素纵横比",
+            ],
+        )
+        self.assertEqual(screen.children[0].description, "320 px")
+        self.assertEqual(screen.children[2].description, "有（4 色）")
+        self.assertEqual(screen.children[3].description, "1 位/通道")
+        self.assertEqual(screen.children[5].description, "4 色")
+        self.assertEqual(screen.children[7].description, "未指定")
+
+    def test_image_descriptor_fields(self):
+        content = gif_header() + gif_lsd() + gif_image() + b"\x3b"
+        image = self.build_gif(content, pointer="/2").root
+        labels = self.labels(image.children)
+        self.assertEqual(
+            labels[:7],
+            ["左边", "顶部", "宽度", "高度", "局部调色板", "隔行", "调色板大小"],
+        )
+        self.assertEqual(labels[-1], "Image Data")
+        self.assertEqual(image.children[2].description, "2 px")
+        self.assertEqual(image.children[4].description, "无")
+        self.assertEqual(image.children[5].description, "无")
+
+    def test_graphic_control_fields(self):
+        content = b"".join([
+            gif_header(),
+            gif_lsd(),
+            gif_gce(delay=50, transparent=1),
+            gif_image(),
+            b"\x3b",
+        ])
+        gce = self.build_gif(content, pointer="/2").root
+        self.assertEqual(
+            self.labels(gce.children),
+            ["处置方式", "用户输入", "透明色标志", "延迟", "透明色索引"],
+        )
+        self.assertEqual(gce.children[0].description, "恢复背景色")
+        self.assertEqual(gce.children[1].description, "无")
+        self.assertEqual(gce.children[2].description, "有")
+        self.assertEqual(gce.children[3].description, "0.50 秒")
+        self.assertEqual(gce.children[4].description, "1")
 
     def test_multi_frame_with_extensions(self):
         content = b"".join([
@@ -416,16 +640,19 @@ class GifStructureTest(_TempCase):
         self.assertIn("局部调色板", image2.description)
         children = self.build_gif(content, pointer="/7").root.children
         self.assertEqual(
-            self.labels(children), ["Local Color Table", "Image Data"]
+            self.labels(children)[-2:], ["Local Color Table", "Image Data"]
         )
-        self.assertIn("1 个子块", children[1].description)
+        self.assertIn("1 个子块", children[-1].description)
 
     def test_image_data_subblocks(self):
         content = sample_gif()
         image = self.build_gif(content, pointer="/2").root
-        self.assertEqual(self.labels(image.children), ["Image Data"])
+        labels = self.labels(image.children)
+        self.assertEqual(labels[-1], "Image Data")
 
-        data = self.build_gif(content, pointer="/2/0").root
+        data = self.build_gif(
+            content, pointer=f"/2/{labels.index('Image Data')}"
+        ).root
         self.assertIn("LZW 最小码长 2", data.description)
         sub_blocks = data.children
         self.assertEqual(self.labels(sub_blocks), ["子块 0"])
@@ -434,7 +661,7 @@ class GifStructureTest(_TempCase):
         self.assertIsInstance(sub_blocks[0].extra["tree_data"], dict)
 
         hexed = node_view.node_hex(
-            gif.build_result, self.write(content, "sample.gif"), "/2/0/0", 0, 256
+            gif.build_result, self.write(content, "sample.gif"), "/2/7/0", 0, 256
         )
         self.assertIn("44 01", hexed["dump"])
 
@@ -481,7 +708,11 @@ class GifErrorTest(_TempCase):
         self.assertTrue(image.extra["tree_truncated"])
         self.assertEqual(image.offset + image.length, len(content))
 
-        data = self.build_gif(content, pointer="/2/0").root
+        image = self.build_gif(content, pointer="/2").root
+        label_index = self.labels(image.children).index("Image Data")
+        data = self.build_gif(
+            content, pointer=f"/2/{label_index}"
+        ).root
         self.assertTrue(data.extra["tree_has_children"])
         self.assertTrue(
             all(c.offset + c.length <= len(content) for c in data.children)
@@ -592,7 +823,9 @@ class PngGifLargeFileTest(_TempCase):
             ["Header", "Logical Screen Descriptor", "Image 1", "Trailer"],
         )
 
-        data = gif.build_result(path, "/2", 0, 100, False).root.children[0]
+        image = gif.build_result(path, "/2", 0, 100, False).root
+        index = self.labels(image.children).index("Image Data")
+        data = gif.build_result(path, f"/2/{index}", 0, 100, False).root
         self.assertIn("20000 个子块", data.description)
 
 

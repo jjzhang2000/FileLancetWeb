@@ -469,6 +469,10 @@ JPEG（adapters/jpeg.py，与 JSON/XML/CSS 同一套 path/offset/limit/value 契
   2. 段层级：根 → 段（SOI/APPn/DQT/DHT/SOFn/SOS/COM/DRI/EOI）；
      SOS → Header（段头 payload）+ Data（熵编码数据）；
      DQT → 每张量化表（8-bit 表 65 字节、16-bit 表 129 字节，按真实精度切分）；
+     SOF0–SOF15 → 精度 / 高度 / 宽度 / 分量数，以及每个分量的 id、采样 H×V 与
+       量化表号（如「分量 1 · 采样 2×2 · 量化表 0」）；
+     DHT → 按真实符号表长度切分，每张表给出类别（DC/AC）、表号与码字总数；
+     APP0(JFIF) → 版本、密度单位、X/Y 密度（dpi 或 dpcm）与缩略图尺寸字段；
      APP1(EXIF) → TIFF Header / IFD0 / ExifIFD / GPS IFD / Interop IFD …；
   3. 熵编码数据扫描（SOS 到下一个非 RST/填充标记）受单子项预算约束：
      正常文件在该预算内算出长度，超大扫描段则长度未知（显示「—」并标 truncated）；
@@ -492,6 +496,16 @@ TIFF / IFD（adapters/tiff.py，被 APP1 复用，也独立服务 .tif/.tiff）:
      下钻；循环或重复指针产出 truncated 节点后停止，不会死循环；
   4. IFD 摘要给出尺寸、压缩方式与条带/瓦片数；条目描述带标签名、类型 × 个数、
      值预览（最多 8 个元素 / 200 字符），value=1 按完整值格式取回；
+  4.1 条目描述在「标签名 + 类型 × 个数 = 值预览」后追加取值含义（每个条目一个
+     字段区间，含义只写在 description，不改值本身）：
+     - 枚举标签用 exif_tags.TAG_MEANINGS 查表（Orientation=6 → 顺时针90°、
+       Compression=6 → JPEG、ResolutionUnit=2 → 英寸、Flash/MeteringMode 等）；
+     - GPS IFD：经纬度 RATIONAL×3 换算成「31°14'12.30" N」（含 0x0003/0x0004 的
+       N/S/E/W 参考），海拔带单位与 0x0005 参考，GPS 时间取 RATIONAL×3；
+       GPS 专用编号（5/9/10/12/14/16）在 Image/Exif IFD 不做枚举，避免误标；
+     - EXIF 日期串（0x0132 / 0x9003 / 0x9004）归一成 ``YYYY-MM-DD HH:MM:SS``；
+     - XP*（0x9C9B–0x9C9F）按 UTF-16LE 解码成标题 / 主题 / 作者 / 关键词 / 注释；
+     无法识别的取值保留原样，不猜测含义；
   5. 条带 StripOffsets/StripByteCounts、瓦片 TileOffsets/TileByteCounts 按配套
      字节数切成数据节点（Strip 0 / Tile 0 …），节点框按区间分页读 Hex；
      偏移数组很长时随条目子项按 offset/limit 分页；
@@ -506,8 +520,15 @@ PNG（adapters/png.py，与 JPEG 同一套 path/offset/limit/value 契约）:
   3. IHDR → 宽度/高度/位深/颜色类型/压缩/滤波/隔行 7 个字段；
      PLTE → 颜色项（#RRGGBB）；
      连续 IDAT 聚合成一个节点（块数与总字节数），展开后逐个列出，再展开到 Data/CRC；
+     eXIf 直接接 TIFF 适配器（tiff.context + iter_children）：展开后就是 TIFF Header /
+       IFD0 / Exif IFD / GPS IFD，条目与 JPEG APP1 同一套字段与取值含义；
+     tRNS / sBIT / bKGD 按 IHDR 的颜色类型拆字段：索引色 tRNS 逐项列出 Alpha
+       （并给出对应调色板色 #RRGGBB），灰度/真彩给出透明色（16 位样本），sBIT 给出
+       每通道有效位数与色阶数，bKGD 给出建议背景色（索引色顺带查 PLTE）；
+     gAMA / cHRM / pHYs 从一行摘要升级为字段节点（伽马值、白点与三原色 x/y、
+       X/Y 像素密度与 dpi 换算、密度单位）；
      tEXt/zTXt/iTXt 在描述里给出文本预览，value=1 按块内格式解压取全文；
-     tIME/gAMA/cHRM/iCCP/sRGB/pHYs 按名称与长度列出，其余块只给长度；
+     tIME/iCCP/sRGB 保留一行摘要加长度，其余块只给长度；
   4. CRC 只做可选校验：数据量超过 256KB 或探测预算耗尽时跳过，校验失败仅写入
      描述（「CRC 错误」），不拒绝解析；
   5. 容错：块头不足、块长超过文件末尾、CRC 缺失都照常产出节点并标 truncated，
@@ -520,6 +541,12 @@ GIF（adapters/gif.py）:
      逐块 Image（→ Local Color Table + Image Data）→ Trailer；
   3. Image Data 聚合子块：描述里给出 LZW 最小码长、子块数与总字节数，展开后逐个
      列出子块（长度字节 + 数据）；
+  3.1 三段定长结构的位域拆成字段子节点：
+     - 逻辑屏幕描述符：宽度、高度、全局调色板（有无 + 色数）、色彩分辨率、
+       排列顺序、调色板大小、背景色索引、像素纵横比（比例或「未指定」）；
+     - 图像描述符：左边、顶部、宽度、高度、局部调色板（有无 + 色数）、隔行、
+       调色板大小，之后才是 Local Color Table 与 Image Data；
+     - 图形控制扩展：处置方式、用户输入、透明色标志、延迟（0.01 秒）、透明色索引；
   4. 应用扩展解析标识与校验码（如 NETSCAPE2.0），并从 0x01 子块读出循环次数
      （0 显示「循环 无限」）；注释扩展给出文本预览，value=1 取完整注释；
   5. 容错：LSD/调色板/子块越过文件末尾、缺少结束符时标 truncated 并停止后续解析，
@@ -530,7 +557,8 @@ BMP（adapters/bmp.py，与 PNG/GIF 同一套 path/offset/limit/value 契约）:
      只产出 File Header 一个 truncated 节点；
   2. 层级：File Header（类型/大小/两个保留字段/像素数据偏移）→
      DIB Header（头长度与版本名、宽高、面数、位深、压缩方式、图像大小、
-     像素/米分辨率、调色板项数、重要颜色数；V4/V5 补色彩空间、Gamma、渲染意图、
+     像素/米分辨率、调色板项数、重要颜色数；V4/V5 补色彩空间、9 个 CIEXYZ 端点
+     （红/绿/蓝三原色 X/Y/Z，s15Fixed16）、Gamma、渲染意图、
      ICC 配置文件偏移）→ [Bit Masks]（BI_BITFIELDS / BI_ALPHABITFIELDS 及 V2/V3
      头内掩码，给出十六进制值 + 位移 + 位宽）→ [Color Table]（每项 3 或 4 字节，
      按 B、G、R 还原成 #RRGGBB）→ Pixel Data → [Trailing]；
@@ -539,6 +567,9 @@ BMP（adapters/bmp.py，与 PNG/GIF 同一套 path/offset/limit/value 契约）:
      BI_BITFIELDS / BI_JPEG / BI_PNG 等；BI_RGB 额外给出行对齐字节数
      （`((宽 × 位深 + 31) // 32) × 4`）与按宽高推算的总字节数，RLE 只给压缩后长度；
   4. 像素数据只给偏移与大小并打 `tree_data`，内容走节点框按需读 Hex；
+     BI_JPEG / BI_PNG 的像素区本身就是完整图片：先按压缩方式校验 SOI / PNG 签名，
+     通过才声明 `preview="image"` + `mime`（image/jpeg / image/png），签名不符时
+     仍只给 Hex 并在描述里说明，不按内容嗅探；
   5. 容错：DIB 头长度不合理（<12 或 >4096）、DIB 头超出文件末尾、调色板项数超出
      文件剩余空间、bfOffBits 越界、声明大小小于文件大小（多出来的字节归到
      Trailing）都照常产出节点并标 truncated，描述里给出可读原因，不抛 IndexError；
@@ -551,11 +582,16 @@ PSD / PSB（adapters/psd.py，PSB 只改长度字段宽度，不复制适配器�
      Color Mode Data（索引色时逐项给出 #RRGGBB，其余给数据节点）→
      Image Resources（逐块 `8BIM` + 2 字节资源 ID，按 ID 给中文说明，
      如 1005 分辨率信息、1018/1036 缩略图、1039/1041 ICC 配置文件、1060 XMP 等；
-     资源内容只给偏移与大小）→ Layer and Mask Information → Image Data；
+     已知资源按规范拆字段：1005 → 水平/垂直分辨率与单位，1009 → CMYK 背景色，
+     1016 → 版权标志，1019/1049 → 全局光角度，1057 → 版本号 / 合并标记 / 写入器 /
+     读取器；1015/1028/1036/1058 缩略图 → 28 字节头字段 + JPEG 数据节点
+     （校验 SOI 后声明 `preview="image"`），其余资源只给偏移与大小）→
+     Layer and Mask Information → Image Data；
   3. Layer and Mask Information → Layer Info（2 字节图层计数 + 逐图层记录）/
      Global Layer Mask / 附加信息块；图层记录展开出「边界 / 混合模式（含不透明度、
      剪贴标记）/ 各通道压缩方式与数据 / 附加信息（luni、lyid、lsct、TySh 等）」，
-     通道数据与附加信息块都只给区间；
+     通道数据与附加信息块都只给区间；附加信息块里 luni → UTF-16BE 图层名称、
+     lyid → 图层 ID、lsct → 分节类型（打开/闭合文件夹、分节边界），未知键保留字节；
   4. Image Data 按 2 字节压缩方式分流：原始 / ZIP 给一个数据节点，RLE 先给
      「行字节数表」（通道 × 行 × 2 字节，PSB 为 4 字节）再给「扫描行数据」；
   5. 容错：各段长度越界时区间夹到文件末尾并把后续段压到末尾、资源块与图层记录
@@ -643,7 +679,9 @@ ZIP（adapters/zip_tree.py，与其它惰性适配器同一套 path/offset/limit
   3. 层级：根 → Signature + 中央目录 + 中央目录结束记录；
      中央目录 → 逐条条目（名称、压缩方法、压缩/原始大小、CRC、本地头偏移、DOS 时间、
      目录标记、加密/Zip64 标记），一页默认 100 项，超出按 offset/limit 分页；
-     条目 → 本地文件头（hexdump）+ 数据区；文本内容（含解压后文本）不在树里内联展示，
+     条目 → 本地文件头（展开为版本需求 / 通用标志 / 压缩方法 / 修改时间 / 修改日期 /
+     CRC-32 / 压缩大小 / 原始大小 / 名称长度 / 扩展长度 / 文件名等字段 + 扩展字段
+     子节点）+ 数据区；文本内容（含解压后文本）不在树里内联展示，
      统一由节点框按需读取（预览 / 解压结构 / Hex），避免同一份数据渲染两次；
   4. Zip64：EOCD 的 16/32 位字段为全 1 时按定位记录 + Zip64 EOCD 读取真实值；
      条目大小/偏移为 0xFFFFFFFF 时读 0x0001 扩展字段，缺失则标「大小/偏移未知」；
@@ -653,7 +691,13 @@ ZIP（adapters/zip_tree.py，与其它惰性适配器同一套 path/offset/limit
      越界、本地头签名不符都产出 truncated 节点或可读说明，不抛原生异常；加密条目只
      列结构不给文本；存储条目（方法 0，≤4 KB）在探测预算内校验 CRC，deflate 条目在
      解压预览时校验，不符只写进描述不拒绝解析；
-  7. 空压缩包（只有 EOCD）是合法结构：签名 + 0 个条目的中央目录 + 结束记录。
+  7. 空压缩包（只有 EOCD）是合法结构：签名 + 0 个条目的中央目录 + 结束记录；
+  8. 字段级解析：本地头按 30 字节定长头拆字段并把通用标志位译成人话（加密 /
+     数据描述符 / UTF-8 文件名）；扩展字段按标签解析——0x5455 扩展时间戳
+     （Unix 时间转 UTC 文本）、0x7875 Unix UID/GID、0x7075 Unicode 路径、
+     0x9901 AES 头（强度 → AES-128/192/256、真实压缩方法），Zip64(0x0001) 与
+     未知标签保留字节节点；EOCD 拆成磁盘号 / 本盘条目数 / 总条目数 / 目录大小 /
+     目录偏移 / 注释长度 / 注释字段（注释按 UTF-8 解码，解码失败用替换字符）。
 ```
 
 ### 3.11 EPUB 惰性结构（容器层复用 ZIP，叠加书籍语义）
@@ -896,7 +940,10 @@ PDF（adapters/pdf.py，与 EPUB/ZIP 共用 path/offset/limit/value 契约与 80
   3. 根层固定顺序：Signature / 交叉引用表 / Trailer / 对象 / 对象流 / 页面树 /
      加密 / 文件尾，每层只返回直接子项，一页默认 100 项，超出按 offset/limit 分页；
   4. 对象：按对象号排序，值是字典就展开为字段（间接引用可继续跳到被引用对象）、
-     数组就逐项展开；流对象额外给「流数据」数据节点，只保留文件偏移与大小，
+     数组就逐项展开；图像 XObject（/Subtype /Image）的关键项在值后补含义——
+     /Width、/Height 带 px，/BitsPerComponent 带「位」，/ColorSpace 译成
+     RGB 三通道 / 灰度 / CMYK 四通道 / 索引色，/Decode 全反相时标「反相（1 → 0）」，
+     /Interpolate true 标「启用插值」，值本身保持原样；流对象额外给「流数据」数据节点，只保留文件偏移与大小，
      打 tree_data（`{name, encrypted, pdf_stream:{start,end,filters,decode,mime,declared}}`），
      内容由节点框按需读取（预览 / 解压结构 / Hex），树里不内联 hexdump 也不整段解压；
      流名按 /Subtype、/Type 与过滤器推断（image.jpg / metadata.xml / objstm.bin /
@@ -906,7 +953,13 @@ PDF（adapters/pdf.py，与 EPUB/ZIP 共用 path/offset/limit/value 契约与 80
      （按对象流缓存解压结果，单次请求内只解一次）；
   6. 页面树：/Root → /Pages → /Kids 递归（深度 ≤32、页数 ≤5000、单层 ≤2000），
      页面继承父节点的 MediaBox 并给出 pt 尺寸；页数优先取 /Pages /Count，缺失时才
-     遍历（受页数上限约束）；
+     遍历（受页数上限约束）；页面描述里带 /Rotate 角度，90°/270° 时同时给出
+     「旋转后 宽 × 高 pt」；
+  6.1 Trailer 的 /Info 字段不再只是一条引用：展开后按本地化字段名列出 Title / Author /
+     Subject / Keywords / Creator / Producer / CreationDate / ModDate（值按 PDF
+     文本串解码，UTF-16BE/LE、UTF-8、Latin-1 依次尝试），日期串
+     ``D:YYYYMMDDHHmmSS+08'00'`` 归一成 ``YYYY-MM-DD HH:MM:SS +08:00``
+     （Z 结尾标 UTC，缺段按实际存在部分输出），字段名不认识时保留原键；
   7. 体积与预算：字典 ≤200 字段、数组 ≤500 项、xref ≤2 万条、扫描 ≤1.2 秒、
      对象流解压 ≤2 MB、流解码输入 ≤8 MB；首屏只解析根层（页数取 /Count），
      不遍历全部对象，大文件（5000+ 对象）首屏仍在秒级内；
@@ -967,8 +1020,18 @@ CDR（adapters/cdr.py，与其它惰性适配器同一套 path/offset/limit/valu
   2. 层级：根 → File Header（签名 / 声明长度 / 表单类型与版本）+ 顶层记录；
      LIST → 列表类型说明 + 内部记录（惰性展开，单层 ≤ 2000 条、深度 ≤ 24）；
      版本块 vrsn（2 字节，主版本 × 100 + 次版本）与 fver（16 字节，第 14/15 字节）；
-  3. 其余记录（doc / page / obj / bmp / fill / outl / font / stlt …）给中文含义，
+  3. 其余记录（doc / page / obj / bmp / fill / outl / stlt …）给中文含义，
      作为数据节点只保留偏移与大小，内容由节点框按需读 Hex；
+  3.1 按 libcdr CDRParser 核实后可确定布局的记录拆成字段：
+     - ppdt 是「封套点」而不是页面尺寸：u16 点数 + 4 字节保留 + 每点两个坐标
+       （v<600 为 s16 ÷1000，v≥600 为 s32 ÷254000，单位英寸）+ 每点 u32 结点；
+       字段给「点 i X / 点 i Y / 结点 i」（各前 8 个），描述里写明精度与截断；
+     - font（字体定义）：u16 字体 ID；v≥500 再读 u16 字符集编码并跳过 14 字节；
+       名称在 v≥1200 按 UTF-16LE、之前按单字节读到 0 为止，字段为
+       「字体 ID / 字符集编码 / 名称」；
+     - txsm（文本内容）的帧结构随版本变化（libcdr 分 5 / 6 / 16 三套解析），
+       不做猜测，保留 Hex 并在描述里说明未解析的原因；
+     其余记录（含 ppdt 的数据不足、font 的名称截断）退回只给偏移与大小的字节节点；
   4. cmpr 压缩列表（以 libcdr CDRParser 的实现为准，CDR 5–15 同一套结构，不按
      版本分叉；旧版本样本里通常不出现该列表）：
      - 列表内容依次是 4 字节压缩长度、12 字节保留、CPng 四字符、u16 1、u16 4；
@@ -1061,6 +1124,34 @@ CRW 记录字段级解析（参照 ExifTool CanonRaw / Canon 标签定义）:
   - 候选统一经 `lazy_common.jpeg_bytes` 校验 SOI/EOI 与 SOF0/1/2 帧标记，按最后
     一个 EOI 截掉尾部填充；找不到可用 JPEG 返回可读 400，不输出断链图；
   - 普通图片（JPEG/PNG/GIF/BMP…）仍按原始字节流下发，行为不变。
+```
+
+---
+
+### 3.18 AI（Illustrator）惰性结构（PostScript 版 / PDF 兼容版）
+
+```
+AI（adapters/ai.py，与其它惰性适配器同一套 path/offset/limit/value 契约）:
+  1. 识别：文件头前 1024 字节以 %PDF 开头 → PDF 兼容版（结构复用 pdf 适配器）；
+     否则以 %!PS / %! 开头 → PostScript 版；两者都不是抛 LazyStructureError；
+  2. PDF 兼容版根层：Signature（注明是 AI）/ 文档信息（/Info，字段名与日期串与
+     PDF 适配器一致本地化）/ AI 私有数据（定位 /AIPrivateData 标记，PGF 内容不解码）/
+     PDF 适配器根层（交叉引用表 / Trailer / 对象 / 页面树 …）；
+  3. PostScript 版根层：文件头 / DSC 注释 / 页面标记 / PostScript 数据 / 文件尾；
+     DSC 注释最多 200 条、正文只扫描前 4 MB，超出在描述里标注；
+  4. DSC 头注释的值拆字段（统一走 lazy_common.field_descriptor，字段字节区间按值
+     在原始行里的实际偏移计算，Hex 与文本对得上）：
+     - %%BoundingBox / %%HiResBoundingBox / %%PageBoundingBox / %%DocumentBoundingBox →
+       左 / 下 / 右 / 上 4 个字段，描述里补「宽 × 高 pt」；
+     - %%CreationDate → 创建日期字段，并把「Fri Dec 19 10:30:00 2025」归一成
+       YYYY-MM-DD HH:MM:SS；
+     - %%DocumentProcSets → ProcSet 1..n（成对读「名称 版本」）；
+     - %%DocumentFonts / %%DocumentNeededFonts / %%DocumentSuppliedFonts /
+       %%DocumentNeededResources / %%DocumentSuppliedResources → 字体 1..n
+       （按逗号或空白分隔）；
+     - 其余 `%%Key: value` 给单个「值」字段；值为 (atend)/(null) 或没有冒号时保持
+       叶子，不做猜测；
+  5. 明确不做：PostScript 解释、AI 私有（PGF）数据解码。
 ```
 
 ---

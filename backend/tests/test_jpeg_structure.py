@@ -134,12 +134,68 @@ class JpegSegmentTest(_TempCase):
         self.assertTrue(node.extra["tree_has_children"])
 
     def test_expand_segment_children(self):
-        result = self.build(sample_jpeg(), pointer="/1")
+        # APP15 没有专属字段解析：展开后是原始 Data 字节节点
+        content = b"\xff\xd8" + seg(0xEF, b"abcd") + b"\xff\xd9"
+        result = self.build(content, pointer="/1")
         data = result.root.children[0]
         self.assertEqual(data.label, "Data")
         self.assertEqual(data.offset, 6)
-        self.assertEqual(data.length, 14)
+        self.assertEqual(data.length, 4)
         self.assertEqual(data.extra["tree_path"], "/1/0")
+
+    def test_jfif_fields(self):
+        result = self.build(sample_jpeg(), pointer="/1")
+        self.assertEqual(
+            self.labels(result.root.children),
+            ["JFIF 版本", "密度单位", "X 密度", "Y 密度", "缩略图尺寸"],
+        )
+        self.assertEqual(result.root.children[0].description, "1.02")
+        self.assertEqual(result.root.children[1].description, "无单位（仅纵横比）")
+        self.assertEqual(result.root.children[3].description, "1")
+        self.assertIn("JFIF v1.02", result.root.description)
+        self.assertIn("1 × 1", result.root.description)
+
+    def test_sof_frame_fields(self):
+        result = self.build(sample_jpeg(), pointer="/4")
+        self.assertEqual(
+            self.labels(result.root.children),
+            ["精度", "高度", "宽度", "分量数", "分量 1"],
+        )
+        self.assertEqual(result.root.children[0].description, "8 位")
+        self.assertEqual(result.root.children[1].description, "16 px")
+        self.assertEqual(result.root.children[3].description, "1")
+        self.assertIn("采样 1×1", result.root.children[4].description)
+        self.assertIn("16 × 16 px", result.root.description)
+
+    def test_dht_tables_and_fields(self):
+        # 1 张 DC 表：类别 0 / 编号 0 / 2 个码字
+        counts = bytes([2] + [0] * 15)
+        table = b"\x00" + counts + b"\x01\x02"
+        content = b"\xff\xd8" + seg(0xC4, table) + b"\xff\xd9"
+        result = self.build(content)
+        self.assertIn("1 张霍夫曼表", result.root.children[1].description)
+        tables = self.build(content, pointer="/1").root.children
+        self.assertEqual(self.labels(tables), ["表 0"])
+        self.assertIn("DC 表", tables[0].description)
+        self.assertIn("2", tables[0].description)
+        fields = self.build(content, pointer="/1/0").root.children
+        self.assertEqual(self.labels(fields), ["表类别", "表编号", "码字总数"])
+        self.assertEqual(fields[0].description, "DC 表")
+        self.assertEqual(fields[2].description, "2")
+
+    def test_dht_truncated_table_is_marked(self):
+        # 只有 2 字节、不足一张表（17 B）：退回原始 Data 字节节点
+        content = b"\xff\xd8" + seg(0xC4, b"\x10\x01") + b"\xff\xd9"
+        result = self.build(content)
+        self.assertEqual(result.root.children[1].label, "DHT")
+        children = self.build(content, pointer="/1").root.children
+        self.assertEqual(self.labels(children), ["Data"])
+
+    def test_sof_truncated_header(self):
+        content = b"\xff\xd8" + seg(0xC0, b"\x08\x00") + b"\xff\xd9"
+        result = self.build(content)
+        self.assertIn("帧头长度不足", result.root.children[1].description)
+        self.assertTrue(result.root.children[1].extra["tree_truncated"])
 
     def test_sos_children_ranges(self):
         content = sample_jpeg()

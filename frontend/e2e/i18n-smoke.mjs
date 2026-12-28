@@ -66,8 +66,9 @@ function buildPng() {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     pngChunk('IHDR', ihdr),
-    // gAMA 没有专属字段节点，展开后正好是「Data + CRC」两个数据节点，用于节点框冒烟
-    pngChunk('gAMA', Buffer.from([0x00, 0x00, 0xb1, 0x8f])),
+    // tIME 仍是一行摘要 + Data/CRC 两个数据子节点，用于节点框冒烟
+    // （gAMA 已升级为字段节点，不再有 Data 子项）
+    pngChunk('tIME', Buffer.from([0x07, 0xe8, 1, 2, 3, 4, 5])),
     pngChunk('IDAT', zlib.deflateSync(Buffer.from([0, 255, 255, 255]))),
     pngChunk('IEND', Buffer.alloc(0)),
   ])
@@ -140,8 +141,8 @@ try {
   await ihdrRow.waitFor({ timeout: 30000 })
   check(true, '结构树里能找到 IHDR 行')
 
-  // ---------------- 节点框：展开 gAMA（点行即展开），点它下面的 Data 行 ----------------
-  await page.getByTitle('gAMA', { exact: true }).first().click()
+  // ---------------- 节点框：展开 tIME（点行即展开），点它下面的 Data 行 ----------------
+  await page.getByTitle('tIME', { exact: true }).first().click()
   const dataRow = page.getByTitle('Data', { exact: true }).first()
   await dataRow.waitFor({ timeout: 30000 })
   await dataRow.click()

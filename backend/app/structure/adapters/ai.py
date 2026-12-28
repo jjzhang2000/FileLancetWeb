@@ -28,6 +28,7 @@ PDF 对象里；更早的版本（或关闭 PDF 兼容时）直接是 PostScript
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app import i18n
@@ -117,6 +118,19 @@ _M = i18n.Catalog({
         "DSC comments and PostScript data expand on demand"
     ),
     "文件为空，无法解析 AI 结构": "File is empty; AI structure cannot be parsed",
+    # DSC 值拆字段
+    "左": "Left",
+    "下": "Bottom",
+    "右": "Right",
+    "上": "Top",
+    "值": "Value",
+    "创建日期": "Creation date",
+    "时间": "Time",
+    "字体": "Font",
+    "字体 {}": "Font {}",
+    "ProcSet {}": "ProcSet {}",
+    "{} × {} pt": "{} × {} pt",
+    "{} 项": "{} items",
 })
 
 AI_REFERENCES = (
@@ -147,9 +161,6 @@ PAGE_SCAN_BYTES = 4 * 1024 * 1024
 MAX_PS_PAGES = 500
 # 文件尾扫描窗口
 EOF_WINDOW = 2048
-
-# 文档信息字典的字段上限
-MAX_INFO_FIELDS = 40
 
 
 class AiStructureError(LazyStructureError):
@@ -261,7 +272,7 @@ def _info_descriptor(ctx: dict) -> dict:
             _M("文档信息"),
             _M("trailer 没有 /Info，无法读取标题与生成程序"),
         )
-    fields = pdf._dict_descriptors(doc, info, MAX_INFO_FIELDS)
+    fields = pdf._info_items(doc, info)
     creator = _info_text(doc.value(info.get("Creator")))
     producer = _info_text(doc.value(info.get("Producer")))
     illustrator = "Illustrator" in creator or "Illustrator" in producer
@@ -353,8 +364,151 @@ def _dsc_lines(ctx: dict) -> tuple[list[tuple[int, int, str]], bool]:
     return result
 
 
-def _dsc_comment_descriptor(offset: int, length: int, text: str) -> dict:
-    """一条 DSC 注释：标签取冒号前的关键字，值取整行（截断到 200 字符）。"""
+# ---------------------------------------------------------------------------
+# DSC 头注释的值拆字段
+# ---------------------------------------------------------------------------
+
+# BoundingBox 系列：4 个数值（HiRes 版本是浮点数）
+_BBOX_KEYS = frozenset({
+    "BoundingBox",
+    "HiResBoundingBox",
+    "PageBoundingBox",
+    "HiResPageBoundingBox",
+    "DocumentBoundingBox",
+    "EPSBoundingBox",
+})
+
+# 字体清单：逗号或空白分隔的 PostScript 字体名
+_FONT_KEYS = frozenset({
+    "DocumentFonts",
+    "DocumentNeededFonts",
+    "DocumentSuppliedFonts",
+    "DocumentNeededResources",
+    "DocumentSuppliedResources",
+})
+
+# ProcSet 清单：形如 Adobe_level2_AI5 1.0 的成对项
+_PROCSET_KEYS = frozenset({"DocumentProcSets"})
+
+_PS_MONTHS = {
+    "Jan": "01", "Feb": "02", "Mar": "03", "Apr": "04",
+    "May": "05", "Jun": "06", "Jul": "07", "Aug": "08",
+    "Sep": "09", "Oct": "10", "Nov": "11", "Dec": "12",
+}
+
+# DSC 日期：Fri Dec 19 10:30:00 2025
+_PS_DATE_RE = re.compile(
+    r"^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+"
+    r"(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$"
+)
+
+
+def _ps_date(text: str) -> str:
+    """DSC 的 CreationDate → ``YYYY-MM-DD HH:MM:SS``；无法识别返回空串。"""
+    match = _PS_DATE_RE.match(text.strip())
+    if match is None:
+        return ""
+    month, day, hour, minute, second, year = match.groups()
+    month_text = _PS_MONTHS.get(month.capitalize())
+    if month_text is None:
+        return ""
+    return f"{year}-{month_text}-{int(day):02d} {hour}:{minute}:{second}"
+
+
+def _value_fields(data, offset: int, text: str) -> tuple[list[dict], object]:
+    """把一条 DSC 注释的值拆成字段：返回 (字段, 附加说明)。
+
+    位置按值在原始行里的实际偏移计算，字段的 Hex 区间与文本一一对应；
+    无法识别的关键字只给一个「值」字段，不做猜测。
+    """
+    colon = text.find(":")
+    if colon < 0:
+        return [], ""
+    raw = text[colon + 1:]
+    value = raw.strip()
+    if not value or value in ("(atend)", "(null)"):
+        return [], ""
+    value_start = offset + colon + 1 + (len(raw) - len(raw.lstrip()))
+    key = text[:colon].strip().lstrip("%")
+    items: list[dict] = []
+    note: object = ""
+
+    if key in _BBOX_KEYS:
+        parts = value.split()
+        labels = (_M("左"), _M("下"), _M("右"), _M("上"))
+        if len(parts) == 4 and all(_is_number(part) for part in parts):
+            cursor = value_start
+            for label_, token in zip(labels, parts):
+                position = text.find(token, cursor - offset)
+                if position < 0:
+                    position = cursor - offset
+                items.append(
+                    lazy_common.field_descriptor(
+                        data, label_, offset + position, len(token), token
+                    )
+                )
+                cursor = offset + position + len(token)
+            try:
+                width = float(parts[2]) - float(parts[0])
+                height = float(parts[3]) - float(parts[1])
+                note = _M("{} × {} pt", f"{width:g}", f"{height:g}")
+            except ValueError:
+                note = ""
+        return items, note
+
+    if key == "CreationDate":
+        stamp = _ps_date(value)
+        items = [
+            lazy_common.field_descriptor(
+                data, _M("创建日期"), value_start, len(value), value
+            )
+        ]
+        if stamp:
+            note = i18n.join(" ", _M("时间"), stamp)
+        return items, note
+
+    if key in _FONT_KEYS or key in _PROCSET_KEYS:
+        tokens = value.replace(",", " ").split()
+        if key in _PROCSET_KEYS:
+            pairs = (
+                [f"{tokens[i]} {tokens[i + 1]}" for i in range(0, len(tokens) - 1, 2)]
+                if len(tokens) % 2 == 0
+                else tokens
+            )
+            labels = [_M("ProcSet {}", index + 1) for index in range(len(pairs))]
+        else:
+            pairs = tokens
+            labels = [_M("字体 {}", index + 1) for index in range(len(pairs))]
+        cursor = value_start - offset
+        for label_, token in zip(labels, pairs):
+            position = text.find(token, cursor)
+            if position < 0:
+                position = cursor
+            items.append(
+                lazy_common.field_descriptor(
+                    data, label_, offset + position, len(token), token
+                )
+            )
+            cursor = position + len(token)
+        return items, _M("{} 项", len(items))
+
+    return [
+        lazy_common.field_descriptor(
+            data, _M("值"), value_start, len(value), value
+        )
+    ], ""
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _dsc_comment_descriptor(data, offset: int, length: int, text: str) -> dict:
+    """一条 DSC 注释：标签取冒号前的关键字，值拆成可展开字段。"""
     key = text.partition(":")[0]
     name = key.strip().lstrip("%")
     if text.startswith("%!"):
@@ -366,20 +520,29 @@ def _dsc_comment_descriptor(offset: int, length: int, text: str) -> dict:
     description = " ".join(text.split())
     if len(description) > 200:
         description = description[:200] + "…"
-    return {
+    node = {
         "type": "dsc-comment",
         "label": label,
         "start": offset,
         "end": offset + length,
         "description": description,
     }
+    if text.startswith("%!"):
+        return node
+    fields, note = _value_fields(data, offset, text)
+    if fields:
+        node["description"] = _join(description, note)
+        node["container"] = True
+        node["has_children"] = True
+        node["child"] = ("fields", fields)
+    return node
 
 
 def _dsc_descriptor(ctx: dict) -> dict:
     lines, cut = _dsc_lines(ctx)
     if not lines:
         return _leaf("dsc", _M("DSC 注释"), _M("没有可读的 DSC 头注释"))
-    items = [_dsc_comment_descriptor(*line) for line in lines]
+    items = [_dsc_comment_descriptor(ctx["data"], *line) for line in lines]
     start = lines[0][0]
     last_offset, last_length, _text = lines[-1]
     description = _M(
@@ -545,6 +708,8 @@ def _children(ctx: dict, desc: dict | None):
         return pdf._children(ctx["pdf"], desc)
     kind = child[0]
     if kind == "list":
+        return iter(child[1])
+    if kind == "fields":
         return iter(child[1])
     if kind == "ps-pages":
         hits, _clipped = _page_hits(ctx)

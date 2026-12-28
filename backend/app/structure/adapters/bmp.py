@@ -99,6 +99,17 @@ _M = i18n.Catalog({
     "Gamma 红": "Gamma red",
     "Gamma 绿": "Gamma green",
     "Gamma 蓝": "Gamma blue",
+    "红端点 X": "Red endpoint X",
+    "红端点 Y": "Red endpoint Y",
+    "红端点 Z": "Red endpoint Z",
+    "绿端点 X": "Green endpoint X",
+    "绿端点 Y": "Green endpoint Y",
+    "绿端点 Z": "Green endpoint Z",
+    "蓝端点 X": "Blue endpoint X",
+    "蓝端点 Y": "Blue endpoint Y",
+    "蓝端点 Z": "Blue endpoint Z",
+    "内嵌 JPEG（可在节点框预览）": "Embedded JPEG (preview in the node panel)",
+    "内嵌 PNG（可在节点框预览）": "Embedded PNG (preview in the node panel)",
     "渲染意图": "Rendering intent",
     "ICC 配置文件": "ICC profile",
     "{} px · 自上而下": "{} px · top-down",
@@ -203,6 +214,19 @@ _COLOR_SPACES: dict[int, object] = {
 
 # DIB 头长度的合理上限：超过即视为非法，不再按字段解析
 _MAX_DIB_SIZE = 4096
+
+# V4/V5 的 CIEXYZ 端点字段（相对 DIB 头起点的偏移，每项 s15Fixed16）
+_CIEXYZ_FIELDS: tuple[tuple[object, int], ...] = (
+    (_M("红端点 X"), 60),
+    (_M("红端点 Y"), 64),
+    (_M("红端点 Z"), 68),
+    (_M("绿端点 X"), 72),
+    (_M("绿端点 Y"), 76),
+    (_M("绿端点 Z"), 80),
+    (_M("蓝端点 X"), 84),
+    (_M("蓝端点 Y"), 88),
+    (_M("蓝端点 Z"), 92),
+)
 
 
 class BmpStructureError(LazyStructureError):
@@ -439,6 +463,12 @@ def _layout(ctx: dict) -> dict:
                 _COLOR_SPACES.get(space, f"0x{space:08X}"),
             )
         )
+    if dib_size >= 108 and avail >= 96:
+        # V4/V5 的 CIEXYZ 端点：3×CIEXYZ，每项 3×s15Fixed16（+60..+96）
+        for label, delta in _CIEXYZ_FIELDS:
+            pos = dib_pos + delta
+            value = _read_i32(data, pos) / 65536
+            dib_fields.append(_field(data, label, pos, 4, f"{value:.5f}"))
     if dib_size >= 108 and avail >= 108:
         for label, pos in (
             (_M("Gamma 红"), dib_pos + 96),
@@ -657,7 +687,20 @@ def _palette_descriptor(lay: dict) -> dict:
     }
 
 
-def _pixel_descriptor(lay: dict) -> dict:
+def _embedded_preview(data, pixel: dict) -> tuple[str, str]:
+    """BI_JPEG / BI_PNG：像素区本身就是完整图片时声明预览类型。"""
+    start, end = pixel["start"], pixel["end"]
+    compression = pixel["compression"]
+    if compression == 4:
+        if lazy_common.jpeg_bytes(data, start, end) is not None:
+            return "image", "image/jpeg"
+    elif compression == 5:
+        if bytes(data[start:start + 8]) == b"\x89PNG\r\n\x1a\n":
+            return "image", "image/png"
+    return "", ""
+
+
+def _pixel_descriptor(data, lay: dict) -> dict:
     pixel = lay["pixel"]
     length = max(0, pixel["end"] - pixel["start"])
     parts: list[object] = [
@@ -676,9 +719,22 @@ def _pixel_descriptor(lay: dict) -> dict:
         parts.append(_M("像素数据缺失（已截断）"))
     if pixel.get("note"):
         parts.append(pixel["note"])
+    preview, mime = _embedded_preview(data, pixel)
+    if preview == "image":
+        parts.append(
+            _M("内嵌 JPEG（可在节点框预览）")
+            if mime == "image/jpeg"
+            else _M("内嵌 PNG（可在节点框预览）")
+        )
     desc = i18n.join(" · ", *[part for part in parts if part])
     node = lazy_common.data_descriptor(
-        "Pixel Data", pixel["start"], pixel["end"], desc, "pixel-data"
+        "Pixel Data",
+        pixel["start"],
+        pixel["end"],
+        desc,
+        "pixel-data",
+        preview=preview,
+        mime=mime,
     )
     if not length or pixel.get("note"):
         node["truncated"] = True
@@ -705,7 +761,7 @@ def _iter_sections(ctx: dict):
     if lay["palette"] is not None:
         yield _palette_descriptor(lay)
     if lay["pixel"] is not None:
-        yield _pixel_descriptor(lay)
+        yield _pixel_descriptor(data, lay)
     if lay["trailing"] is not None:
         yield _trailing_descriptor(lay)
 

@@ -52,6 +52,31 @@ _M = i18n.Catalog({
     "{} 量化表": "{} quantization table",
     "表 {}": "Table {}",
     "霍夫曼表": "Huffman table",
+    "{} 张霍夫曼表": "Huffman tables: {}",
+    "DC 表": "DC table",
+    "AC 表": "AC table",
+    "表类别 {}": "Table class {}",
+    "表类别": "Table class",
+    "表编号": "Table ID",
+    "码字总数": "Symbol count",
+    "精度": "Precision",
+    "高度": "Height",
+    "宽度": "Width",
+    "分量数": "Components",
+    "{} 个分量": "{} components",
+    "{} 位": "{} bit",
+    "分量 {}": "Component {}",
+    "采样 {}×{} · 量化表 {}": "sampling {}×{} · quant table {}",
+    "JFIF 版本": "JFIF version",
+    "密度单位": "Density unit",
+    "无单位（仅纵横比）": "No unit (aspect ratio only)",
+    "X 密度": "X density",
+    "Y 密度": "Y density",
+    "缩略图尺寸": "Thumbnail size",
+    "{} × {} px": "{} × {} px",
+    "{} × {} dpi": "{} × {} dpi",
+    "{} × {} dpcm": "{} × {} dpcm",
+    "帧头长度不足，无法解析": "Frame header is too short to parse",
     "注释: {}": "Comment: {}",
     "注释": "Comment",
     "重启间隔 {} MCU": "Restart interval {} MCU",
@@ -336,14 +361,11 @@ def _segment_descriptor(
             and payload_len >= 8
             and data[payload_start:payload_start + 5] == b"JFIF\x00"
         ):
-            ver_major = data[payload_start + 5]
-            ver_minor = data[payload_start + 6]
-            unit = data[payload_start + 7]
-            desc = f"JFIF v{ver_major}.{ver_minor}"
-            if unit == 1:
-                desc += " (dpi)"
-            elif unit == 2:
-                desc += " (dpcm)"
+            fields, summary = _jfif_fields(data, payload_start, payload_len)
+            desc = summary or _M("JFIF 格式标识")
+            if fields:
+                child = ("fields", fields)
+                has_children = True
         elif marker == 0xE1 and payload_len >= 6:
             ident = data[payload_start:payload_start + 6]
             if ident == b"Exif\x00\x00":
@@ -368,6 +390,16 @@ def _segment_descriptor(
         if child is None and payload_len > 0:
             child = ("raw", payload_start, payload_end)
             has_children = True
+    elif marker in _FRAME_MARKERS:  # SOF0/1/2/…：帧头字段
+        fields, summary = _sof_fields(data, payload_start, payload_len)
+        desc = summary
+        cut = cut or payload_len < 6
+        if fields:
+            child = ("fields", fields)
+            has_children = True
+        elif payload_len > 0:
+            child = ("raw", payload_start, payload_end)
+            has_children = True
     elif marker == 0xDB:  # DQT
         tables = _dqt_tables(data, payload_start, payload_len)
         desc = _M("{} 张量化表", len(tables)) if tables else _M("量化表")
@@ -375,8 +407,12 @@ def _segment_descriptor(
             child = ("tables", tables)
             has_children = True
     elif marker == 0xC4:  # DHT
-        desc = _M("霍夫曼表")
-        if payload_len > 0:
+        tables = _dht_tables(data, payload_start, payload_len)
+        desc = _M("{} 张霍夫曼表", len(tables)) if tables else _M("霍夫曼表")
+        if tables:
+            child = ("dhtables", tables)
+            has_children = True
+        elif payload_len > 0:
             child = ("raw", payload_start, payload_end)
             has_children = True
     elif marker == 0xFE:  # COM
@@ -439,6 +475,184 @@ def _dqt_tables(data, start: int, length: int) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# 帧头（SOFn）/ 霍夫曼表（DHT）/ JFIF 的字段级解析
+# ---------------------------------------------------------------------------
+
+# 帧头标记：除 DHT(0xC4)、JPG(0xC8)、DAC(0xCC) 之外的 0xC0–0xCF
+_FRAME_MARKERS = frozenset(
+    {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+)
+
+# JFIF 密度单位
+_JFIF_UNITS: dict[int, object] = {
+    0: _M("无单位（仅纵横比）"),
+    1: "dpi",
+    2: "dpcm",
+}
+
+
+def _sof_fields(data, start: int, payload: int):
+    """SOF 帧头：精度 / 高 / 宽 / 分量数 / 每分量的采样与量化表。"""
+    fields: list[dict] = []
+    parts: list[object] = []
+    if payload < 6:
+        return fields, _M("帧头长度不足，无法解析")
+    precision = data[start]
+    height = _read_be16(data, start + 1)
+    width = _read_be16(data, start + 3)
+    count = data[start + 5]
+    parts.extend((
+        f"{width} × {height} px",
+        _M("{} 位", precision),
+        _M("{} 个分量", count),
+    ))
+    fields.extend((
+        lazy_common.field_descriptor(data, _M("精度"), start, 1, _M("{} 位", precision)),
+        lazy_common.field_descriptor(data, _M("高度"), start + 1, 2, f"{height} px"),
+        lazy_common.field_descriptor(data, _M("宽度"), start + 3, 2, f"{width} px"),
+        lazy_common.field_descriptor(data, _M("分量数"), start + 5, 1, f"{count}"),
+    ))
+    cursor = start + 6
+    for index in range(count):
+        pos = cursor + index * 3
+        if pos + 3 > start + payload:
+            parts.append(_M("帧头长度不足，无法解析"))
+            break
+        component = data[pos]
+        sampling = data[pos + 1]
+        table = data[pos + 2]
+        fields.append(
+            lazy_common.field_descriptor(
+                data,
+                _M("分量 {}", component),
+                pos,
+                3,
+                _M("采样 {}×{} · 量化表 {}", sampling >> 4, sampling & 0x0F, table),
+            )
+        )
+    return fields, i18n.join(" · ", *parts)
+
+
+def _jfif_fields(data, start: int, payload: int):
+    """APP0 JFIF：版本、密度单位、X/Y 密度与缩略图尺寸。"""
+    fields: list[dict] = []
+    parts: list[object] = []
+    if payload >= 7:
+        version = f"{data[start + 5]}.{data[start + 6]:02d}"
+        parts.append(f"JFIF v{version}")
+        fields.append(
+            lazy_common.field_descriptor(
+                data, _M("JFIF 版本"), start + 5, 2, version
+            )
+        )
+    if payload >= 12:
+        unit = data[start + 7]
+        x_density = _read_be16(data, start + 8)
+        y_density = _read_be16(data, start + 10)
+        unit_text = _JFIF_UNITS.get(unit, f"{unit}")
+        fields.append(
+            lazy_common.field_descriptor(
+                data, _M("密度单位"), start + 7, 1, unit_text
+            )
+        )
+        if unit in (1, 2):
+            template = "{} × {} dpi" if unit == 1 else "{} × {} dpcm"
+            parts.append(_M(template, x_density, y_density))
+        else:
+            parts.append(f"{x_density} × {y_density}")
+        density_text = (
+            f"{x_density} {unit_text}" if unit in (1, 2) else f"{x_density}"
+        )
+        fields.append(
+            lazy_common.field_descriptor(
+                data, _M("X 密度"), start + 8, 2, density_text
+            )
+        )
+        fields.append(
+            lazy_common.field_descriptor(
+                data, _M("Y 密度"), start + 10, 2, density_text
+            )
+        )
+    if payload >= 14:
+        thumb_w = data[start + 12]
+        thumb_h = data[start + 13]
+        parts.append(_M("{} × {} px", thumb_w, thumb_h))
+        fields.append(
+            lazy_common.field_descriptor(
+                data,
+                _M("缩略图尺寸"),
+                start + 12,
+                2,
+                _M("{} × {} px", thumb_w, thumb_h),
+            )
+        )
+    return fields, i18n.join(" · ", *parts)
+
+
+def _dht_tables(data, start: int, length: int) -> list[dict]:
+    """按真实长度切分霍夫曼表：1B 类别/编号 + 16B 码数 + 符号表。"""
+    tables: list[dict] = []
+    pos = start
+    end = start + length
+    while pos + 17 <= end:
+        info = data[pos]
+        klass = info >> 4
+        table_id = info & 0x0F
+        symbols = sum(data[pos + 1:pos + 17])
+        table_end = pos + 17 + symbols
+        tables.append({
+            "start": pos,
+            "end": min(table_end, end),
+            "class": klass,
+            "id": table_id,
+            "symbols": symbols,
+            "truncated": table_end > end,
+        })
+        pos = table_end
+        if len(tables) >= 64:
+            break
+    return tables
+
+
+def _dht_table_descriptors(tables: list[dict]):
+    for table in tables:
+        klass_text = (
+            _M("DC 表")
+            if table["class"] == 0
+            else _M("AC 表")
+            if table["class"] == 1
+            else _M("表类别 {}", table["class"])
+        )
+        yield {
+            "type": "table",
+            "label": _M("表 {}", table["id"]),
+            "start": table["start"],
+            "end": table["end"],
+            "description": i18n.join(
+                " · ", klass_text, _M("码字总数") + f": {table['symbols']}"
+            ),
+            "container": not table["truncated"],
+            "has_children": not table["truncated"],
+            "truncated": table["truncated"],
+            "child": ("dht-fields", table) if not table["truncated"] else None,
+        }
+
+
+def _dht_field_descriptors(data, table: dict):
+    """单张霍夫曼表的字段：类别、编号与码字总数。"""
+    klass_text = _M("DC 表") if table["class"] == 0 else _M("AC 表")
+    yield lazy_common.field_descriptor(
+        data, _M("表类别"), table["start"], 1, klass_text
+    )
+    yield lazy_common.field_descriptor(
+        data, _M("表编号"), table["start"], 1, f"{table['id']}"
+    )
+    yield lazy_common.field_descriptor(
+        data, _M("码字总数"), table["start"] + 1, 16, f"{table['symbols']}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # 子项枚举
 # ---------------------------------------------------------------------------
 
@@ -480,10 +694,16 @@ def _children(ctx: dict, desc: dict | None):
     data = ctx["data"]
     if kind == "raw":
         return _raw_descriptors(*child[1:])
+    if kind == "fields":
+        return iter(child[1])
     if kind == "sos":
         return _sos_descriptors(data, child[1], child[2], child[3], child[4])
     if kind == "tables":
         return iter(child[1])
+    if kind == "dhtables":
+        return _dht_table_descriptors(child[1])
+    if kind == "dht-fields":
+        return _dht_field_descriptors(data, child[1])
     if kind == "tiff":
         return tiff.iter_children(child[1])
     if kind in ("ifd", "entry"):

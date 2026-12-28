@@ -202,6 +202,27 @@ _M = i18n.Catalog({
         "Trailer is missing; /Root and the cross-reference table cannot be located"
     ),
     "{} 个字段": "{} fields",
+    # /Info 字段名与日期
+    "文档信息": "Document information",
+    "标题": "Title",
+    "作者": "Author",
+    "主题": "Subject",
+    "关键词": "Keywords",
+    "创建程序": "Creator",
+    "生成程序": "Producer",
+    "创建时间": "Creation date",
+    "修改时间": "Modification date",
+    # 页面旋转与图像 XObject 关键项
+    "旋转 {}°": "Rotate {}°",
+    "旋转后 {} × {} pt": "Rotated {} × {} pt",
+    "{} px": "{} px",
+    "{} 位": "{} bit",
+    "RGB 三通道": "RGB, 3 channels",
+    "灰度": "Grayscale",
+    "CMYK 四通道": "CMYK, 4 channels",
+    "索引色": "Indexed color",
+    "反相（1 → 0）": "Inverted (1 → 0)",
+    "启用插值": "Interpolation enabled",
     "加密": "Encryption",
     "未加密（trailer 没有 /Encrypt）": "Not encrypted (trailer has no /Encrypt)",
     "已加密（流数据不解码，仅显示原始字节）": (
@@ -1237,7 +1258,13 @@ def _object_children(doc: _Doc, num: int):
         return
     value = obj["value"]
     if isinstance(value, dict):
-        for item in _dict_descriptors(doc, value):
+        is_image = str(value.get("Subtype") or "") == "Image"
+        for position, (key, item_value) in enumerate(value.items()):
+            if position >= MAX_DICT_FIELDS:
+                break
+            item = _field_descriptor(doc, key, item_value)
+            if is_image:
+                _annotate_image_field(item, key, item_value)
             yield item
         if obj["stream"] is not None:
             yield _stream_descriptor(doc, obj)
@@ -1399,6 +1426,132 @@ def _objstm_children(doc: _Doc, num: int):
 
 
 # ---------------------------------------------------------------------------
+# /Info 字段与日期串
+# ---------------------------------------------------------------------------
+
+# PDF 日期串：D:YYYYMMDDHHmmSSOHH'mm'（可选段），也接受不带 D: 前缀
+_PDF_DATE_RE = re.compile(
+    r"^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?"
+    r"(?:([Zz])|([+\-])(\d{2})'?(\d{2})?'?)?$"
+)
+
+_INFO_LABELS: dict[str, object] = {
+    "Title": _M("标题"),
+    "Author": _M("作者"),
+    "Subject": _M("主题"),
+    "Keywords": _M("关键词"),
+    "Creator": _M("创建程序"),
+    "Producer": _M("生成程序"),
+    "CreationDate": _M("创建时间"),
+    "ModDate": _M("修改时间"),
+}
+
+# 图像 XObject 颜色空间的名字含义
+_COLOR_SPACES: dict[str, object] = {
+    "DeviceRGB": _M("RGB 三通道"),
+    "DeviceGray": _M("灰度"),
+    "CalRGB": _M("RGB 三通道"),
+    "CalGray": _M("灰度"),
+    "DeviceCMYK": _M("CMYK 四通道"),
+    "Indexed": _M("索引色"),
+}
+
+
+def _pdf_date(text: str) -> str:
+    """``D:20240102030405+08'00'`` → ``2024-01-02 03:04:05 +08:00``；非法返回空串。"""
+    match = _PDF_DATE_RE.match(text.strip())
+    if match is None:
+        return ""
+    year, month, day, hour, minute, second, zulu, sign, tz_hour, tz_minute = (
+        match.groups()
+    )
+    result = year
+    if month:
+        result += f"-{month}"
+    if day:
+        result += f"-{day}"
+    if hour:
+        result += f" {hour}"
+    if minute:
+        result += f":{minute}"
+    if second:
+        result += f":{second}"
+    if zulu:
+        result += " UTC"
+    elif sign:
+        result += f" {sign}{tz_hour}:{tz_minute or '00'}"
+    return result
+
+
+def _info_text(item) -> str:
+    if isinstance(item, bytes):
+        return _decode_text_string(item)
+    if isinstance(item, str):
+        return item
+    return str(item)
+
+
+def _info_items(doc: _Doc, target: dict) -> list[dict]:
+    """文档信息字段：本地化字段名 + 日期串换算。"""
+    items: list[dict] = []
+    for key, item in target.items():
+        node = _field_descriptor(doc, key, item)
+        node["label"] = _INFO_LABELS.get(key, key)
+        # /Info 的值按 PDF 规范是文本字符串：直接给出解码后的文本
+        if isinstance(item, bytes):
+            node["description"] = f'"{_info_text(item)}"'
+        if key in ("CreationDate", "ModDate") and not isinstance(item, PdfRef):
+            stamp = _pdf_date(_info_text(item))
+            if stamp:
+                node["description"] = _join(node["description"], "→", stamp)
+        items.append(node)
+    return items
+
+
+def _info_field_descriptor(doc: _Doc, value) -> dict:
+    """Trailer 的 /Info 字段：以本地化字段名展开字典内容。"""
+    target = doc.value(value)
+    if not isinstance(target, dict) or not target:
+        return _field_descriptor(doc, "Info", value)
+    return {
+        "type": "field",
+        "label": "Info",
+        "start": 0,
+        "end": 0,
+        "description": _join(
+            _M("文档信息"), _M("{} 个字段", len(target))
+        ),
+        "container": True,
+        "has_children": True,
+        "child": ("info", target),
+    }
+
+
+def _annotate_image_field(node: dict, key: str, item) -> None:
+    """图像 XObject 的关键项补单位 / 名字含义，值本身不改。"""
+    if key in ("Width", "Height"):
+        node["description"] = node["description"] + " px"
+    elif key == "BitsPerComponent":
+        node["description"] = node["description"] + " 位"
+    elif key == "ColorSpace":
+        meaning = _COLOR_SPACES.get(str(item)) if isinstance(item, PdfName) else None
+        if meaning:
+            node["description"] = _join(node["description"], meaning)
+    elif key == "Decode" and isinstance(item, list) and len(item) % 2 == 0:
+        pairs = list(zip(item[0::2], item[1::2]))
+        if pairs and all(
+            isinstance(high, (int, float))
+            and isinstance(low, (int, float))
+            and high == 1
+            and low == 0
+            for high, low in pairs
+        ):
+            node["description"] = _join(node["description"], _M("反相（1 → 0）"))
+    elif key == "Interpolate" and item is True:
+        node["description"] = _join(node["description"], _M("启用插值"))
+
+
+# ---------------------------------------------------------------------------
 # 页面树
 # ---------------------------------------------------------------------------
 
@@ -1440,6 +1593,13 @@ def _page_descriptor(doc: _Doc, ref, inherited, depth: int) -> dict:
             "has_children": True,
             "child": ("pages", ref, box, depth + 1),
         }
+    rotation = 0
+    rotate = doc.value(node.get("Rotate"))
+    if isinstance(rotate, (int, float)) and not isinstance(rotate, bool):
+        rotation = int(rotate) % 360
+    rotated_box = (
+        (box[1], box[0]) if box and rotation in (90, 270) else box
+    )
     return {
         "type": "page",
         "label": "Page",
@@ -1449,6 +1609,12 @@ def _page_descriptor(doc: _Doc, ref, inherited, depth: int) -> dict:
             f"MediaBox {box[0]:.0f} × {box[1]:.0f} pt"
             if box
             else _M("未声明 MediaBox"),
+            _M("旋转 {}°", rotation) if rotation else "",
+            (
+                _M("旋转后 {} × {} pt", f"{rotated_box[0]:.0f}", f"{rotated_box[1]:.0f}")
+                if rotation and rotated_box
+                else ""
+            ),
             (
                 "/Contents " + _preview_value(node.get("Contents"))
                 if node.get("Contents") is not None
@@ -1530,6 +1696,12 @@ def _trailer_descriptor(doc: _Doc) -> dict:
             "trailer", "Trailer", _M("缺少 trailer，无法定位 /Root 与交叉引用表")
         )
     fields = _dict_descriptors(doc, trailer, MAX_TRAILER_FIELDS)
+    fields = [
+        _info_field_descriptor(doc, trailer["Info"])
+        if field.get("label") == "Info"
+        else field
+        for field in fields
+    ]
     start = 0
     return {
         "type": "trailer",
@@ -1733,6 +1905,8 @@ def _children(ctx: dict, desc: dict | None):
         return iter(_dict_descriptors(doc, node))
     if kind == "dict":
         return iter(_dict_descriptors(doc, child[1]))
+    if kind == "info":
+        return iter(_info_items(doc, child[1]))
     if kind == "array":
         return (
             _field_descriptor(doc, f"[{position}]", item)

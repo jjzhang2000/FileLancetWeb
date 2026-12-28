@@ -79,6 +79,33 @@ _M = i18n.Catalog({
     "0x3B · GIF 结束符": "0x3B · GIF trailer",
     "0x{:02X} · 未知块标识（已截断）": "0x{:02X} · Unknown block marker (truncated)",
     "子块 {}": "Sub-block {}",
+    # 位域拆字段
+    "宽度": "Width",
+    "高度": "Height",
+    "左边": "Left",
+    "顶部": "Top",
+    "像素纵横比": "Pixel aspect ratio",
+    "背景色索引": "Background color index",
+    "全局调色板": "Global color table",
+    "色彩分辨率": "Color resolution",
+    "排列顺序": "Sort order",
+    "调色板大小": "Color table size",
+    "{} 色": "{} colors",
+    "有（{} 色）": "Yes ({} colors)",
+    "无": "No",
+    "有": "Yes",
+    "按重要度降序": "Decreasing importance",
+    "不排序": "Not sorted",
+    "比例 {:.3f}": "Aspect ratio {:.3f}",
+    "{} 位/通道": "{} bits/channel",
+    "局部调色板": "Local color table",
+    "隔行": "Interlaced",
+    "处置方式": "Disposal method",
+    "用户输入": "User input",
+    "透明色标志": "Transparency flag",
+    "延迟": "Delay",
+    "{} 秒": "{} s",
+    "透明色索引": "Transparent color index",
     "不是有效的 GIF 文件（文件头不是 GIF87a/89a）": (
         "Not a valid GIF file (header is not GIF87a/89a)"
     ),
@@ -114,6 +141,114 @@ _DISPOSALS: dict[int, object] = {
 
 class GifStructureError(LazyStructureError):
     """GIF 结构无法解析（不是 GIF、格式错误或路径不存在）。"""
+
+
+# ---------------------------------------------------------------------------
+# 位域字段：逻辑屏幕 / 图像描述符 / 图形控制扩展
+# ---------------------------------------------------------------------------
+
+
+def _lsd_fields(data) -> list[dict]:
+    """逻辑屏幕描述符：画布尺寸、调色板规模、色深、排序、背景与纵横比。"""
+    width = _read_le16(data, 6)
+    height = _read_le16(data, 8)
+    packed = data[10]
+    has_gct = bool(packed & 0x80)
+    entries = 2 << (packed & 0x07) if has_gct else 0
+    resolution = ((packed >> 4) & 0x07) + 1
+    aspect = data[12]
+    aspect_text = (
+        _M("未指定") if aspect == 0 else _M("比例 {:.3f}", (aspect + 15) / 64)
+    )
+    return [
+        lazy_common.field_descriptor(data, _M("宽度"), 6, 2, f"{width} px"),
+        lazy_common.field_descriptor(data, _M("高度"), 8, 2, f"{height} px"),
+        lazy_common.field_descriptor(
+            data,
+            _M("全局调色板"),
+            10,
+            1,
+            _M("有（{} 色）", entries) if has_gct else _M("无"),
+        ),
+        lazy_common.field_descriptor(
+            data, _M("色彩分辨率"), 10, 1, _M("{} 位/通道", resolution)
+        ),
+        lazy_common.field_descriptor(
+            data,
+            _M("排列顺序"),
+            10,
+            1,
+            _M("按重要度降序") if packed & 0x08 else _M("不排序"),
+        ),
+        lazy_common.field_descriptor(
+            data, _M("调色板大小"), 10, 1, _M("{} 色", entries)
+        ),
+        lazy_common.field_descriptor(
+            data, _M("背景色索引"), 11, 1, f"{data[11]}"
+        ),
+        lazy_common.field_descriptor(
+            data, _M("像素纵横比"), 12, 1, aspect_text
+        ),
+    ]
+
+
+def _image_fields(
+    data, pos: int, packed: int, left: int, top: int, width: int, height: int
+) -> list[dict]:
+    """图像描述符：帧位置与尺寸、局部调色板、隔行与调色板大小。"""
+    has_lct = bool(packed & 0x80)
+    entries = 2 << (packed & 0x07)
+    return [
+        lazy_common.field_descriptor(data, _M("左边"), pos + 1, 2, f"{left}"),
+        lazy_common.field_descriptor(data, _M("顶部"), pos + 3, 2, f"{top}"),
+        lazy_common.field_descriptor(data, _M("宽度"), pos + 5, 2, f"{width} px"),
+        lazy_common.field_descriptor(data, _M("高度"), pos + 7, 2, f"{height} px"),
+        lazy_common.field_descriptor(
+            data,
+            _M("局部调色板"),
+            pos + 9,
+            1,
+            _M("有（{} 色）", entries) if has_lct else _M("无"),
+        ),
+        lazy_common.field_descriptor(
+            data,
+            _M("隔行"),
+            pos + 9,
+            1,
+            _M("有") if packed & 0x40 else _M("无"),
+        ),
+        lazy_common.field_descriptor(
+            data, _M("调色板大小"), pos + 9, 1, _M("{} 色", entries)
+        ),
+    ]
+
+
+def _gce_fields(
+    data, body_start: int, packed: int, delay: int, transparent: int
+) -> list[dict]:
+    """图形控制扩展：处置方式、用户输入、透明标志、延迟与透明色索引。"""
+    disposal = _DISPOSALS.get((packed >> 2) & 0x07, _M("未知"))
+    return [
+        lazy_common.field_descriptor(
+            data, _M("处置方式"), body_start + 1, 1, disposal
+        ),
+        lazy_common.field_descriptor(
+            data, _M("用户输入"), body_start + 1, 1, _M("有") if packed & 0x02 else _M("无")
+        ),
+        lazy_common.field_descriptor(
+            data,
+            _M("透明色标志"),
+            body_start + 1,
+            1,
+            _M("有") if packed & 0x01 else _M("无"),
+        ),
+        lazy_common.field_descriptor(
+            data, _M("延迟"), body_start + 2, 2, _M("{} 秒", f"{delay / 100:.2f}")
+        ),
+        lazy_common.field_descriptor(
+            data, _M("透明色索引"), body_start + 4, 1, f"{transparent}"
+        ),
+    ]
 
 
 def _palette_descriptor(
@@ -206,7 +341,9 @@ def _image_descriptor(ctx: dict, pos: int, index: int) -> tuple[dict, int, bool]
     has_lct = bool(packed & 0x80)
     interlace = bool(packed & 0x40)
     cursor = pos + 10
-    children: list[dict] = []
+    children: list[dict] = list(
+        _image_fields(data, pos, packed, left, top, width, height)
+    )
     truncated = False
 
     if has_lct:
@@ -432,7 +569,7 @@ def _graphic_control(
         if packed & 0x01:
             desc += _M(" · 透明色索引 {}", transparent)
     next_pos = min(body_end + 1, size) if not truncated else size
-    return {
+    node = {
         "type": "extension",
         "label": name,
         "start": pos,
@@ -440,7 +577,15 @@ def _graphic_control(
         "description": desc,
         "truncated": truncated,
         "value": ("hex", pos, body_end),
-    }, next_pos, truncated
+    }
+    if block_size >= 4 and not truncated:
+        node["container"] = True
+        node["has_children"] = True
+        node["child"] = (
+            "fields",
+            _gce_fields(data, body_start, packed, delay, transparent),
+        )
+    return node, next_pos, truncated
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +633,9 @@ def _iter_blocks(ctx: dict):
         "start": 6,
         "end": 13,
         "description": desc,
+        "container": True,
+        "has_children": True,
+        "child": ("fields", _lsd_fields(data)),
         "value": ("hex", 6, 13),
     }
 
@@ -560,6 +708,8 @@ def _children(ctx: dict, desc: dict | None):
     kind = child[0]
     data = ctx["data"]
     if kind == "children":
+        return iter(child[1])
+    if kind == "fields":
         return iter(child[1])
     if kind == "palette":
         return lazy_common.palette_descriptors(data, child[1], child[2])

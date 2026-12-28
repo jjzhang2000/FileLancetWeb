@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app import i18n
@@ -56,6 +57,12 @@ _M = i18n.Catalog({
         "Not a valid TIFF file (invalid byte-order mark or magic number)"
     ),
     "文件为空，无法解析 TIFF 结构": "File is empty; TIFF structure cannot be parsed",
+    # Windows XP* 文本标签
+    "标题": "Title",
+    "主题": "Subject",
+    "作者": "Author",
+    "关键词": "Keywords",
+    "注释": "Comments",
 })
 
 TIFF_REFERENCES = (
@@ -375,6 +382,151 @@ def _find_entry(ctx: dict, ifd_pos: int, ifd_count: int, tag_id: int) -> dict | 
     return None
 
 
+# ---------------------------------------------------------------------------
+# 取值含义：枚举查表、GPS 换算、EXIF 日期与 XP* UTF-16 文本
+# ---------------------------------------------------------------------------
+
+# GPS 专用标签编号：它们在 Image/Exif IFD 里没有对应枚举含义
+_GPS_ONLY_TAGS = frozenset({5, 9, 10, 12, 14, 16})
+
+# Windows XP* 文本标签（BYTE 数组，UTF-16LE 编码）
+_XP_TAGS: dict[int, object] = {
+    0x9C9B: _M("标题"),
+    0x9C9C: _M("主题"),
+    0x9C9D: _M("作者"),
+    0x9C9E: _M("关键词"),
+    0x9C9F: _M("注释"),
+}
+
+# EXIF 日期/时间标签（ASCII「YYYY:MM:DD HH:MM:SS」）
+_DATE_TAGS = frozenset({0x0132, 0x9003, 0x9004})
+_DATE_PATTERN = re.compile(
+    r"(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})"
+)
+
+
+def _first_scalar(ctx: dict, layout: dict | None):
+    """条目第一个元素的原始值：数值（按类型转有符号）或 ASCII 首个字段。"""
+    if layout is None or layout["unknown"] or layout["count"] <= 0:
+        return None
+    data = ctx["data"]
+    if layout["type"] == 2:
+        if layout["value_len"] <= 0:
+            return None
+        raw = bytes(
+            data[
+                layout["value_pos"]:
+                layout["value_pos"] + min(layout["value_len"], 8)
+            ]
+        )
+        text = raw.split(b"\x00", 1)[0].decode("ascii", "replace")
+        return text or None
+    step = _NUMERIC_STEPS.get(layout["type"])
+    if step is None or layout["value_len"] < step:
+        return None
+    value = _numeric_at(ctx, layout["value_pos"], layout["type"], 0)
+    if layout["type"] in (6, 8, 9, 10):
+        bits = step * 8
+        if value >= 1 << (bits - 1):
+            value -= 1 << bits
+    return value
+
+
+def _rational_list(ctx: dict, layout: dict, limit: int) -> list[float]:
+    """按 RATIONAL/SRATIONAL 读取前 limit 个值（供 GPS 度分秒与海拔使用）。"""
+    if layout["unknown"] or layout["type"] not in (5, 10):
+        return []
+    span = min(layout["count"], layout["value_len"] // 8, limit)
+    values: list[float] = []
+    for index in range(span):
+        pos = layout["value_pos"] + index * 8
+        numerator = ctx["read32"](ctx["data"], pos)
+        denominator = ctx["read32"](ctx["data"], pos + 4)
+        values.append(numerator / denominator if denominator else 0.0)
+    return values
+
+
+def _dms_text(values: list[float]) -> str:
+    """度分秒：``31°14'12.30"``。"""
+    return f"{values[0]:.0f}°{values[1]:02.0f}'{values[2]:05.2f}\""
+
+
+def _ascii_ref(ctx: dict, ifd_pos: int, ifd_count: int, tag_id: int) -> str:
+    layout = _find_entry(ctx, ifd_pos, ifd_count, tag_id)
+    value = _first_scalar(ctx, layout)
+    return str(value).strip() if value is not None else ""
+
+
+def _xp_text(ctx: dict, layout: dict) -> str:
+    """XP* 标签：BYTE 数组按 UTF-16LE 解码（上限 1 KB）。"""
+    if layout["unknown"] or layout["value_len"] <= 0:
+        return ""
+    raw = bytes(
+        ctx["data"][
+            layout["value_pos"]:layout["value_pos"] + min(layout["value_len"], 1024)
+        ]
+    )
+    return raw.decode("utf-16-le", "replace").rstrip("\x00").strip()
+
+
+def _tag_semantics(
+    ctx: dict,
+    layout: dict,
+    ifd_label: str,
+    ifd_pos: int,
+    ifd_count: int,
+    preview_text: str,
+) -> tuple[str, object | None]:
+    """条目的取值含义：返回 (预览文本, 附注)；附注为 None 表示没有额外含义。"""
+    tag = layout["tag"]
+    if ifd_label == "GPS":
+        if tag in (1, 2):
+            values = _rational_list(ctx, layout, 3)
+            if len(values) == 3:
+                ref = _ascii_ref(ctx, ifd_pos, ifd_count, 3 if tag == 1 else 4)
+                return preview_text, _dms_text(values) + (f" {ref}" if ref else "")
+            return preview_text, None
+        if tag == 4:
+            values = _rational_list(ctx, layout, 1)
+            if values:
+                ref = _first_scalar(
+                    ctx, _find_entry(ctx, ifd_pos, ifd_count, 5)
+                )
+                unit = exif_tags.lookup_meaning(5, ref) if ref is not None else None
+                text = f"{values[0]:.2f} m"
+                return preview_text, (
+                    i18n.join(" ", text, unit) if unit else text
+                )
+            return preview_text, None
+        if tag == 6:
+            values = _rational_list(ctx, layout, 3)
+            if len(values) == 3:
+                return preview_text, (
+                    f"{values[0]:02.0f}:{values[1]:02.0f}:{values[2]:05.2f}"
+                )
+            return preview_text, None
+        return preview_text, exif_tags.lookup_meaning(
+            tag, _first_scalar(ctx, layout)
+        )
+
+    if tag in _XP_TAGS:
+        text = _xp_text(ctx, layout)
+        if text:
+            return f'"{text}"', _XP_TAGS[tag]
+        return preview_text, None
+    if tag in _DATE_TAGS:
+        match = _DATE_PATTERN.search(preview_text or "")
+        if match:
+            year, month, day, hour, minute, second = match.groups()
+            return preview_text, f"{year}-{month}-{day} {hour}:{minute}:{second}"
+        return preview_text, None
+    if tag in _GPS_ONLY_TAGS:
+        return preview_text, None
+    return preview_text, exif_tags.lookup_meaning(
+        tag, _first_scalar(ctx, layout)
+    )
+
+
 def _ifd_summary(ctx: dict, pos: int, count: int) -> object:
     """IFD 的一行摘要：尺寸、压缩方式、条带/瓦片数（单次扫描条目）。"""
     values: dict[int, int] = {}
@@ -526,25 +678,30 @@ def iter_entries(ctx: dict, pos: int, count: int, ifd_label: str):
         else:
             desc = type_name + f" ×{layout['count']} @ 0x{layout['value_pos']:X}"
 
-        preview_text = _format_value(
-            ctx["data"], layout["value_pos"], layout["value_len"],
-            layout["type"], layout["count"], ctx["little"],
+        preview_text, note = _tag_semantics(
+            ctx, layout, ifd_label, pos, count, _format_value(
+                ctx["data"], layout["value_pos"], layout["value_len"],
+                layout["type"], layout["count"], ctx["little"],
+            )
         )
         shown, preview_cut = (
             lazy_common.preview(preview_text) if preview_text else ("", False)
         )
+        description: object = tag_label + ": " + desc
         if shown:
-            desc += f" = {shown}"
+            description = i18n.join("", description, f" = {shown}")
+        if note:
+            description = i18n.join("", description, " (", note, ")")
         out_of_range = not layout["unknown"] and layout["value_len"] < layout["total"]
         if out_of_range:
-            desc += _M("（越界）")
+            description = description + _M("（越界）")
 
         yield {
             "type": "entry",
             "label": f"0x{tag_id:04X}",
             "start": ep,
             "end": ep + 12,
-            "description": tag_label + ": " + desc,
+            "description": description,
             "has_children": True,
             "truncated": out_of_range or preview_cut or layout["unknown"],
             "ctx": ctx,

@@ -153,6 +153,26 @@ _M = i18n.Catalog({
     "记录无法继续解析或超过扫描上限（已截断）": (
         "Records cannot be parsed further or the scan limit was reached (truncated)"
     ),
+    # ppdt / font / txsm 载荷
+    "封套点": "Envelope points",
+    "{} 点": "{} points",
+    "{} 结点": "{} knots",
+    "点 {} X": "Point {} X",
+    "点 {} Y": "Point {} Y",
+    "结点 {}": "Knot {}",
+    "仅显示前 {} 个": "showing the first {}",
+    "点数据被截断": "Point data is truncated",
+    "封套点坐标为英寸：16 位精度 ÷1000，32 位精度 ÷254000": (
+        "Envelope coordinates are inches: 16-bit ÷1000, 32-bit ÷254000"
+    ),
+    "字体 ID": "Font ID",
+    "字符集编码": "Character set",
+    "名称": "Name",
+    "字体名称为空": "Font name is empty",
+    "字体记录被截断": "Font record is truncated",
+    "txsm 文本帧结构随版本变化（libcdr 分 5/6/16 三套解析），此处保留 Hex": (
+        "txsm text frames vary by version (libcdr has 5/6/16 parsers); kept as hex"
+    ),
     "（未扫描完）": " (scan incomplete)",
     "{} 个记录块": "{} record blocks",
     "{} 个顶层记录块": "{} top-level record blocks",
@@ -242,7 +262,7 @@ _CHUNK_NAMES: dict[bytes, object] = {
     b"bbox": _M("边界框"),
     b"flgs": _M("标志"),
     b"mcfg": _M("配置"),
-    b"ppdt": _M("页面尺寸"),
+    b"ppdt": _M("封套点"),
     b"uidr": _M("唯一标识"),
     b"vpat": _M("矢量图案"),
     b"ole2": _M("嵌入对象（OLE）"),
@@ -687,12 +707,186 @@ def _list_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
     }
 
 
+# ppdt / font / txsm 的字段上限
+MAX_PPDT_POINTS = 8
+MAX_PPDT_KNOTS = 8
+
+
+def _cdr_version_number(ctx: dict) -> int:
+    """当前记录的版本号（主版本 × 100 + 次版本），与 libcdr 的 m_version 一致。"""
+    data, size = ctx["data"], ctx["size"]
+    if size >= 22:
+        tag = bytes(data[VERSION_OFFSET:VERSION_OFFSET + 4])
+        if tag == b"vrsn":
+            return _read_u16(data, VERSION_OFFSET + 8)
+        if tag == b"fver" and size >= VERSION_OFFSET + 8 + 16:
+            return (
+                data[VERSION_OFFSET + 8 + 14] * 100
+                + data[VERSION_OFFSET + 8 + 13]
+            )
+    if size >= FORM_OFFSET + FORM_SIZE:
+        form = bytes(data[FORM_OFFSET:FORM_OFFSET + FORM_SIZE])
+        if len(form) == 4 and form[:3].upper() in (b"CDR", b"CDT"):
+            return _form_version(form[3])
+    return 0
+
+
+def _read_coordinate(data, pos: int, step: int) -> float:
+    """libcdr 的 readCoordinate：16 位精度 ÷1000，32 位精度 ÷254000（英寸）。"""
+    if step == 2:
+        raw = _read_u16(data, pos)
+        return (raw - 0x10000 if raw & 0x8000 else raw) / 1000.0
+    raw = _read_u32(data, pos)
+    return (raw - 0x100000000 if raw & 0x80000000 else raw) / 254000.0
+
+
+def _ppdt_descriptor(ctx: dict, rec: dict) -> dict:
+    """``ppdt``：封套点（不是页面尺寸）——u16 点数 + 4 B 跳过 + 坐标对 + u32 结点。"""
+    data = ctx["data"]
+    start, end = rec["data_start"], rec["end"]
+    version = _cdr_version_number(ctx)
+    step = 4 if version >= 600 else 2
+    if end - start < 6:
+        node = _data_descriptor(
+            _form_text(rec["tag"]), start, end,
+            _join(_M("封套点"), _M("点数据被截断")), "chunk",
+        )
+        node["truncated"] = True
+        return node
+
+    declared = _read_u16(data, start)
+    cursor = start + 6
+    point_size = step * 2 + 4
+    available = max(0, (end - cursor) // point_size)
+    points = min(declared, available, MAX_PPDT_POINTS)
+    fields: list[dict] = []
+    for index in range(points):
+        base = cursor + index * step * 2
+        x = _read_coordinate(data, base, step)
+        y = _read_coordinate(data, base + step, step)
+        fields.append(_field(data, _M("点 {} X", index), base, step, f"{x:.4f}"))
+        fields.append(_field(data, _M("点 {} Y", index), base + step, step, f"{y:.4f}"))
+    knot_start = cursor + min(declared, available) * step * 2
+    knots = min(declared, max(0, (end - knot_start) // 4), MAX_PPDT_KNOTS)
+    for index in range(knots):
+        pos = knot_start + index * 4
+        fields.append(_field(data, _M("结点 {}", index), pos, 4, f"{_read_u32(data, pos)}"))
+    if not fields:
+        node = _data_descriptor(
+            _form_text(rec["tag"]), start, end,
+            _join(_M("封套点"), _M("点数据被截断")), "chunk",
+        )
+        node["truncated"] = True
+        return node
+
+    parts: list[object] = [
+        _M("封套点"),
+        _M("{} 点", declared),
+        _M("封套点坐标为英寸：16 位精度 ÷1000，32 位精度 ÷254000"),
+    ]
+    if declared > MAX_PPDT_POINTS:
+        parts.append(_M("仅显示前 {} 个", MAX_PPDT_POINTS))
+    if declared > available:
+        parts.append(_M("点数据被截断"))
+    return {
+        "type": "chunk",
+        "label": _form_text(rec["tag"]),
+        "start": rec["start"],
+        "end": end,
+        "description": _join(*parts),
+        "container": True,
+        "has_children": True,
+        "truncated": bool(rec["truncated"] or declared > available),
+        "child": ("fields", fields),
+    }
+
+
+def _font_descriptor(ctx: dict, rec: dict) -> dict:
+    """``font``：字体 ID + 字符集编码（v5 起）+ 名称（v12 起 UTF-16LE）。"""
+    data = ctx["data"]
+    start, end = rec["data_start"], rec["end"]
+    version = _cdr_version_number(ctx)
+    fallback = _data_descriptor(
+        _form_text(rec["tag"]), start, end, _M("字体"), "chunk"
+    )
+    if end - start < 2:
+        fallback["description"] = _join(_M("字体"), _M("字体记录被截断"))
+        fallback["truncated"] = True
+        return fallback
+
+    font_id = _read_u16(data, start)
+    cursor = start + 2
+    fields: list[dict] = [_field(data, _M("字体 ID"), start, 2, f"{font_id}")]
+    encoding = None
+    if version >= 500:
+        if cursor + 2 > end:
+            fallback["description"] = _join(_M("字体"), _M("字体记录被截断"))
+            fallback["truncated"] = True
+            return fallback
+        encoding = _read_u16(data, cursor)
+        fields.append(
+            _field(data, _M("字符集编码"), cursor, 2, f"0x{encoding:04X}")
+        )
+        cursor = min(cursor + 2 + 14, end)
+
+    name = ""
+    name_start = cursor
+    name_end = cursor
+    if version >= 1200:
+        raw = bytearray()
+        while cursor + 2 <= end:
+            code = _read_u16(data, cursor)
+            cursor += 2
+            if code == 0:
+                break
+            raw += code.to_bytes(2, "little")
+        name_end = cursor - 2 if cursor >= 2 else cursor
+        name = bytes(raw).decode("utf-16-le", "replace")
+    else:
+        raw = bytearray()
+        while cursor < end:
+            byte = data[cursor]
+            cursor += 1
+            if byte == 0:
+                break
+            raw.append(byte)
+        name_end = cursor - 1
+        name = bytes(raw).decode("latin-1", "replace")
+    if name_end > name_start:
+        fields.append(
+            _field(
+                data, _M("名称"), name_start, name_end - name_start, f'"{name}"'
+            )
+        )
+    parts: list[object] = [
+        _M("字体"),
+        f"ID {font_id}",
+        f'"{name}"' if name else _M("字体名称为空"),
+        f"0x{encoding:04X}" if encoding is not None else "",
+    ]
+    return {
+        "type": "chunk",
+        "label": _form_text(rec["tag"]),
+        "start": rec["start"],
+        "end": end,
+        "description": _join(*parts),
+        "container": True,
+        "has_children": True,
+        "truncated": bool(rec["truncated"]),
+        "child": ("fields", fields),
+    }
+
+
 def _record_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
     tag = rec["tag"]
     if tag in (b"RIFF", b"LIST"):
         return _list_descriptor(ctx, rec, depth)
     if tag in (b"vrsn", b"fver") and not ctx.get("bare"):
         return _version_record_descriptor(ctx, rec)
+    if tag == b"ppdt":
+        return _ppdt_descriptor(ctx, rec)
+    if tag == b"font":
+        return _font_descriptor(ctx, rec)
     tag_text = _form_text(tag)
     name = _CHUNK_NAMES.get(tag, "")
     length = max(0, rec["end"] - rec["data_start"])
@@ -702,6 +896,12 @@ def _record_descriptor(ctx: dict, rec: dict, depth: int) -> dict:
         if not rec["truncated"]
         else _M("声明 {:,} B，已截断", rec["declared"]),
     )
+    if tag == b"txsm":
+        # 文本帧结构随版本变化（libcdr 分 5/6/16 三套解析），不做猜测
+        description = _join(
+            description,
+            _M("txsm 文本帧结构随版本变化（libcdr 分 5/6/16 三套解析），此处保留 Hex"),
+        )
     node = _data_descriptor(tag_text, rec["data_start"], rec["end"], description, "chunk")
     if rec["truncated"]:
         node["truncated"] = True

@@ -582,5 +582,84 @@ class TiffLargeFileTest(_TempCase):
         self.assertFalse(node.extra["tree_truncated"])
 
 
+def sampled_exif_tiff() -> bytes:
+    """IFD0 带 Orientation / ResolutionUnit / DateTime / XPKeywords，并挂 GPS IFD。"""
+    fmt = "<"
+    xp = "风景".encode("utf-16-le") + b"\x00\x00"
+
+    def ifd0(gps_pointer: int) -> bytes:
+        return tiff_ifd(
+            [
+                (0x0112, 3, 1, struct.pack(fmt + "H", 6)),
+                (0x0128, 3, 1, struct.pack(fmt + "H", 2)),
+                (0x0132, 2, 20, ascii_value("2024:01:02 03:04:05")),
+                (0x9C9E, 1, len(xp), xp),
+                (0x8825, 4, 1, struct.pack(fmt + "I", gps_pointer)),
+            ],
+            True,
+            8,
+            0,
+        )
+
+    gps_at = 8 + len(ifd0(0))
+    gps = tiff_ifd(
+        [
+            (1, 5, 3, struct.pack("<IIIIII", 31, 1, 14, 1, 1230, 100)),
+            (2, 5, 3, struct.pack("<IIIIII", 121, 1, 28, 1, 0, 1)),
+            (3, 2, 2, b"N\x00"),
+            (4, 5, 1, struct.pack("<II", 14350, 100)),
+            (5, 1, 1, b"\x00"),
+            (6, 5, 3, struct.pack("<IIIIII", 12, 1, 34, 1, 5678, 100)),
+        ],
+        True,
+        gps_at,
+        0,
+    )
+    return header(True) + ifd0(gps_at) + gps
+
+
+class TiffSemanticsTest(_TempCase):
+    """枚举含义、GPS 度分秒、EXIF 日期与 XP* UTF-16 文本。"""
+
+    def test_enum_meanings_applied(self):
+        entries = self.build(sampled_exif_tiff(), pointer="/1").root.children
+        by_label = {entry.label: entry for entry in entries}
+        self.assertIn("顺时针90°", by_label["0x0112"].description)
+        self.assertIn("英寸", by_label["0x0128"].description)
+        # 英文侧同样带含义，不是空串
+        self.assertIn("Rotate 90° CW", by_label["0x0112"].description_en)
+
+    def test_exif_date_normalized(self):
+        entries = self.build(sampled_exif_tiff(), pointer="/1").root.children
+        date = next(entry for entry in entries if entry.label == "0x0132")
+        self.assertIn("2024:01:02 03:04:05", date.description)
+        self.assertIn("(2024-01-02 03:04:05)", date.description)
+
+    def test_xp_keywords_utf16(self):
+        entries = self.build(sampled_exif_tiff(), pointer="/1").root.children
+        xp = next(entry for entry in entries if entry.label == "0x9C9E")
+        self.assertIn('"风景"', xp.description)
+        self.assertIn("Keywords", xp.description)
+        self.assertIn("Keywords", xp.description_en)
+
+    def test_gps_degree_minute_second(self):
+        result = self.build(sampled_exif_tiff())
+        self.assertEqual(
+            self.labels(result.root.children), ["TIFF Header", "IFD0", "GPS IFD"]
+        )
+        entries = self.build(sampled_exif_tiff(), pointer="/2").root.children
+        by_tag = {entry.label: entry for entry in entries}
+        self.assertIn("31°14'12.30\" N", by_tag["0x0001"].description)
+        self.assertIn("121°28'00.00\"", by_tag["0x0002"].description)
+        self.assertIn("143.50 m", by_tag["0x0004"].description)
+        self.assertIn("海平面以上", by_tag["0x0004"].description)
+        self.assertIn("12:34:56.78", by_tag["0x0006"].description)
+
+    def test_gps_ref_meaning_not_applied_outside_gps(self):
+        # Image IFD 的 0x0005 不存在；GPS IFD 的 tag 5 才按 GPSAltitudeRef 解释
+        entries = self.build(sampled_exif_tiff(), pointer="/1").root.children
+        self.assertNotIn("海平面", " ".join(e.description for e in entries))
+
+
 if __name__ == "__main__":
     unittest.main()

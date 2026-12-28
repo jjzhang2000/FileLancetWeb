@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -250,6 +251,169 @@ class ZipDirectoryTest(_TempCase):
         record = result.root.children[2]
         self.assertIn("注释 10 B", record.description)
         self.assertEqual(record.length, 22 + 10)
+
+
+def extra_field(tag: int, body: bytes) -> bytes:
+    return struct.pack("<HH", tag, len(body)) + body
+
+
+def manual_zip(extra: bytes, comment: bytes = b"") -> bytes:
+    """手写单条目存储 ZIP：本地头/中央目录带同一份扩展字段。"""
+    name = b"a.txt"
+    payload = b"abc"
+    crc = zlib.crc32(payload) & 0xFFFFFFFF
+    local = (
+        b"PK\x03\x04"
+        + struct.pack(
+            "<HHHHHIIIHH",
+            20, 0x0800, 0, 0x0021, 0x0021, crc, len(payload), len(payload),
+            len(name), len(extra),
+        )
+        + name
+        + extra
+        + payload
+    )
+    central = (
+        b"PK\x01\x02"
+        + struct.pack(
+            "<HHHHHHIIIHHHHHII",
+            20, 20, 0x0800, 0, 0x0021, 0x0021, crc, len(payload), len(payload),
+            len(name), len(extra), 0, 0, 0, 0, 0,
+        )
+        + name
+        + extra
+    )
+    eocd = (
+        b"PK\x05\x06"
+        + struct.pack("<HHHHIIH", 0, 0, 1, 1, len(central), len(local), len(comment))
+        + comment
+    )
+    return local + central + eocd
+
+
+def fielded_zip() -> bytes:
+    """带 0x5455 / 0x7875 / 0x7075 / 0x9901 与未知标签的扩展字段。"""
+    timestamp = extra_field(
+        0x5455, b"\x07" + struct.pack("<III", 1700000000, 1700000100, 1700000200)
+    )
+    unix = extra_field(
+        0x7875,
+        b"\x01\x04" + struct.pack("<I", 1000) + b"\x04" + struct.pack("<I", 1001),
+    )
+    name = "文档.txt".encode("utf-8")
+    unicode_path = extra_field(
+        0x7075, b"\x01" + struct.pack("<I", zlib.crc32(b"a.txt")) + name
+    )
+    aes = extra_field(0x9901, struct.pack("<H", 2) + b"AE" + b"\x03" + struct.pack("<H", 8))
+    unknown = extra_field(0x1234, b"abcd")
+    return manual_zip(timestamp + unix + unicode_path + aes + unknown)
+
+
+class ZipFieldTest(_TempCase):
+    """本地文件头字段、扩展字段与 EOCD 字段。"""
+
+    def test_local_header_fields(self):
+        result = self.build(manual_zip(b""), pointer="/1/0/0")
+        labels = self.labels(result.root.children)
+        self.assertEqual(
+            labels,
+            [
+                "版本需求",
+                "通用标志",
+                "压缩方法",
+                "修改时间",
+                "修改日期",
+                "CRC-32",
+                "压缩大小",
+                "原始大小",
+                "名称长度",
+                "扩展长度",
+                "文件名",
+            ],
+        )
+        fields = {node.label: node for node in result.root.children}
+        self.assertEqual(fields["版本需求"].description, "20 (2.0)")
+        self.assertIn("UTF-8 文件名", fields["通用标志"].description)
+        self.assertEqual(fields["压缩方法"].description, "存储")
+        self.assertEqual(fields["修改时间"].description, "00:01:02")
+        self.assertEqual(fields["修改日期"].description, "1980-01-01")
+        self.assertEqual(fields["文件名"].description, '"a.txt"')
+        self.assertEqual(fields["压缩大小"].description, "3 B")
+
+    def test_extra_fields_are_parsed(self):
+        content = fielded_zip()
+        header = self.build(content, pointer="/1/0/0").root.children
+        extra = header[-1]
+        self.assertEqual(extra.label, "扩展字段")
+        self.assertIn("5 个字段", extra.description)
+
+        labels = self.labels(self.build(content, pointer="/1/0/0/11").root.children)
+        self.assertEqual(
+            labels,
+            ["扩展时间戳", "Unix UID/GID", "Unicode 路径", "AES 加密头", "0x1234"],
+        )
+
+        stamps = self.build(content, pointer="/1/0/0/11/0").root.children
+        self.assertEqual(
+            self.labels(stamps), ["标志", "修改时间", "访问时间", "创建时间"]
+        )
+        self.assertIn("2023-11-14", stamps[1].description)
+        self.assertTrue(stamps[1].description.endswith("UTC"))
+
+        unix = self.build(content, pointer="/1/0/0/11/1").root.children
+        self.assertEqual(self.labels(unix), ["版本", "UID", "GID"])
+        self.assertEqual(unix[1].description, "1000")
+        self.assertEqual(unix[2].description, "1001")
+
+        unicode_path = self.build(content, pointer="/1/0/0/11/2").root.children
+        self.assertEqual(self.labels(unicode_path), ["版本", "名称 CRC", "UTF-8 名称"])
+        self.assertEqual(unicode_path[2].description, '"文档.txt"')
+
+        aes = self.build(content, pointer="/1/0/0/11/3").root.children
+        self.assertEqual(
+            self.labels(aes), ["版本", "厂商", "强度", "实际压缩方法"]
+        )
+        self.assertEqual(aes[1].description, "AE")
+        self.assertEqual(aes[2].description, "AES-256")
+        self.assertEqual(aes[3].description, "deflate")
+
+        unknown = self.build(content, pointer="/1/0/0/11/4").root
+        self.assertEqual(unknown.label, "0x1234")
+        self.assertIn("4 B", unknown.description)
+
+    def test_truncated_extra_field(self):
+        extra = struct.pack("<HH", 0x5455, 50) + b"\x01"
+        content = manual_zip(extra)
+        header = self.build(content, pointer="/1/0/0").root.children
+        extra_node = header[-1]
+        self.assertEqual(extra_node.label, "扩展字段")
+        field_node = self.build(content, pointer="/1/0/0/11/0").root
+        self.assertEqual(field_node.label, "扩展时间戳")
+        self.assertTrue(field_node.extra["tree_truncated"])
+        self.assertIn("扩展字段被截断", field_node.description)
+
+    def test_eocd_fields_and_comment(self):
+        content = build_zip([("a.txt", b"abc", zipfile.ZIP_STORED)], comment=b"filelancet")
+        record = self.build(content).root.children[2]
+        fields = self.build(content, pointer="/2").root.children
+        self.assertEqual(
+            self.labels(fields),
+            [
+                "磁盘号",
+                "中央目录所在磁盘",
+                "本盘条目数",
+                "总条目数",
+                "目录大小",
+                "目录偏移",
+                "注释长度",
+                "注释",
+            ],
+        )
+        by_label = {node.label: node for node in fields}
+        self.assertEqual(by_label["总条目数"].description, "1")
+        self.assertEqual(by_label["注释长度"].description, "10 B")
+        self.assertEqual(by_label["注释"].description, '"filelancet"')
+        self.assertIn("注释 10 B", record.description)
 
 
 class ZipPagingTest(_TempCase):

@@ -25,7 +25,7 @@ import zlib
 from pathlib import Path
 
 from app import i18n
-from app.structure.adapters import lazy_common
+from app.structure.adapters import lazy_common, tiff
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
     PREVIEW_MAX_BYTES,
@@ -81,6 +81,51 @@ _M = i18n.Catalog({
     "ICC 色彩配置": "ICC color profile",
     "像素/米": "pixels/meter",
     "未知单位": "unknown unit",
+    # eXIf / tRNS / sBIT / bKGD / gAMA / cHRM / pHYs 字段
+    "EXIF 元数据": "EXIF metadata",
+    "EXIF 元数据（TIFF 头无效）": "EXIF metadata (invalid TIFF header)",
+    "{} 项调色板 Alpha": "{} palette alpha entries",
+    "Alpha {}": "Alpha {}",
+    "透明灰度": "Transparent gray level",
+    "透明灰度 {}": "Transparent gray level {}",
+    "透明色 {}": "Transparent color {}",
+    "透明 红": "Transparent red",
+    "透明 绿": "Transparent green",
+    "透明 蓝": "Transparent blue",
+    "tRNS 长度不足（{} B）": "tRNS is too short ({} B)",
+    "颜色类型 {} 不适用 tRNS": "Color type {} does not use tRNS",
+    "有效位 灰度": "Significant gray bits",
+    "有效位 红": "Significant red bits",
+    "有效位 绿": "Significant green bits",
+    "有效位 蓝": "Significant blue bits",
+    "有效位 Alpha": "Significant alpha bits",
+    "背景索引": "Background index",
+    "背景灰度": "Background gray level",
+    "背景 红": "Background red",
+    "背景 绿": "Background green",
+    "背景 蓝": "Background blue",
+    "建议背景色 {}": "Suggested background {}",
+    "{} 位 → {} 级": "{} bit → {} levels",
+    "伽马值": "Gamma value",
+    "白点 x": "White point x",
+    "白点 y": "White point y",
+    "红 x": "Red x",
+    "红 y": "Red y",
+    "绿 x": "Green x",
+    "绿 y": "Green y",
+    "蓝 x": "Blue x",
+    "蓝 y": "Blue y",
+    "X 轴像素密度": "Horizontal pixel density",
+    "Y 轴像素密度": "Vertical pixel density",
+    "单位": "Unit",
+    "{} dpi": "{} dpi",
+    "gAMA 长度不足（{} B）": "gAMA is too short ({} B)",
+    "cHRM 长度不足（{} B）": "cHRM is too short ({} B)",
+    "pHYs 长度不足（{} B）": "pHYs is too short ({} B)",
+    "bKGD 长度不足（{} B）": "bKGD is too short ({} B)",
+    "sBIT 长度不足（{} B）": "sBIT is too short ({} B)",
+    "颜色类型 {} 不适用 sBIT": "Color type {} does not use sBIT",
+    "颜色类型 {} 不适用 bKGD": "Color type {} does not use bKGD",
     "剩余 {} B 不足一个块头（已截断）": (
         "Remaining {} B is shorter than a chunk header (truncated)"
     ),
@@ -334,6 +379,289 @@ def _describe_chunk(data, name: str, start: int, payload: int) -> object:
     return ""
 
 
+# ---------------------------------------------------------------------------
+# 辅助块字段：tRNS / sBIT / bKGD / gAMA / cHRM / pHYs
+# ---------------------------------------------------------------------------
+
+
+def _ihdr_params(data, size: int) -> dict:
+    """读 IHDR 的颜色类型与位深（IHDR 必须是首块）；缺失时颜色类型为 -1。"""
+    info = {"color": -1, "depth": 0}
+    head = SIGNATURE_LEN + 8
+    if size >= head + 13 and bytes(
+        data[SIGNATURE_LEN + 4:SIGNATURE_LEN + 8]
+    ) == b"IHDR":
+        info["depth"] = data[head + 8]
+        info["color"] = data[head + 9]
+    return info
+
+
+def _plte_entry(data, size: int, index: int) -> str:
+    """在 IHDR 之后、IDAT 之前找 PLTE，取第 index 个颜色（#RRGGBB）；否则空串。"""
+    pos = SIGNATURE_LEN
+    for _ in range(64):
+        if pos + 8 > size:
+            return ""
+        length = _read_be32(data, pos)
+        ctype = bytes(data[pos + 4:pos + 8])
+        data_start = pos + 8
+        if ctype == b"PLTE":
+            offset = data_start + index * 3
+            if index >= 0 and offset + 3 <= min(data_start + length, size):
+                return (
+                    f"#{data[offset]:02X}{data[offset + 1]:02X}{data[offset + 2]:02X}"
+                )
+            return ""
+        if ctype in (b"IDAT", b"IEND"):
+            return ""
+        pos = data_start + length + 4
+    return ""
+
+
+def _trns_fields(data, start: int, payload: int, header: dict):
+    """tRNS：索引色给逐项 Alpha，灰度/真彩给透明色（16 位样本）。"""
+    fields: list[dict] = []
+    color = header["color"]
+    parts: list[object] = []
+    if color == 3:
+        parts.append(_M("{} 项调色板 Alpha", payload))
+        for index in range(min(payload, 256)):
+            alpha = data[start + index]
+            text = f"{alpha} / 255"
+            swatch = _plte_entry(data, len(data), index)
+            if swatch:
+                text += f" · {swatch}"
+            fields.append(
+                lazy_common.field_descriptor(
+                    data, _M("Alpha {}", index), start + index, 1, text
+                )
+            )
+        return fields, i18n.join(" · ", *parts)
+    if color == 0:
+        if payload >= 2:
+            gray = _read_be16(data, start)
+            parts.append(_M("透明灰度 {}", gray))
+            fields.append(
+                lazy_common.field_descriptor(
+                    data, _M("透明灰度"), start, 2, f"{gray}"
+                )
+            )
+        else:
+            parts.append(_M("tRNS 长度不足（{} B）", payload))
+    elif color == 2:
+        if payload >= 6:
+            red = _read_be16(data, start)
+            green = _read_be16(data, start + 2)
+            blue = _read_be16(data, start + 4)
+            parts.append(
+                _M("透明色 {}", f"#{red:04X}{green:04X}{blue:04X}")
+            )
+            for label, offset in (
+                (_M("透明 红"), 0),
+                (_M("透明 绿"), 2),
+                (_M("透明 蓝"), 4),
+            ):
+                value = _read_be16(data, start + offset)
+                fields.append(
+                    lazy_common.field_descriptor(
+                        data, label, start + offset, 2, f"{value}"
+                    )
+                )
+        else:
+            parts.append(_M("tRNS 长度不足（{} B）", payload))
+    else:
+        parts.append(_M("颜色类型 {} 不适用 tRNS", color))
+    return fields, i18n.join(" · ", *parts)
+
+
+_SBIT_CHANNELS: dict[int, tuple[object, ...]] = {
+    0: (_M("有效位 灰度"),),
+    2: (_M("有效位 红"), _M("有效位 绿"), _M("有效位 蓝")),
+    3: (_M("有效位 红"), _M("有效位 绿"), _M("有效位 蓝")),
+    4: (_M("有效位 灰度"), _M("有效位 Alpha")),
+    6: (_M("有效位 红"), _M("有效位 绿"), _M("有效位 蓝"), _M("有效位 Alpha")),
+}
+
+
+def _sbit_fields(data, start: int, payload: int, header: dict):
+    """sBIT：每通道 1 字节有效位数。"""
+    channels = _SBIT_CHANNELS.get(header["color"], ())
+    fields: list[dict] = []
+    parts: list[object] = []
+    for index, label in enumerate(channels):
+        if index >= payload:
+            parts.append(_M("sBIT 长度不足（{} B）", payload))
+            break
+        bits = data[start + index]
+        levels = 1 << min(bits, 16) if bits else 1
+        text = _M("{} 位 → {} 级", bits, f"{levels:,}")
+        fields.append(
+            lazy_common.field_descriptor(data, label, start + index, 1, text)
+        )
+        parts.append(text)
+    if not channels:
+        parts.append(_M("颜色类型 {} 不适用 sBIT", header["color"]))
+    return fields, i18n.join(" · ", *parts)
+
+
+def _bkgd_fields(data, start: int, payload: int, header: dict):
+    """bKGD：索引 1 B / 灰度 2 B / 真彩 6 B（每通道 16 位）。"""
+    fields: list[dict] = []
+    color = header["color"]
+    if color == 3:
+        if payload >= 1:
+            index = data[start]
+            swatch = _plte_entry(data, len(data), index)
+            text = f"{index}" + (f" · {swatch}" if swatch else "")
+            fields.append(
+                lazy_common.field_descriptor(
+                    data, _M("背景索引"), start, 1, text
+                )
+            )
+            return fields, _M("建议背景色 {}", text)
+        return fields, _M("bKGD 长度不足（{} B）", payload)
+    if color in (0, 4):
+        if payload >= 2:
+            gray = _read_be16(data, start)
+            fields.append(
+                lazy_common.field_descriptor(
+                    data, _M("背景灰度"), start, 2, f"{gray}"
+                )
+            )
+            return fields, _M("建议背景色 {}", f"{gray}")
+        return fields, _M("bKGD 长度不足（{} B）", payload)
+    if color in (2, 6):
+        if payload >= 6:
+            red = _read_be16(data, start)
+            green = _read_be16(data, start + 2)
+            blue = _read_be16(data, start + 4)
+            for label, offset in (
+                (_M("背景 红"), 0),
+                (_M("背景 绿"), 2),
+                (_M("背景 蓝"), 4),
+            ):
+                value = _read_be16(data, start + offset)
+                fields.append(
+                    lazy_common.field_descriptor(
+                        data, label, start + offset, 2, f"{value}"
+                    )
+                )
+            return fields, _M(
+                "建议背景色 {}", f"#{red:04X}{green:04X}{blue:04X}"
+            )
+        return fields, _M("bKGD 长度不足（{} B）", payload)
+    return fields, _M("颜色类型 {} 不适用 bKGD", color)
+
+
+def _gama_fields(data, start: int, payload: int, _header: dict):
+    if payload < 4:
+        return [], _M("gAMA 长度不足（{} B）", payload)
+    gamma = _read_be32(data, start) / 100000
+    return [
+        lazy_common.field_descriptor(
+            data, _M("伽马值"), start, 4, f"{gamma:.5f}"
+        )
+    ], ""
+
+
+_CHRM_FIELDS: tuple[tuple[object, int], ...] = (
+    (_M("白点 x"), 0),
+    (_M("白点 y"), 4),
+    (_M("红 x"), 8),
+    (_M("红 y"), 12),
+    (_M("绿 x"), 16),
+    (_M("绿 y"), 20),
+    (_M("蓝 x"), 24),
+    (_M("蓝 y"), 28),
+)
+
+
+def _chrm_fields(data, start: int, payload: int, _header: dict):
+    """cHRM：白点与三原色的 x/y 色度坐标（各为 u32 定点 / 100000）。"""
+    fields: list[dict] = []
+    for label, offset in _CHRM_FIELDS:
+        if offset + 4 > payload:
+            return fields, _M("cHRM 长度不足（{} B）", payload)
+        value = _read_be32(data, start + offset) / 100000
+        fields.append(
+            lazy_common.field_descriptor(
+                data, label, start + offset, 4, f"{value:.4f}"
+            )
+        )
+    return fields, ""
+
+
+def _phys_fields(data, start: int, payload: int, _header: dict):
+    """pHYs：X/Y 像素密度与单位（1 = 像素/米，0 = 未知比例）。"""
+    if payload < 9:
+        return [], _M("pHYs 长度不足（{} B）", payload)
+    x = _read_be32(data, start)
+    y = _read_be32(data, start + 4)
+    unit = data[start + 8]
+    unit_text = _M("像素/米") if unit == 1 else _M("未知单位")
+    fields = [
+        lazy_common.field_descriptor(
+            data,
+            _M("X 轴像素密度"),
+            start,
+            4,
+            _M("{} dpi", f"{x * 0.0254:.1f}") if unit == 1 else f"{x}",
+        ),
+        lazy_common.field_descriptor(
+            data,
+            _M("Y 轴像素密度"),
+            start + 4,
+            4,
+            _M("{} dpi", f"{y * 0.0254:.1f}") if unit == 1 else f"{y}",
+        ),
+        lazy_common.field_descriptor(
+            data, _M("单位"), start + 8, 1, unit_text
+        ),
+    ]
+    return fields, ""
+
+
+_AUX_FIELD_BUILDERS = {
+    "tRNS": _trns_fields,
+    "sBIT": _sbit_fields,
+    "bKGD": _bkgd_fields,
+    "gAMA": _gama_fields,
+    "cHRM": _chrm_fields,
+    "pHYs": _phys_fields,
+}
+
+
+def _aux_chunk(
+    data,
+    name: str,
+    pos: int,
+    data_start: int,
+    payload: int,
+    next_pos: int,
+    truncated: bool,
+    crc_note: object,
+) -> dict | None:
+    """已知辅助块 → 字段节点；无法解析时返回 None（退回 Data/CRC 字节节点）。"""
+    builder = _AUX_FIELD_BUILDERS.get(name)
+    if builder is None:
+        return None
+    fields, detail = builder(data, data_start, payload, _ihdr_params(data, len(data)))
+    if not fields:
+        return None
+    desc = i18n.join(" · ", detail, f"{payload} B")
+    return {
+        "type": "chunk",
+        "label": name,
+        "start": pos,
+        "end": next_pos,
+        "description": desc + crc_note,
+        "container": True,
+        "has_children": True,
+        "truncated": truncated,
+        "child": ("fields", fields),
+    }
+
+
 def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
     """解析 pos 处的块：返回 (描述符, 下一个块位置, 是否终止迭代)。"""
     data, size = ctx["data"], ctx["size"]
@@ -449,6 +777,41 @@ def _chunk_descriptor(ctx: dict, pos: int) -> tuple[dict, int, bool]:
             "truncated": truncated,
             "value": ("hex", pos, next_pos),
         }, next_pos, True
+
+    if name == "eXIf":
+        tctx = tiff.context(data, data_start, payload)
+        if tctx is not None:
+            return {
+                "type": "chunk",
+                "label": name,
+                "start": pos,
+                "end": next_pos,
+                "description": i18n.join(
+                    " · ", _M("EXIF 元数据"), f"{payload} B"
+                ) + crc_note,
+                "container": True,
+                "has_children": True,
+                "truncated": truncated,
+                "child": ("tiff", tctx),
+            }, next_pos, overrun
+        # TIFF 头无效：保留字节节点，只把原因写进描述
+        return {
+            "type": "chunk",
+            "label": name,
+            "start": pos,
+            "end": next_pos,
+            "description": i18n.join(
+                " · ", _M("EXIF 元数据（TIFF 头无效）"), f"{payload} B"
+            ) + crc_note,
+            "truncated": True,
+            "value": ("hex", pos, next_pos),
+        }, next_pos, overrun
+
+    aux = _aux_chunk(
+        data, name, pos, data_start, payload, next_pos, truncated, crc_note
+    )
+    if aux is not None:
+        return aux, next_pos, overrun
 
     detail = _describe_chunk(data, name, data_start, payload)
     desc = i18n.join(" · ", detail, f"{payload} B")
@@ -569,6 +932,9 @@ def _children(ctx: dict, desc: dict | None):
     """根（desc 为 None）或某个节点的子项迭代器。"""
     if desc is None:
         return _iter_chunks(ctx)
+    # eXIf 展开出的 TIFF 节点：交给 TIFF 适配器（它自带 ctx 与 child 规格）
+    if desc.get("ctx") is not None:
+        return tiff.children(desc)
     child = desc.get("child")
     if not child:
         return iter(())
@@ -582,6 +948,8 @@ def _children(ctx: dict, desc: dict | None):
         return _idat_chunk_descriptors(child[1])
     if kind == "chunk":
         return _chunk_children(child[1], child[2], child[3])
+    if kind == "tiff":
+        return tiff.iter_children(child[1])
     return iter(())
 
 
@@ -593,6 +961,10 @@ def _resolve_value(data, spec: tuple) -> tuple[str, bool]:
         if error:
             return str(error), False
         return lazy_common.value_text(text)
+    if spec[0] == "tag":
+        return tiff.format_entry_value(
+            data, spec[1], spec[2], spec[3], spec[4], spec[5]
+        )
     return lazy_common.resolve_value(data, spec)
 
 
