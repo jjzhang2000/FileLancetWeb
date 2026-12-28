@@ -113,6 +113,13 @@ export function MainPage() {
   const [contentHeight, setContentHeight] = useState<number | null>(null);
   // 结构树里点开的数据节点：节点框挂在结构框下方，高度与结构框一致
   const [openNode, setOpenNode] = useState<DataNodeTarget | null>(null);
+  // 图片预览首次切到「预览」后保持挂载（只隐藏不卸载）：对象 URL 与已解码位图
+  // 直接复用，来回切 Tab 不再重新请求 /image-preview。换文件时 id 变化自然卸载。
+  const [imageMountedFor, setImageMountedFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab === "image" && fileInfo) setImageMountedFor(fileInfo.id);
+  }, [activeTab, fileInfo]);
 
   // 换文件时收起节点框，避免上一份文件的节点挂在新结构上
   useEffect(() => {
@@ -567,7 +574,19 @@ export function MainPage() {
 
             {activeTab === "pdf" && <PdfPreview fileId={fileInfo.id} />}
 
-            {activeTab === "image" && <ImageViewer fileId={fileInfo.id} />}
+            {analysis.preview === "image" &&
+              (imageMountedFor === fileInfo.id || activeTab === "image") && (
+              <div
+                aria-hidden={activeTab !== "image"}
+                className={
+                  activeTab === "image"
+                    ? "absolute inset-0 flex min-h-0 flex-col"
+                    : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col overflow-hidden"
+                }
+              >
+                <ImageViewer fileId={fileInfo.id} />
+              </div>
+            )}
 
             {activeTab === "bytes" && (
               <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />

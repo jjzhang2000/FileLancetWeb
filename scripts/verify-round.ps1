@@ -111,6 +111,7 @@ try {
         Invoke-Step 'E2E 节点框' (Join-Path $repo 'frontend') { npm run e2e:node-box }
         Invoke-Step 'E2E EPUB 预览' (Join-Path $repo 'frontend') { npm run e2e:epub-preview }
         Invoke-Step 'E2E PDF 预览' (Join-Path $repo 'frontend') { npm run e2e:pdf-preview }
+        Invoke-Step 'E2E 图片预览缓存' (Join-Path $repo 'frontend') { npm run e2e:image-preview }
         Invoke-Step 'E2E BMP/PSD 结构' (Join-Path $repo 'frontend') { npm run e2e:bmp-psd }
     }
 }

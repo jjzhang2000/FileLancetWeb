@@ -30,7 +30,7 @@
 | GET | `/filelancet/api/file/{id}/pdf/page` | `?index=0&width=800` | PNG 原始字节 + `image/png` | PDF 单页渲染：按前端实测页宽（夹在 120–1600 px）等比缩放；页码越界、加密、损坏都给可读 400 |
 | GET | `/filelancet/api/file/{id}/exif` | — | `{ "entries": [{ "tag_id", "tag_name", "value", "ifd", "detail?" }] }` | 提取图片 EXIF 属性；XMP / ICC / MakerNote 这类大段字节附带 `detail` 展开树 |
 | GET | `/filelancet/api/file/{id}/raw` | — | 原始文件字节流 | 下载原始文件 |
-| GET | `/filelancet/api/file/{id}/image-preview` | — | 可直接渲染的图片字节流 | 图片预览 Tab：普通图片回原始字节；CR2 / CRW 返回内嵌 JPEG（`image/jpeg`），浏览器无法解码 RAW 容器时不再断链 |
+| GET | `/filelancet/api/file/{id}/image-preview` | — | 可直接渲染的图片字节流（`Cache-Control: private, max-age=600` + `ETag`，条件命中回 304） | 图片预览 Tab：普通图片回原始字节；CR2 / CRW 返回内嵌 JPEG（`image/jpeg`），浏览器无法解码 RAW 容器时不再断链。字节是文件内容的纯函数，允许浏览器复用，避免每次切 Tab 重传整份图片 |
 
 ### 文件生命周期
 
@@ -234,7 +234,7 @@ App
 | `EpubPreview` | EPUB 书籍预览：按 OPF 阅读顺序逐章请求 `/epub/chapter`，正文排进「列宽=页宽、容器高=页高」的多列容器，靠断列分页——段落/标题/列表项/图片按不可分割单元整块留在同一页，单块超页时按行续排、大图等比缩到一页内；页宽/页高取内容框实测值（ResizeObserver + 图片解码 + 字体就绪后重新标定），一页一屏、无内部滚动条（内容框 `overflow: hidden` + 整块 `translateX(-页码×页宽)`）；正文排版由 `index.css` 的 `.epub-flow` 作用域样式接管（书内 `<style>`/`style`/`class` 已被后端剥离，字体沿用站点正文字体）；滚轮沿用 `useWheelPaging`（一次手势一页），本章末页继续翻即加载下一章第一页，翻上一页则停到上一章末页，首页/末页按章节表两端定位，翻页栏常驻显示「第 x / y 页 · 第 i / n 章 + 章节标题」；注入的 HTML 是后端白名单净化结果，图片经 `data-epub-path` 换成 `/epub/resource` 直链 |
 | `PdfPreview` | PDF 书籍预览：请求 `/pdf` 取书名与页数，按内容框实测宽度（×设备像素比，夹在 320–1600 px）请求 `/pdf/page`，图片 contain 居中、一页一屏、内容框 `overflow: hidden`，不产生内部滚动条与横向滚动；滚轮沿用 `useWheelPaging`（一次手势一页），翻页栏与 EPUB / Hex 同构（首页/上一页/下一页/末页 + 居中「第 x / y 页」），相邻页预取避免闪白；加载态与错误态共用同一张固定高度卡片，切换 Tab 与翻页都不改变卡片高度、不移动页面其他区域 |
 | `HexViewer` | 左侧地址栏 + 中间十六进制 + 右侧 ASCII；行文本直接渲染后端 `dump`（与结构树字节节点同一实现），分页加载，首页/前一页/后一页/末页导航 |
-| `ImageViewer` | 仅负责图片预览（自适应缩放），取 `/image-preview`（RAW 由后端取内嵌 JPEG）；结构展示交给 StructureView |
+| `ImageViewer` | 仅负责图片预览（自适应缩放），取 `/image-preview`（RAW 由后端取内嵌 JPEG）；结构展示交给 StructureView。首次切到预览后由 MainPage 保留挂载：切走只隐藏（绝对定位 + `invisible`）不卸载，Blob 对象 URL 与已解码位图全程复用，来回切 Tab 不重新请求、不重新解码 |
 | `StructureView` | 请求 `/structure`，渲染规范链接与结构树；全部格式统一走 `LazyStructureTree`。数据节点点击后把选择交给 MainPage（结构框自身高度不变），由 MainPage 在固定内容框之后渲染 `NodeViewPanel`，高度与结构框一致；在内容区内保留挂载：切到其他标签时只隐藏（绝对定位 + `invisible`），不卸载，展开层级/已加载分页/滚动位置均保留 |
 | `LazyStructureTree` | 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/PNG/GIF/BMP/PSD/ZIP/EPUB/PDF 共用）：名称/索引、类型、偏移、大小、值五列；展开节点与「加载更多」按需请求，长值展开取完整值；数据节点行只显示偏移与大小并支持点击（不再内联 hexdump），文本节点保留「摘要 → 全文」；加载函数由 props 注入（文件结构或解压结构共用同一棵树）；偏移列统一 `0x` + 8 位小写十六进制（与 Hex 地址列同口径），节点类型按当前界面语言展示（英文用短词，保证 64px 类型列不被截断） |
 | `NodeViewPanel` | 数据节点框：头部显示节点名、偏移/大小与关闭按钮，Tab 从左到右为预览 / 解压结构 / Hex（能力不适用时隐藏，默认选第一个可用），Hex 每页 16 行、地址列取文件绝对偏移；预览图片按 Blob、文本等宽、HTML 空 sandbox iframe；解压结构用同一套 `LazyStructureTree` 渲染 `/node/structure`，地址为「节点起点 + 解压内容相对偏移」的参照值；内容区绝对定位叠放，已访问 Tab 保持挂载，切 Tab 与翻页不改变高度 |
@@ -292,6 +292,22 @@ BMP（`image/bmp`）与 PSD（`image/vnd.adobe.photoshop`）同理。CR2 内容�
 按 `cr2` 解析；`.tif/.tiff` 仍按 TIFF，两者互不误判。
 结构格式还有文件头签名兜底：`.jpg` 里是无法识别的乱码时 `structure_available=false`，
 不渲染结构标签页，直接回退 Hex。
+
+图片预览标签页的驻留与缓存（一次加载、反复切换复用）：
+  1. 前端按「首次访问后保留挂载」处理：`MainPage` 用 `imageMountedFor` 记住首次切到
+     预览的文件 id，之后切到结构 / Hex 只把内容区改成绝对定位 + `invisible`，不卸载
+     `ImageViewer`；换文件时 id 不匹配自然卸载并释放对象 URL。这样 Blob URL 与浏览器
+     已解码的位图都复用，来回切 Tab 不再发起 `/image-preview`，也没有重新解码等待；
+  2. 后端 `/image-preview` 不再回 `no-store`：按上传 id + 大小 + 表示（`source` 原字节 /
+     `cr2`/`crw` 内嵌 JPEG）生成强 `ETag`，`Cache-Control: private, max-age=600`；
+     `If-None-Match` 命中（含 `W/` 与列表形式）在读取、切片文件之前就返回 304，
+     RAW 也不会为了一次校验再整份读盘；
+  3. HTML 入口的 `no-cache` 只作用于 `index.html` / `about.*.md`（见部署文档 nginx
+     配置），与预览二进制无关；`/assets/` 仍长缓存；
+  4. 验收由 `frontend/e2e/image-preview.mjs`（`npm run e2e:image-preview`）覆盖：
+     首次预览恰好 1 次请求且响应带 ETag / max-age，来回切 3 轮后请求数仍为 1、
+     图片 src 与 naturalWidth 不变、切回耗时低于 400ms。
+
 
 结构树的数据类节点（Data / Value / 子块 / 条带 …）只给偏移与大小，字节内容一律
 不在树里渲染：行内只有长度摘要，点击后在结构框下方的节点框里按需查看

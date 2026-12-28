@@ -775,6 +775,52 @@ class ImagePreviewApiTest(unittest.TestCase):
         self.assertTrue(response.headers["content-type"].startswith("image/jpeg"))
         self.assertEqual(response.content, raw)
 
+    def test_jpeg_preview_is_cacheable_and_revalidates_to_304(self):
+        """普通图片：允许浏览器缓存，重复请求带 If-None-Match 只回 304。"""
+        file_id = self._upload("plain.jpg", _tiny_jpeg())
+
+        first = self.client.get(f"/api/file/{file_id}/image-preview")
+        self.assertEqual(first.status_code, 200)
+        cache = first.headers["cache-control"]
+        self.assertIn("private", cache)
+        self.assertIn("max-age=600", cache)
+        etag = first.headers["etag"]
+        self.assertTrue(etag)
+
+        second = self.client.get(
+            f"/api/file/{file_id}/image-preview",
+            headers={"If-None-Match": etag},
+        )
+        self.assertEqual(second.status_code, 304)
+        self.assertEqual(second.content, b"")
+        self.assertEqual(second.headers["etag"], etag)
+        self.assertEqual(second.headers["cache-control"], cache)
+
+    def test_raw_preview_is_cacheable_and_revalidates_to_304(self):
+        """RAW 内嵌 JPEG：与原字节是不同表示，同样按 ETag 缓存并支持 304。"""
+        file_id = self._upload("sample.crw", crw_bytes())
+
+        first = self.client.get(f"/api/file/{file_id}/image-preview")
+        self.assertEqual(first.status_code, 200)
+        self.assertIn("private, max-age=600", first.headers["cache-control"])
+        etag = first.headers["etag"]
+        self.assertTrue(etag)
+
+        second = self.client.get(
+            f"/api/file/{file_id}/image-preview",
+            headers={"If-None-Match": f"W/{etag}"},
+        )
+        self.assertEqual(second.status_code, 304)
+        self.assertEqual(second.content, b"")
+
+        # 不匹配的 ETag 仍回完整图片，不能误用缓存
+        third = self.client.get(
+            f"/api/file/{file_id}/image-preview",
+            headers={"If-None-Match": '"stale"'},
+        )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(_decode(third.content), "JPEG 8x8")
+
 
 if __name__ == "__main__":
     unittest.main()

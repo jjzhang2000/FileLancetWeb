@@ -1,7 +1,7 @@
 """File-related API routes."""
 
 import httpx
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app import i18n
@@ -101,6 +101,30 @@ def _not_found(exc: Exception) -> HTTPException:
             i18n.Msg(((str(exc), _M("文件不存在或已过期").en),)), "FILE_NOT_FOUND"
         ),
     )
+
+
+# 图片预览允许浏览器缓存的时长：预览字节是文件内容的纯函数，上传后不再变化，
+# 由 ETag 兜底校验，过期后浏览器只发一个 304，不会重新传整份图片。
+_IMAGE_PREVIEW_MAX_AGE = 600
+
+
+def _image_preview_headers(file_id: str, size: int, variant: str) -> dict:
+    """图片预览的缓存头：id 与大小唯一标识本次上传，variant 区分原字节与内嵌 JPEG。"""
+    return {
+        "ETag": f'"{file_id}-{size}-{variant}"',
+        "Cache-Control": f"private, max-age={_IMAGE_PREVIEW_MAX_AGE}",
+    }
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """按 RFC 9110 判断 If-None-Match 是否命中（兼容弱校验与逗号列表）。"""
+    if not if_none_match:
+        return False
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate in ("*", etag, f"W/{etag}"):
+            return True
+    return False
 
 
 @router.post("/file/upload")
@@ -712,12 +736,15 @@ def get_raw(file_id: str):
 
 
 @router.get("/file/{file_id}/image-preview")
-def get_image_preview(file_id: str):
+def get_image_preview(file_id: str, request: Request):
     """图片预览：浏览器不能直接解码的 RAW（CR2 / CRW）取内嵌 JPEG。
 
     普通图片仍按原始字节下发（与 ``/raw`` 一致，但不带下载文件名）；RAW 容器
     直接下发会让 ``<img>`` 断链，因此由注册表的 ``image_preview_provider`` 按
     真实偏移/长度取出完整内嵌 JPEG，并声明正确的 ``image/jpeg``。
+
+    预览字节只由文件内容决定，按 ETag + ``private, max-age`` 允许浏览器复用；
+    条件命中时在读取/切片文件之前就返回 304，避免重复整份字节传输。
     """
     try:
         info = file_service.get_file_info(file_id)
@@ -726,16 +753,22 @@ def get_image_preview(file_id: str):
             info["filename"], info["mime_type"], info["mime_type_detected"]
         )
         provider = spec.image_preview_provider if spec.image_preview else None
+        headers = _image_preview_headers(
+            file_id, info["size"], spec.id if provider else "source"
+        )
+        if _etag_matches(request.headers.get("if-none-match"), headers["ETag"]):
+            return Response(status_code=304, headers=headers)
         if provider is None:
             return FileResponse(
                 path,
                 media_type=info.get("mime_type") or "application/octet-stream",
+                headers=headers,
             )
         raw, mime = provider(path)
         return Response(
             content=raw,
             media_type=mime,
-            headers={"Cache-Control": "no-store"},
+            headers=headers,
         )
     except FileNotFoundError as e:
         raise _not_found(e)
