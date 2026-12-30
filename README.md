@@ -1,6 +1,6 @@
 # FileLancetWeb
 
-基于 Web 的文件预览与分析工具。支持上传/拖拽导入文件（URL 导入默认关闭），为 TXT 文件提供编码检测、文本统计和搜索高亮，为二进制文件提供 Hex 视图和哈希校验，为图片文件提供预览、EXIF 属性解析与 JPEG 二进制结构树。
+基于 Web 的文件预览与分析工具。支持上传/拖拽导入文件，为 TXT 文件提供编码检测、文本统计和搜索高亮，为二进制文件提供 Hex 视图和哈希校验，为图片文件提供预览、EXIF 属性解析与 JPEG 二进制结构树。
 
 详情参见 [需求文档](.trae/documents/requirements.md) 和 [设计文档](.trae/documents/design.md)。
 
@@ -21,18 +21,6 @@ cd frontend && npm run dev
 Windows 用户可直接双击 `run.bat`，自动启动前后端并打开浏览器。
 
 访问 `http://localhost:5173/filelancet/`
-
-## URL 导入（默认关闭）
-
-出于 SSRF 风险考虑，URL 导入功能默认关闭，`POST /filelancet/api/file/url` 会直接返回 `403 URL_IMPORT_DISABLED`，不会发起任何出站请求。
-
-如需启用，设置环境变量后重启后端：
-
-```bash
-export FLL_ENABLE_URL_IMPORT=1
-```
-
-启用前请自行补充 SSRF 防护（目标域名白名单、内网/环回地址拦截、重定向校验等），并注意该下载路径当前会将响应体整体读入内存。
 
 ## 生产部署
 

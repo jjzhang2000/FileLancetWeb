@@ -9,7 +9,6 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import filetype
-import httpx
 
 from app.config import MAX_UPLOAD_BYTES, TEMP_DIR, UPLOAD_CHUNK_SIZE
 
@@ -53,43 +52,6 @@ def save_upload(upload_file) -> dict:
         "filename": upload_file.filename,
         "size": size,
         **_detect_type_info(file_path, upload_file.filename),
-    }
-    _file_registry[file_id] = {**info, "path": file_path}
-    return info
-
-
-def download_from_url(url: str) -> dict:
-    """从 URL 下载文件并保存到临时目录。"""
-    file_id = _generate_id()
-
-    # 先用 HEAD 请求尝试获取文件名
-    filename = ""
-    try:
-        head_resp = httpx.head(url, follow_redirects=True, timeout=10)
-        content_disposition = head_resp.headers.get("content-disposition", "")
-        if "filename=" in content_disposition:
-            filename = content_disposition.split("filename=")[-1].strip("\"'")
-    except Exception:
-        pass
-
-    # GET 下载文件
-    with httpx.stream("GET", url, follow_redirects=True, timeout=60) as resp:
-        resp.raise_for_status()
-        if not filename:
-            # 从 URL 路径提取文件名
-            filename = Path(url.split("?")[0]).name or "downloaded"
-
-        ext = Path(filename).suffix
-        file_path = TEMP_DIR / f"{file_id}{ext}"
-
-        content = resp.read()
-        file_path.write_bytes(content)
-
-    info = {
-        "id": file_id,
-        "filename": filename,
-        "size": len(content),
-        **_detect_type_info(file_path, filename),
     }
     _file_registry[file_id] = {**info, "path": file_path}
     return info

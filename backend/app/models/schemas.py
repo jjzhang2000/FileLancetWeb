@@ -22,10 +22,6 @@ class FileUploadResponse(BaseModel):
     size: int
 
 
-class URLRequest(BaseModel):
-    url: str
-
-
 class TextContent(BaseModel):
     content: str
     encoding: str

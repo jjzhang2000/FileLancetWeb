@@ -1,11 +1,10 @@
 """File-related API routes."""
 
-import httpx
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app import i18n
-from app.config import ENABLE_URL_IMPORT, MAX_UPLOAD_BYTES
+from app.config import MAX_UPLOAD_BYTES
 from app.models.schemas import (
     EpubChapter,
     EpubOutline,
@@ -22,7 +21,6 @@ from app.models.schemas import (
     TextContent,
     TextPage,
     TextStats,
-    URLRequest,
 )
 from app.services import (
     analysis_service,
@@ -41,9 +39,6 @@ router = APIRouter(tags=["file"])
 # 路由层自有文案（中文模板 → 英文模板）
 _M = i18n.Catalog({
     "文件大小超过上限（最大 {}MB）": "File exceeds the size limit ({} MB)",
-    "URL 导入功能已关闭": "URL import is disabled",
-    "下载失败: HTTP {}": "Download failed: HTTP {}",
-    "下载失败: {}": "Download failed: {}",
     "不支持的编码: {}": "Unsupported encoding: {}",
     "无法解析该文件的结构": "Unable to parse the structure of this file",
     "无法读取该节点的数据": "Unable to read the data of this node",
@@ -148,38 +143,6 @@ def upload_file(file: UploadFile = File(...)):
             detail=_detail(
                 i18n.Msg(((str(e), _M("上传失败").en),)), "UPLOAD_FAILED"
             ),
-        )
-
-
-@router.post("/file/url")
-def load_from_url(req: URLRequest):
-    """通过 URL 加载文件"""
-    if not ENABLE_URL_IMPORT:
-        # 关闭状态直接短路：不解析 URL、不发起任何出站请求，避免 SSRF
-        raise HTTPException(
-            status_code=403,
-            detail=_detail(_M("URL 导入功能已关闭"), "URL_IMPORT_DISABLED"),
-        )
-    try:
-        info = file_service.download_from_url(req.url)
-        stats_service.increment_analyzed_files()
-        return FileUploadResponse(**info)
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_detail(
-                _M("下载失败: HTTP {}", e.response.status_code), "DOWNLOAD_FAILED"
-            ),
-        )
-    except httpx.RequestError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_detail(_M("下载失败: {}", str(e)), "DOWNLOAD_FAILED"),
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=_detail(i18n.Msg(((str(e), str(e)),)), "DOWNLOAD_FAILED"),
         )
 
 

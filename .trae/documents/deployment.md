@@ -266,17 +266,15 @@ sudo systemctl status filelancet-backend --no-pager
 
 ## 六、环境变量与运行约束
 
-`/etc/filelancet/backend.env` 当前包含四个键（值保持线上现状，不要随意改）：
+`/etc/filelancet/backend.env` 当前包含三个键（值保持线上现状，不要随意改）：
 
 ```dotenv
 FLL_MAX_UPLOAD_BYTES=104857600
-FLL_ENABLE_URL_IMPORT=false
 FLL_DATA_DIR=/var/lib/filelancet
 FLL_TEMP_DIR=/tmp/filelancetweb
 ```
 
 - `FLL_MAX_UPLOAD_BYTES`：单文件上限，默认 100MB。
-- `FLL_ENABLE_URL_IMPORT`：URL 导入开关，公网部署必须保持关闭（`0`/`false`）。
 - `FLL_DATA_DIR`：运行时持久数据目录（`stats.json`），固定在代码目录之外，整目录解包不会覆盖计数；目录需 `www-data:www-data 0750`。
 - `FLL_TEMP_DIR`：上传会话临时目录。**必须显式设置**：代码默认值改成了项目内 `.tmp/tmp`（本地临时文件治理约定），而 `www-data` 对 `/srv/filelancet/app` 没有写权限，缺这个键会导致启动时 `TEMP_DIR.mkdir` 报 `PermissionError` 且服务反复重启失败。
 - 前端也硬编码 100MB 上限；只改后端不会真正放开。
@@ -502,7 +500,7 @@ sudo systemctl restart filelancet-backend
 curl -s http://127.0.0.1:8000/api/health
 ```
 
-不要修改 `/etc/filelancet/backend.env`，除非明确要调整上传上限或 URL 开关。
+不要修改 `/etc/filelancet/backend.env`，除非明确要调整上传上限。
 
 > `requirements.txt` 已加入 `pypdfium2`（PDF 按页渲染，PDFium 绑定，Apache-2.0 / BSD-3-Clause）；上面这条 `pip install` 会装上对应平台的 wheel。若依赖缺失，`/pdf` 与 `/pdf/page` 返回可读 400（「未安装 PDF 渲染组件」），其余功能不受影响。
 
@@ -693,12 +691,11 @@ sudo systemctl reload nginx
 2. **Let's Encrypt 不再保存账号邮箱**，`update_account` 显示成功但 `show_account` 为 `none`，属平台行为；续期不受影响，到期提醒需外部监控。
 3. 后端单 worker，重启后已上传文件 ID 失效，属预期。
 4. 上传上限 100MB，Nginx 105m；匿名上传存在占盘风险，tmpfiles 每天清 1 天前文件。
-5. URL 导入必须保持关闭。
-6. 服务器无 Node、无 Docker；前端本地构建。
-7. 内存 1.6 GiB，编译/大文件处理注意内存；已有 2 GiB swap。
-8. SSH 22 保留，未改动。
-9. 每天 03:30 自动全站备份到 `/var/backups/filelancet`，只保留最近 3 份；备份含 TLS 私钥与 `backend.env`，仅 root 可读。
-10. PDF 预览由后端 PDFium 按页渲染，单次只渲染当前页、进程内串行执行（PDFium 非线程安全）；渲染组件随 venv 依赖安装，不需要系统级 PDF 工具。
+5. 服务器无 Node、无 Docker；前端本地构建。
+6. 内存 1.6 GiB，编译/大文件处理注意内存；已有 2 GiB swap。
+7. SSH 22 保留，未改动。
+8. 每天 03:30 自动全站备份到 `/var/backups/filelancet`，只保留最近 3 份；备份含 TLS 私钥与 `backend.env`，仅 root 可读。
+9. PDF 预览由后端 PDFium 按页渲染，单次只渲染当前页、进程内串行执行（PDFium 非线程安全）；渲染组件随 venv 依赖安装，不需要系统级 PDF 工具。
 
 ---
 
@@ -781,4 +778,5 @@ sudo systemctl reload nginx
 | 2026-12-26 | 仅前端发布：支持列表「图片」分类补上 PSB，`about.md` 第二行改为 `TIFF / PSD / PSB`（`TIFF / PSD` 起单独一行、` / ` 分隔的写法不变），`dist/about.md` 583 B → 589 B；仅文案改动，构建产物 hash 不变（`index-DpjSxxD1.js` / `index-BsZqGkbm.css`），仍按原子替换（`dist.new` → `dist.old` → `dist` + `reload nginx`）上线；公网确认页面 200、首页引用 `index-DpjSxxD1.js`、`/about.md` 200 且内容含 `TIFF / PSD / PSB`；验证后删除服务器 `dist.old` 与 `/tmp` 上传包，本地 `scripts\clean-tmp.ps1` 沙箱外清理（回收站差值 0）。未 git commit |
 | 2026-12-26 | 前后端同批发布：整体代码整理（对外行为不变）。① 后端新增 `lazy_common.build_tree_result` 统一入口，9 个惰性适配器（BMP/GIF/JPEG/PNG/PSD/TIFF/ZIP/EPUB/PDF）只保留签名校验、子项枚举与可选根摘要/取值；空文件判定、路径定位、`offset/limit` 分页、节点构造与结果装配集中一处。② 字节序读取、data/field/palette/leaf/section 描述符、BOM 描述符、CSS/XML 未闭合块分页、`join_text` 收敛到 `lazy_common`；删除各适配器重复的 `_read_*`、`_data_descriptor`、`_field`、`_palette_descriptors`、`_locate`、`_join`、`_leaf`、`_section`、`_Deadline`、`_paced`。③ 删除未使用的 `get_supported_encodings` / `SUPPORTED_ENCODINGS` / `get_file_size` 与前端 `TextStatistics`、`loadFromURL`、`healthCheck`、`URLRequest`、`buttonVariants` 导出。④ 前端新增 `Pager` / `HexDumpRows` / `PanelNotice` / `PreviewState` / `lib/format`，合并四处四键翻页栏、两处 hexdump 行、五处整块提示、两处书籍空态、地址/大小格式化与 `DataNodeTarget` 类型。⑤ `verify-round.ps1` 纳入 node-box / epub-preview / pdf-preview E2E。验证：383 单测、构建、5 项 E2E 全绿（回收站差值 0）；产物 `index-CqtubgeA.js` 434515 B（`ac47bdd8bb6f414e…`）、`index-CU6QCVqS.css` 34553 B（`d123d89ccda739e7…`）、`index.html` 600 B（`3988f652340e9fff…`）；公网 200、`/filelancet/api/health` ok、BMP 上传 + 结构根层正确；服务器恢复备份 `/root/filelancet-backend-backup-20261226`，清理 `/tmp` 包与 `dist.old`。未 git commit |
 | 2026-12-28 | 前后端同批发布：修复图片预览切 Tab 每次重新下载/解码（JPEG 在「结构」「预览」间来回切要等数秒）。① 前端 `MainPage` 改为「首次访问后保留挂载」：`imageMountedFor` 记住首次切到预览的文件 id，切走只绝对定位 + `invisible` 隐藏，`ImageViewer` 的 Blob 对象 URL 与已解码位图全程复用，换文件时 id 不匹配自然卸载；② 后端 `/image-preview` 去掉 `no-store`，改按「上传 id + 大小 + 表示（`source` / `cr2` / `crw`）」生成强 `ETag` + `Cache-Control: private, max-age=600`，`If-None-Match` 命中（含 `W/` 与列表）在读取、切片文件之前直接 304，RAW 也不再次整份读盘；HTML 入口的 `no-cache` 未改动；③ 单测补 JPEG/RAW 的缓存头、304 与不匹配 ETag 回 200（`test_cr2_crw_structure.py`），新增 `frontend/e2e/image-preview.mjs` 并纳入 `verify-round.ps1`；`verify-round.ps1 -WithE2E` 单测 503/503、构建与 7 项 E2E 全绿（回收站差值 0），产物 `index-CUqMdSU-.js` / `index-B5Q0brEV.css`；④ 按原子替换上线前端，后端覆盖解包 + `pip install -r` + `restart filelancet-backend`，公网页面 200、引用新产物、`/filelancet/api/health` 返回 `{"status":"ok"}`；⑤ 线上浏览器复测（同一份 e2e 指向 `https://artozi.com/filelancet/`）：首次预览 1 次请求且响应带 ETag/max-age，来回切 3 轮请求数仍为 1、图片 src 与 naturalWidth 不变、切回 11/8/10ms；⑥ 收尾：`/var/www/filelancet/dist.old`、`/root/filelancet-backend-backup-20261228` 与 `/tmp` 上传包因清理动作被风险策略拦截而保留（作为回滚点，后续可手工删除）；本地 `clean-tmp.ps1` 沙箱外清理。未 git commit |
+| 2026-12-30 | 前后端同批发布：彻底移除已废弃的 URL 导入功能（存在 SSRF 风险，用户确认不再需要）。① 后端删除 `config.ENABLE_URL_IMPORT` 及随之无用的 `_env_bool`、`POST /file/url` 路由（原默认关闭时的 403 短路逻辑一并移除，现由「路由不存在」返回 404）、`file_service.download_from_url()`、`schemas.URLRequest`，以及路由层三条对应中英文案（「URL 导入功能已关闭」/「下载失败: HTTP {}」/「下载失败: {}」）；`httpx` 仍有 `fastapi.testclient`（Starlette TestClient 依赖）在用，故保留在 `requirements.txt` / `pyproject.toml` 未动。② 前端无残留调用（`loadFromURL` / `URLRequest` 已在 2026-12-26 清理），仅去掉 `types/index.ts` 注释里的「URL 加载」字样。③ 文档：README 删除「URL 导入（默认关闭）」整节并去掉首段括注；`design.md` 删除 API 表 `/file/url` 行与 `download_from_url` 职责行、文件生命周期图改为「上传 ──→ …」；`requirements.md` 导入方式由三种改两种；`deployment.md` 环境变量章节由四个键改三个键并删除该键说明、后端发布注意去掉「URL 开关」、运维注意删除「URL 导入必须保持关闭」并重排后续编号。④ 验证：`scripts\verify-round.ps1 -WithE2E` 单测 503/503、构建与 7 项 E2E 全绿（回收站差值 0），产物 `index-CUqMdSU-.js` 453.67 kB / `index-B5Q0brEV.css` 34.69 kB；TestClient 实测 `POST /api/file/url` → 404、`/openapi.json` 里已无 `file/url`。⑤ 发布：前端按原子替换（`dist.new` → `dist.old` → `dist` + `reload nginx`），后端排除 `data/`、`__pycache__`、`*.pyc` 打包覆盖解包 + `pip install -r` + `restart filelancet-backend`；服务器 `/etc/filelancet/backend.env` 删除 `FLL_ENABLE_URL_IMPORT=false` 与其上方注释，现为三键。⑥ 公网确认：页面 200 且引用 `index-CUqMdSU-.js`、`/filelancet/api/health` 返回 `{"status":"ok"}`、`POST /filelancet/api/file/url` 返回 404（不再是 403）、`/filelancet/api/openapi.json` 无该端点。⑦ 清理：删除服务器 `dist.old`、`/root/filelancet-backend-backup-20261230` 与 `/tmp` 下两个上传包和两个临时脚本；本地 `clean-tmp.ps1` 沙箱外清理。未 git commit |
 

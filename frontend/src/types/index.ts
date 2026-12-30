@@ -12,7 +12,7 @@ export interface FileInfo {
   sha256: string;
 }
 
-/** 文件上传/URL加载响应 */
+/** 文件上传响应 */
 export interface FileUploadResponse {
   id: string;
   filename: string;

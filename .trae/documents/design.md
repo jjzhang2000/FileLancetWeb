@@ -9,7 +9,6 @@
 | 方法 | 路径 | 请求参数 | 响应 | 说明 |
 |---|---|---|---|---|
 | POST | `/filelancet/api/file/upload` | `file` (multipart) | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 上传文件，返回文件 ID |
-| POST | `/filelancet/api/file/url` | `{ "url": "..." }` | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 通过 URL 加载文件 |
 | GET | `/filelancet/api/file/{id}/meta` | — | `{ "filename", "size", "mime", "md5", "sha256" }` | 获取文件元信息 |
 | GET | `/filelancet/api/file/{id}/text` | `?encoding=utf-8&start=1&lines=200` | `{ "encoding", "start_line", "lines": [{ "line", "text", "truncated" }], "has_more", "truncated_lines" }` | 按行分页获取文本，只解码当前页 |
 | GET | `/filelancet/api/file/{id}/text/full` | `?encoding=utf-8` | `{ "content": "...", "encoding": "utf-8" }` | 一次性获取全文（仅小文件 Markdown 预览） |
@@ -35,7 +34,7 @@
 ### 文件生命周期
 
 ```
-上传/URL ──→ 保存到临时目录 ──→ 生成 UUID ──→ API 操作 ──→ 会话结束自动清理
+上传 ──→ 保存到临时目录 ──→ 生成 UUID ──→ API 操作 ──→ 会话结束自动清理
 ```
 
 ---
@@ -49,7 +48,6 @@
 | 职责 | 说明 |
 |---|---|
 | `save_upload(file)` | 接收上传文件，保存到临时目录，返回文件 ID |
-| `download_from_url(url)` | 通过 HTTP 下载远程文件，保存到临时目录 |
 | `get_file_path(id)` | 根据 ID 获取文件路径 |
 | `get_file_info(id)` | 获取文件基本信息（名称、大小、MIME） |
 | `cleanup()` | 清理临时目录中的过期文件 |

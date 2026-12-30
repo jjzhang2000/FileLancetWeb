@@ -101,7 +101,7 @@
 **C 的具体切分：**
 
 - **C1（第一批做）界面壳层 key 化，约 105 条**：`format_label` 19 条、HTTP 错误 19 条、`empty_message` 14 条、`note`/书籍提示 ~35 条、结构异常 ~20 条。
-  - 做法：`HTTPException.detail` 统一为 `{code, message, params}`（`FILE_TOO_LARGE` / `URL_IMPORT_DISABLED` 已是这个形状，属于补齐而非改形状）；`note` 类**增量**增加 `note_code`（保留 `note` 中文作为回退）；`format_label` 增量增加 `format_label_code`。
+  - 做法：`HTTPException.detail` 统一为 `{code, message, params}`（`FILE_TOO_LARGE` / `FILE_NOT_FOUND` 已是这个形状，属于补齐而非改形状）；`note` 类**增量**增加 `note_code`（保留 `note` 中文作为回退）；`format_label` 增量增加 `format_label_code`。
   - 前端 `ApiError` 已有 `code` 字段，直接按 code 查字典；查不到时回退到后端 `message`（中文），再兜底 `Request failed (HTTP n)`。
   - 增量字段而非替换，是**刻意为了不破坏现有 248 条中文断言**（只改 2 条把 `detail` 当字符串的断言）。
 - **C2（第一批不做）深层技术说明，~1330 条**：结构节点的 `description`/`label`、EXIF 术语表。
