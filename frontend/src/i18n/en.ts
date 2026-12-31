@@ -11,6 +11,8 @@ export const en: Messages = {
   "app.subtitle": "Explore file structure, preview contents",
   "main.counterPrefix": "Analyzed",
   "main.counterSuffix": "files",
+  "main.githubRepo": "GitHub source code",
+  "main.githubSource": "Source code",
   "main.markdownTooLarge":
     "This file is large, so the Markdown preview is disabled. Open the Source tab to read it.",
   "main.loading": "Loading...",

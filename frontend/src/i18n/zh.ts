@@ -10,6 +10,8 @@ export const zh = {
   "app.subtitle": "深入解析文件结构，查阅预览文件内容",
   "main.counterPrefix": "累计分析",
   "main.counterSuffix": "个文件",
+  "main.githubRepo": "GitHub 项目源码",
+  "main.githubSource": "项目源码",
   "main.markdownTooLarge":
     "文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。",
   "main.loading": "正在加载...",
