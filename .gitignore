@@ -48,3 +48,6 @@ Thumbs.db
 .trae/agents.md
 .trae/attachments/
 .trae/documents/deployment.md
+
+# Local ops scripts (PowerShell, machine-specific; kept locally, never tracked)
+scripts/
