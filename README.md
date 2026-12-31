@@ -68,7 +68,7 @@ Open the dev server at the address printed in the terminal; the page path is alw
 
 | 层 / Layer | 技术选型 / Stack |
 |---|---|
-| 前端 / Frontend | React 19 + TypeScript + Vite + Tailwind CSS + react-markdown |
+| 前端 / Frontend | React 19 + TypeScript + Vite + Base UI (@base-ui/react) + Tailwind CSS + react-markdown |
 | 后端 / Backend | FastAPI + Uvicorn + chardet + Pillow + filetype + pypdfium2 |
 
 ## 限制与配置 / Limits and configuration
@@ -87,7 +87,7 @@ Open the dev server at the address printed in the terminal; the page path is alw
 |---|---|
 | `frontend/` | React 前端：`src/` 界面与 i18n 字典，`e2e/` Playwright 脚本，`public/about.*.md` 关于页<br>React frontend: UI and i18n dictionaries in `src/`, Playwright scripts in `e2e/`, about page in `public/about.*.md` |
 | `backend/` | FastAPI 后端：`app/structure/` 结构解析适配器，`app/services/` 分析服务，`tests/` 单测<br>FastAPI backend: structure adapters in `app/structure/`, analysis services in `app/services/`, tests in `tests/` |
-| `scripts/` | PowerShell 脚本：临时目录清理、回收站报告、单轮验证<br>PowerShell scripts: temp cleanup, recycle-bin report, single-round verification |
+| `scripts/` | 本地运维脚本（PowerShell：临时目录清理、回收站报告、单轮验证），只在本机保留，不入库<br>Local ops scripts (PowerShell: temp cleanup, recycle-bin report, round verification); kept locally, untracked |
 | `.screenshots/` | 仅 README 展示的截图；E2E 断言截图落在 `.tmp/shots/`，不进版本库<br>Only the screenshots shown in README; E2E assertion screenshots go to `.tmp/shots/` and stay untracked |
 | `.trae/documents/` | 需求、设计、i18n 方案与结构字段审计文档<br>Requirements, design, i18n plan and structure-field audit documents |
 

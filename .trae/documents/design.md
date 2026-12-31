@@ -9,6 +9,7 @@
 | 方法 | 路径 | 请求参数 | 响应 | 说明 |
 |---|---|---|---|---|
 | POST | `/filelancet/api/file/upload` | `file` (multipart) | `{ "id": "uuid", "filename": "...", "size": 1024 }` | 上传文件，返回文件 ID |
+| GET | `/filelancet/api/stats` | — | `{ "analyzed_files": 0 }` | 站点累计分析计数（每次上传分析成功后 +1） |
 | GET | `/filelancet/api/file/{id}/meta` | — | `{ "filename", "size", "mime", "md5", "sha256" }` | 获取文件元信息 |
 | GET | `/filelancet/api/file/{id}/text` | `?encoding=utf-8&start=1&lines=200` | `{ "encoding", "start_line", "lines": [{ "line", "text", "truncated" }], "has_more", "truncated_lines" }` | 按行分页获取文本，只解码当前页 |
 | GET | `/filelancet/api/file/{id}/text/full` | `?encoding=utf-8` | `{ "content": "...", "encoding": "utf-8" }` | 一次性获取全文（仅小文件 Markdown 预览） |
@@ -1175,91 +1176,62 @@ AI（adapters/ai.py，与其它惰性适配器同一套 path/offset/limit/value 
 
 ## 四、项目结构
 
-```
-FileLancetWeb/
-├── frontend/                    # React 前端
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── FileDropZone.tsx     # 拖拽/选择文件导入
-│   │   │   ├── FileProperties.tsx   # 文件属性面板（基础/图片/EXIF 分组，XMP、ICC、MakerNote 可展开）
-│   │   │   ├── EncodingSelector.tsx # 编码选择器
-│   │   │   ├── TextPreview.tsx      # 文本源文预览区域
-│   │   │   ├── MarkdownPreview.tsx  # Markdown 渲染（MarkdownBody 共用）
-│   │   │   ├── EpubPreview.tsx      # EPUB 书籍预览（按内容框高度整页分页，滚轮翻页，逐章加载）
-│   │   │   ├── PdfPreview.tsx       # PDF 书籍预览（后端逐页渲染 PNG，翻页栏与 EPUB/Hex 同构）
-│   │   │   ├── HexViewer.tsx        # Hex 十六进制视图（含分页导航）
-│   │   │   ├── ImageViewer.tsx      # 图片预览
-│   │   │   ├── StructureView.tsx    # 结构视图（规范链接 + 惰性结构树 + 下方节点框）
-│   │   │   ├── LazyStructureTree.tsx # 惰性结构树（JSON/XML/HTML/CSS/JPEG/TIFF/CR2/CRW/PNG/GIF/BMP/PSD/ZIP/EPUB：懒加载 / 分页 / 完整值 / 偏移列 / 数据节点点击）
-│   │   │   ├── NodeViewPanel.tsx    # 数据节点框（Hex / 预览 / 解压结构，布局高度稳定）
-│   │   │   ├── Pager.tsx            # 四键翻页栏（Hex / 节点框 / PDF / EPUB 共用）
-│   │   │   ├── HexDumpRows.tsx      # Hex 行渲染与占位行（Hex 视图 / 节点框共用）
-│   │   │   ├── PanelNotice.tsx      # 内容区整块提示卡（结构框 / Markdown 预览共用）
-│   │   │   ├── PreviewState.tsx     # 书籍预览空态覆盖层（PDF / EPUB 共用）
-│   │   │   └── SiteIntro.tsx        # 网站简介（复用 MarkdownBody）
-│   │   ├── pages/
-│   │   │   └── MainPage.tsx         # 主页面（按分析结果推导 tab、布局编排）
-│   │   ├── services/
-│   │   │   └── api.ts               # API 调用封装
-│   │   ├── lib/
-│   │   │   ├── format.ts            # 地址 / 大小列格式化（结构树与节点框共用）
-│   │   │   └── wheel-paging.ts      # 滚轮翻页（Hex / PDF / EPUB 共用）
-│   │   ├── types/
-│   │   │   └── index.ts             # TypeScript 类型定义
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   ├── public/
-│   │   ├── about.zh.md              # 网站简介（中文）
-│   │   └── about.en.md              # 网站简介（英文，缺失回退中文）
-│   ├── components/ui/               # Base UI 封装组件
-│   ├── index.html
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── vite.config.ts
-├── backend/                     # Python FastAPI 后端
-│   ├── app/
-│   │   ├── main.py              # FastAPI 入口，CORS 配置
-│   │   ├── config.py            # 配置
-│   │   ├── routers/
-│   │   │   └── file_router.py   # 文件相关 API 路由
-│   │   ├── services/
-│   │   │   ├── file_service.py     # 文件存储与基础操作（含类型检测）
-│   │   │   ├── analysis_service.py # 分析入口（结构种类与能力）
-│   │   │   ├── text_service.py     # 列表结构（编码、行枚举、统计、搜索）
-│   │   │   ├── binary_service.py   # 文件哈希
-│   │   │   ├── bytes_view.py       # 字节序列底座（mmap、Hex、hexdump）
-│   │   │   ├── image_service.py    # 图片处理（EXIF 提取）
-│   │   │   ├── meta_detail.py      # 大段字节属性解析（XMP / ICC / MakerNote）
-│   │   │   └── exif_tags.py        # EXIF 标签名与含义共享表
-│   │   ├── structure/
-│   │   │   ├── model.py            # 统一节点模型（tree/list/bytes）
-│   │   │   ├── registry.py         # 格式注册表
-│   │   │   └── adapters/
-│   │   │       ├── jpeg.py         # JPEG 段/扫描惰性结构（含 EXIF 段）
-│   │   │       ├── tiff.py         # TIFF/IFD 惰性结构（也被 JPEG 的 APP1 复用）
-│   │   │       ├── cr2.py          # CR2 惰性结构（TIFF IFD 链 + CR2 Header / CR2 私有 IFD）
-│   │   │       ├── crw.py          # CRW 惰性结构（CIFF 目录/子目录/记录与堆区）
-│   │   │       ├── png.py          # PNG 块表惰性结构（IHDR/PLTE/IDAT 聚合/文本块）
-│   │   │       ├── gif.py          # GIF 块惰性结构（调色板/图像子块/扩展）
-│   │   │       ├── bmp.py          # BMP 惰性结构（文件头/DIB 头/掩码/调色板/像素数据）
-│   │   │       ├── psd.py          # PSD / PSB 惰性结构（文件头/颜色模式/图像资源/图层与蒙版/图像数据，长度字段按版本取宽）
-│   │   │       ├── json_tree.py    # JSON 惰性结构（按路径分页）
-│   │   │       ├── lazy_common.py  # 惰性适配器共享件（统一结果入口/字节读取/描述符/分页/预览与取值上限）
-│   │   │       ├── markup_tree.py  # XML / HTML 惰性结构
-│   │   │       ├── css_tree.py     # CSS 惰性结构
-│   │   │       ├── zip_tree.py     # ZIP 惰性结构（中央目录条目表 / 本地头 / 按需解压）
-│   │   │       ├── epub.py         # EPUB 惰性结构（复用 ZIP 容器 + container.xml/OPF/导航）
-│   │   │   └── pdf.py          # PDF 惰性结构（xref/xref 流、对象、对象流、页面树、容错）
-│   │   ├── node_view.py        # 数据节点视图：按节点读 Hex / 预览 / 解压后结构
-│   │   ├── epub_book.py        # EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析
-│   │   ├── pdf_book.py         # PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级
-│   │   └── models/
-│   │       └── schemas.py       # Pydantic 请求/响应模型
-│   ├── tests/                   # 后端单元测试（unittest）
-│   ├── requirements.txt
-│   └── pyproject.toml
-└── .trae/
-    └── documents/
-        ├── requirements.md          # 需求文档
-        └── design.md                # 设计文档
-```
+目录清单与各目录用途见 README 的「项目结构 / Project layout」一节，此处不再重复；本节只说明模块职责。
+
+### 4.1 前端（`frontend/src`）
+
+| 模块 | 职责 |
+|---|---|
+| `components/FileDropZone.tsx` | 拖拽 / 选择文件导入 |
+| `components/FileProperties.tsx` | 文件属性面板（基础 / 图片 / EXIF 分组，XMP、ICC、MakerNote 可展开） |
+| `components/EncodingSelector.tsx` | 编码选择器 |
+| `components/TextPreview.tsx` | 文本源文预览区域 |
+| `components/MarkdownPreview.tsx` | Markdown 渲染（`MarkdownBody` 共用） |
+| `components/EpubPreview.tsx` | EPUB 书籍预览（按内容框高度整页分页，滚轮翻页，逐章加载） |
+| `components/PdfPreview.tsx` | PDF 书籍预览（后端逐页渲染 PNG，翻页栏与 EPUB / Hex 同构） |
+| `components/HexViewer.tsx` | Hex 十六进制视图（含分页导航） |
+| `components/ImageViewer.tsx` | 图片预览 |
+| `components/StructureView.tsx` | 结构视图（规范链接 + 惰性结构树 + 下方节点框） |
+| `components/LazyStructureTree.tsx` | 惰性结构树（JSON / XML / HTML / CSS / JPEG / TIFF / CR2 / CRW / PNG / GIF / BMP / PSD / ZIP / EPUB：懒加载、分页、完整值、偏移列、数据节点点击） |
+| `components/NodeViewPanel.tsx` | 数据节点框（Hex / 预览 / 解压结构，布局高度稳定） |
+| `components/Pager.tsx` | 四键翻页栏（Hex / 节点框 / PDF / EPUB 共用） |
+| `components/HexDumpRows.tsx` | Hex 行渲染与占位行（Hex 视图 / 节点框共用） |
+| `components/PanelNotice.tsx` | 内容区整块提示卡（结构框 / Markdown 预览共用） |
+| `components/PreviewState.tsx` | 书籍预览空态覆盖层（PDF / EPUB 共用） |
+| `components/SiteIntro.tsx` | 网站简介（复用 `MarkdownBody`） |
+| `components/SearchBar.tsx` | 正则搜索栏与命中高亮 |
+| `components/LocaleSwitcher.tsx` | 中英语言切换入口 |
+| `components/ui/` | Base UI 封装组件（当前为 `button.tsx`） |
+| `pages/MainPage.tsx` | 主页面（按分析结果推导 Tab、布局编排） |
+| `services/api.ts` | API 调用封装 |
+| `lib/format.ts` | 地址 / 大小列格式化（结构树与节点框共用） |
+| `lib/wheel-paging.ts` | 滚轮翻页（Hex / PDF / EPUB 共用） |
+| `lib/utils.ts` | 类名合并等通用小工具 |
+| `i18n/` | 双语字典：`zh.ts` 是唯一的键来源，`en.ts` 受 `Messages` 类型约束；`index.tsx` 提供 `useLocale()` / `useT()` |
+| `types/index.ts` | TypeScript 类型定义 |
+
+### 4.2 后端（`backend/app`）
+
+| 模块 | 职责 |
+|---|---|
+| `main.py` | FastAPI 入口，CORS 配置 |
+| `config.py` | 配置（上传上限、临时目录、数据目录） |
+| `i18n.py` | 双语文案表（`Catalog` / `Msg`），一条消息同时产出中英两份 |
+| `routers/file_router.py` | 文件相关 API 路由与错误响应 |
+| `services/file_service.py` | 文件存储与基础操作（含类型检测） |
+| `services/analysis_service.py` | 分析入口（结构种类与能力） |
+| `services/text_service.py` | 列表结构（编码、行枚举、统计、搜索） |
+| `services/binary_service.py` | 文件哈希 |
+| `services/bytes_view.py` | 字节序列底座（mmap、Hex、hexdump） |
+| `services/image_service.py` | 图片处理（EXIF 提取） |
+| `services/meta_detail.py` | 大段字节属性解析（XMP / ICC / MakerNote） |
+| `services/exif_tags.py` | EXIF 标签名与含义共享表 |
+| `services/stats_service.py` | 累计分析计数（落在 `.data/stats.json`） |
+| `structure/model.py` | 统一节点模型（tree / list / bytes） |
+| `structure/registry.py` | 格式注册表 |
+| `structure/adapters/` | 各格式惰性结构适配器（JPEG / TIFF / CR2 / CRW / PNG / GIF / BMP / PSD / JSON / XML / HTML / CSS / ZIP / EPUB / PDF / CDR / AI）；读取、描述符、分页与取值上限等共用件在 `lazy_common.py` |
+| `structure/node_view.py` | 数据节点视图：按节点读 Hex / 预览 / 解压后结构 |
+| `structure/epub_book.py` | EPUB 书籍预览：spine 章节串接、xhtml 白名单净化、资源路径解析 |
+| `structure/pdf_book.py` | PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级 |
+| `models/schemas.py` | Pydantic 请求 / 响应模型 |
+| `tests/` | 后端单元测试（unittest） |

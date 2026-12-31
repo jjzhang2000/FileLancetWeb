@@ -5,12 +5,12 @@
 
 涉及代码：
 
-- 节点模型：[model.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/model.py#L29-L48)（`label` / `label_en` / `description` / `description_en` / `extra`）
-- 通用字段节点与数据节点：[lazy_common.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/lazy_common.py#L556-L566)（`field_descriptor`）、[data_descriptor](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/lazy_common.py#L466-L494)
-- 节点框（Hex / 预览 / 解压结构）：[node_view.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/node_view.py#L275-L381)
-- CRW 字段级解析范例：[crw.py `_add_field`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/crw.py#L431-L446)、[`_parse_*` 系列](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/crw.py#L475-L840)
-- 双语文案表：[i18n.py `Catalog`](file:///D:/Projects/FileLancetWeb/backend/app/i18n.py#L88-L100)，一致性测试：[test_i18n.py](file:///D:/Projects/FileLancetWeb/backend/tests/test_i18n.py#L134-L150)
-- 前端按语言取值回退：[LazyStructureTree.tsx](file:///D:/Projects/FileLancetWeb/frontend/src/components/LazyStructureTree.tsx#L338-L359)
+- 节点模型：[model.py](backend/app/structure/model.py#L29-L48)（`label` / `label_en` / `description` / `description_en` / `extra`）
+- 通用字段节点与数据节点：[lazy_common.py](backend/app/structure/adapters/lazy_common.py#L556-L566)（`field_descriptor`）、[data_descriptor](backend/app/structure/adapters/lazy_common.py#L466-L494)
+- 节点框（Hex / 预览 / 解压结构）：[node_view.py](backend/app/structure/node_view.py#L275-L381)
+- CRW 字段级解析范例：[crw.py `_add_field`](backend/app/structure/adapters/crw.py#L431-L446)、[`_parse_*` 系列](backend/app/structure/adapters/crw.py#L475-L840)
+- 双语文案表：[i18n.py `Catalog`](backend/app/i18n.py#L88-L100)，一致性测试：[test_i18n.py](backend/tests/test_i18n.py#L134-L150)
+- 前端按语言取值回退：[LazyStructureTree.tsx](frontend/src/components/LazyStructureTree.tsx#L338-L359)
 
 ## 0. 结论摘要
 
@@ -56,10 +56,10 @@ PSD 文字引擎/图层效果、PDF 内容流解释器、PostScript 解释、CDR
 ## 1. 现有接入方式（新字段直接照这个来）
 
 1. **字段子节点**：新增字段一律通过 `field_descriptor(data, label, pos, length, text)` 生成 `type="field"` 子节点，`value` 指向自身字节区间，前端点击即在节点框按区间读 Hex。
-2. **父节点开容器**：记录 / 块节点改为 `container=True`、`has_children=True`、`child=("fields", fields)`，描述里补一句 `_M("已解析 {} 个字段", len(fields))`，与 CRW 的 [记录描述](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/crw.py#L964-L980) 一致。
+2. **父节点开容器**：记录 / 块节点改为 `container=True`、`has_children=True`、`child=("fields", fields)`，描述里补一句 `_M("已解析 {} 个字段", len(fields))`，与 CRW 的 [记录描述](backend/app/structure/adapters/crw.py#L964-L980) 一致。
 3. **数值含义写进 `description`**：形如 `f"{value} (JPEG)"`、`"顺时针 90°"`、`72.0 dpi`；`description` 只放「值 + 含义」，字段名放 `label`。
 4. **双语**：所有新文案必须进模块的 `_M = i18n.Catalog({...})`，中英各一份；`i18n.split` 自动填 `label_en` / `description_en`，前端 `pick(zh, en)` 回退。`test_i18n` 会拦截英文为空或残留中文。
-5. **节点框能力**：内嵌图片 / XML / 文本资源在 `data_descriptor(..., preview="image"|"text"|"html", mime=...)` 里显式声明，`node_view` 据此给「预览」Tab（[判据](file:///D:/Projects/FileLancetWeb/backend/app/structure/node_view.py#L275-L318)）；未声明的字节节点只有 Hex。
+5. **节点框能力**：内嵌图片 / XML / 文本资源在 `data_descriptor(..., preview="image"|"text"|"html", mime=...)` 里显式声明，`node_view` 据此给「预览」Tab（[判据](backend/app/structure/node_view.py#L275-L318)）；未声明的字节节点只有 Hex。
 6. **可复用解析器**：`tiff.context/iter_children`（EXIF）、`psd._resource_blocks`（8BIM 资源）、`meta_detail._icc_detail`（ICC 摘要）、`exif_tags.TAG_MEANINGS`、`lazy_common.palette_descriptors`。
 7. **预算**：字段节点也走 100 条 / 页与探测预算；大块仍只给数据节点，不在树里内联 hexdump。
 
@@ -71,16 +71,16 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 ## 2. 逐格式清单
 
-### 2.1 PNG（[png.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py)）
+### 2.1 PNG（[png.py](backend/app/structure/adapters/png.py)）
 
 **已解析**
 
-- 签名、块链、块长越界与 CRC 校验（[`_crc_note`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py#L229-L244)）。
-- IHDR 五个字段已拆成 field 子节点：宽度 / 高度 / 位深 / 颜色类型 / 压缩 / 滤波 / 隔行（[`_ihdr_fields`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py#L247-L302)）。
-- PLTE 逐色 `#RRGGBB`（[调色板项](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py#L393-L410)）。
-- tEXt / zTXt / iTXt 关键字 + 文本值 + 完整值按需取（[`_parse_text`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py#L174-L221)）。
+- 签名、块链、块长越界与 CRC 校验（[`_crc_note`](backend/app/structure/adapters/png.py#L229-L244)）。
+- IHDR 五个字段已拆成 field 子节点：宽度 / 高度 / 位深 / 颜色类型 / 压缩 / 滤波 / 隔行（[`_ihdr_fields`](backend/app/structure/adapters/png.py#L247-L302)）。
+- PLTE 逐色 `#RRGGBB`（[调色板项](backend/app/structure/adapters/png.py#L393-L410)）。
+- tEXt / zTXt / iTXt 关键字 + 文本值 + 完整值按需取（[`_parse_text`](backend/app/structure/adapters/png.py#L174-L221)）。
 - IDAT 连续块聚合、逐块列出；IEND、未知块的 Data/CRC 字节节点。
-- tIME / gAMA / cHRM / iCCP / sRGB / pHYs 目前**只有一行摘要**（[`_describe_chunk`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/png.py#L305-L334)）——算「半解析」，不要重复统计。
+- tIME / gAMA / cHRM / iCCP / sRGB / pHYs 目前**只有一行摘要**（[`_describe_chunk`](backend/app/structure/adapters/png.py#L305-L334)）——算「半解析」，不要重复统计。
 
 **可解析未解析**
 
@@ -100,9 +100,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：IDAT 解压 + 反滤波（预览已覆盖）、iDOT / vpAg / 私有块、tEXt 系列（已完整）。
 
-### 2.2 GIF（[gif.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/gif.py)）
+### 2.2 GIF（[gif.py](backend/app/structure/adapters/gif.py)）
 
-**已解析**：头、LSD 一行摘要（[`_iter_blocks`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/gif.py#L476-L492)）、全局/局部调色板逐色、图像数据 LZW 最小码长与子块、注释文本、NETSCAPE 循环次数、GCE 摘要、Plain Text 网格尺寸。
+**已解析**：头、LSD 一行摘要（[`_iter_blocks`](backend/app/structure/adapters/gif.py#L476-L492)）、全局/局部调色板逐色、图像数据 LZW 最小码长与子块、注释文本、NETSCAPE 循环次数、GCE 摘要、Plain Text 网格尺寸。
 
 **可解析未解析**
 
@@ -118,13 +118,13 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：LZW 解码像素、子块逐个再拆字节。
 
-### 2.3 BMP（[bmp.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/bmp.py)）
+### 2.3 BMP（[bmp.py](backend/app/structure/adapters/bmp.py)）
 
 **已解析**
 
 - 文件头 5 字段（类型 / 文件大小 / 两个保留 / 像素偏移）。
-- DIB 头按 12 / 16 / 40 / 52 / 56 / 64 / 108 / 124 分支解析：头长度与版本名、宽高（含自上而下）、面数、位深、压缩方式、图像大小、X/Y 分辨率、调色板项数、重要色数、V4 色彩空间与三 Gamma、V5 渲染意图与 ICC 位置（[`_layout`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/bmp.py#L322-L462)）。
-- 位域掩码含位移/位宽（[`_mask_text`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/bmp.py#L212-L222)）、调色板逐色、像素区行对齐校验、尾部数据。
+- DIB 头按 12 / 16 / 40 / 52 / 56 / 64 / 108 / 124 分支解析：头长度与版本名、宽高（含自上而下）、面数、位深、压缩方式、图像大小、X/Y 分辨率、调色板项数、重要色数、V4 色彩空间与三 Gamma、V5 渲染意图与 ICC 位置（[`_layout`](backend/app/structure/adapters/bmp.py#L322-L462)）。
+- 位域掩码含位移/位宽（[`_mask_text`](backend/app/structure/adapters/bmp.py#L212-L222)）、调色板逐色、像素区行对齐校验、尾部数据。
 
 **可解析未解析**
 
@@ -139,7 +139,7 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：RLE8 / RLE4 解码、像素数据解码。
 
-### 2.4 JPEG（[jpeg.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/jpeg.py)）
+### 2.4 JPEG（[jpeg.py](backend/app/structure/adapters/jpeg.py)）
 
 **已解析**：标记链与段长容错、APP0 JFIF 版本与单位、APP1 EXIF → TIFF IFD、XMP 文本预览、APP 命名、DQT 表切分（精度/编号/表数据）、DHT 存在与 DATA 节点、COM 文本、DRI 重启间隔、SOS 分量数与扫描数据长度、RST / TEM / EOI。
 
@@ -158,9 +158,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：熵编码扫描数据、量化表 64 个系数逐个列出（Hex 足够）。
 
-### 2.5 TIFF / EXIF（[tiff.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/tiff.py)）
+### 2.5 TIFF / EXIF（[tiff.py](backend/app/structure/adapters/tiff.py)）
 
-**已解析**：字节序与头、IFD 链与 Exif/GPS/Interop 子 IFD、条目 12B 头、按类型格式化值（ASCII / SHORT / LONG / RATIONAL / UNDEFINED，[`_format_value`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/tiff.py#L189-L245)）、条带/瓦片数据切分、IFD 摘要（宽高 / 压缩 / 条带数）、XMP 文本预览。
+**已解析**：字节序与头、IFD 链与 Exif/GPS/Interop 子 IFD、条目 12B 头、按类型格式化值（ASCII / SHORT / LONG / RATIONAL / UNDEFINED，[`_format_value`](backend/app/structure/adapters/tiff.py#L189-L245)）、条带/瓦片数据切分、IFD 摘要（宽高 / 压缩 / 条带数）、XMP 文本预览。
 
 **可解析未解析**
 
@@ -169,18 +169,18 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 | 项 | 现状 | 规范结构 | 能解析出的含义 | 依据 | 量级 | 优先级 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 枚举型标签值 | 只列数字，无含义（`TAG_MEANINGS` 只在 IFD 摘要用过 Compression，[调用](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/tiff.py#L402-L405)） | 已有 20+ 组映射表 | `Compression=6 (JPEG)`、`Orientation=6 (顺时针90°)`、`Flash=0x19`、`MeteringMode`、`ResolutionUnit` … | EXIF 2.3 / TIFF 6.0 / [exif_tags.TAG_MEANINGS](file:///D:/Projects/FileLancetWeb/backend/app/services/exif_tags.py#L135-L230) | 小 | 高 |
+| 枚举型标签值 | 只列数字，无含义（`TAG_MEANINGS` 只在 IFD 摘要用过 Compression，[调用](backend/app/structure/adapters/tiff.py#L402-L405)） | 已有 20+ 组映射表 | `Compression=6 (JPEG)`、`Orientation=6 (顺时针90°)`、`Flash=0x19`、`MeteringMode`、`ResolutionUnit` … | EXIF 2.3 / TIFF 6.0 / [exif_tags.TAG_MEANINGS](backend/app/services/exif_tags.py#L135-L230) | 小 | 高 |
 | GPS 坐标 | `RATIONAL ×3` 原样 | 度/分/秒 + N/S/E/W + 高度参考 | `31°14'12.3"N`、正负海拔 | EXIF 2.3 §4.6.6 | 小 | 高 |
 | 日期类 ASCII | 原样 `2024:01:02 03:04:05` | EXIF 日期串 | 统一成 `2024-01-02 03:04:05` 并标注时区未知 | EXIF 2.3 | 小 | 中 |
 | XP* 标签（0x9C9B–0x9C9F） | BYTE 列表 | UTF-16LE 文本 | 标题 / 主题 / 作者 / 关键词 / 注释 | Microsoft XPExt | 小 | 中 |
 | SubIFDs（0x014A） | 当普通 LONG 数组 | 子 IFD 偏移数组 | DNG/TIFF-EP 的预览、RAW 子 IFD 可展开 | TIFF-EP / DNG | 中 | 中 |
-| MakerNote（0x927C） | UNDEFINED + Hex | 厂商私有 IFD | 属性面板已实现（[`_maker_note_detail`](file:///D:/Projects/FileLancetWeb/backend/app/services/meta_detail.py#L983-L1041)），结构树可复用但收益有限 | ExifTool | 中 | 低 |
+| MakerNote（0x927C） | UNDEFINED + Hex | 厂商私有 IFD | 属性面板已实现（[`_maker_note_detail`](backend/app/services/meta_detail.py#L983-L1041)），结构树可复用但收益有限 | ExifTool | 中 | 低 |
 
 **不值得解析**：条带/瓦片像素、缩略图 JPEG 字节（节点框已能预览）、MakerNote 全厂商覆盖。
 
-### 2.6 PSD / PSB（[psd.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/psd.py)）
+### 2.6 PSD / PSB（[psd.py](backend/app/structure/adapters/psd.py)）
 
-**已解析**：26B 文件头全字段、颜色模式数据段、资源块扫描（`8BIM` + ID + Pascal 名称 + 长度）与 100+ 个 ID 名称（[`_RESOURCE_IDS`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/psd.py#L348-L404)）、XMP 文本预览（[资源描述](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/psd.py#L651-L675)）、图层记录（边界 / 混合模式 / 不透明度 / 剪贴 / 名称 / 通道）、通道压缩方式、图像数据压缩与 RLE 行字节表。
+**已解析**：26B 文件头全字段、颜色模式数据段、资源块扫描（`8BIM` + ID + Pascal 名称 + 长度）与 100+ 个 ID 名称（[`_RESOURCE_IDS`](backend/app/structure/adapters/psd.py#L348-L404)）、XMP 文本预览（[资源描述](backend/app/structure/adapters/psd.py#L651-L675)）、图层记录（边界 / 混合模式 / 不透明度 / 剪贴 / 名称 / 通道）、通道压缩方式、图像数据压缩与 RLE 行字节表。
 
 **可解析未解析**（资源内容目前一律是「名称 + 裸字节」）
 
@@ -198,12 +198,12 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 | 1057 版本信息 | 只有名称 | u32 + 1B + 两段 Unicode 字符串 | 写入/读取该文件的 Photoshop 版本 | 小 | 中 |
 | 1015 / 1028 / 1036 / 1058 缩略图 | 只有名称 | JPEG / BMP / Kodak 缩略图 | 节点框直接预览缩略图（`preview="image"`） | 小 | 高 |
 | 1006 / 1044 Alpha 通道名 | 只有名称 | Pascal / Unicode 字符串序列 | 通道名列表 | 小 | 低 |
-| 图层附加块 `luni` / `lyid` / `lsct` / `lclr` | 只有名称 + 裸字节（[`_EXTRA_KEYS`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/psd.py#L407-L426)） | UTF-16 名称 / u32 ID / 分节类型（组起止）/ 4×u16 颜色 | 图层真实名称（中文）、图层 ID、组/结束标记、图层颜色 | 中 | 高 |
-| 图层蒙版数据 | 直接跳过（[记录解析](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/psd.py#L746-L752)） | 4×i32 边界 + 默认色 + 标志 + 参数 | 蒙版尺寸 / 默认色 / 是否启用 | 中 | 中 |
+| 图层附加块 `luni` / `lyid` / `lsct` / `lclr` | 只有名称 + 裸字节（[`_EXTRA_KEYS`](backend/app/structure/adapters/psd.py#L407-L426)） | UTF-16 名称 / u32 ID / 分节类型（组起止）/ 4×u16 颜色 | 图层真实名称（中文）、图层 ID、组/结束标记、图层颜色 | 中 | 高 |
+| 图层蒙版数据 | 直接跳过（[记录解析](backend/app/structure/adapters/psd.py#L746-L752)） | 4×i32 边界 + 默认色 + 标志 + 参数 | 蒙版尺寸 / 默认色 / 是否启用 | 中 | 中 |
 
 **不值得解析**：`Txt2` / `TySh` 文字引擎、`vmsk` / `vsms` 矢量蒙版、`lfx2` 图层效果、`pths` 路径数据（体量大、私有细节多）。
 
-### 2.7 ZIP（[zip_tree.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/zip_tree.py)）
+### 2.7 ZIP（[zip_tree.py](backend/app/structure/adapters/zip_tree.py)）
 
 **已解析**：签名、EOCD 定位（含 Zip64 定位记录与 EOCD 记录）、中央目录条目（名称 / 方法 / 压缩与原始大小 / CRC / 本地头偏移 / DOS 时间 / 加密 / Zip64）、存储条目 CRC 校验、条目数据按需解压预览与解压结构。
 
@@ -214,7 +214,7 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 | 项 | 现状 | 规范结构 | 能解析出的含义 | 依据 | 量级 | 优先级 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 本地文件头 | 整段 Hex，仅一行长度说明（[`_entry_children`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/zip_tree.py#L586-L622)） | 4B 签名 + 2B 版本需求 + 2B 标志 + 2B 方法 + 2B 时间 + 2B 日期 + 4B CRC + 4B 压缩大小 + 4B 原始大小 + 2B 名长 + 2B 扩展长 + 名称 + 扩展 | 与中央目录交叉校验、数据描述符标记、名长/扩展长 | APPNOTE 4.3.7 | 中 | 高 |
+| 本地文件头 | 整段 Hex，仅一行长度说明（[`_entry_children`](backend/app/structure/adapters/zip_tree.py#L586-L622)） | 4B 签名 + 2B 版本需求 + 2B 标志 + 2B 方法 + 2B 时间 + 2B 日期 + 4B CRC + 4B 压缩大小 + 4B 原始大小 + 2B 名长 + 2B 扩展长 + 名称 + 扩展 | 与中央目录交叉校验、数据描述符标记、名长/扩展长 | APPNOTE 4.3.7 | 中 | 高 |
 | 通用标志位 | 仅提示「加密」 | 16 位：bit0 加密 / bit3 数据描述符 / bit11 UTF-8 名称 | 解释本地头大小为何为 0、文件名编码 | APPNOTE 4.4.4 | 小 | 中 |
 | 扩展字段 0x5455（UT） | 完全忽略 | 1B 标志 + 3×u32 Unix 时间 | 比 DOS 时间精确的修改/访问/创建时间 | Info-ZIP 扩展 | 小 | 中 |
 | 扩展字段 0x7075（up） | 忽略 | 版本 + CRC32 + UTF-8 路径 | 非 ASCII 文件名的正确名称 | Info-ZIP | 小 | 中 |
@@ -225,9 +225,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：压缩数据本体、数据描述符内容（中央目录已给权威值）。
 
-### 2.8 EPUB（[epub.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/epub.py)）
+### 2.8 EPUB（[epub.py](backend/app/structure/adapters/epub.py)）
 
-**已解析**：`mimetype` 校验（媒体类型 / 是否首个 / 是否存储）、container.xml → OPF → 元数据 / 清单 / 阅读顺序 / 指南、NCX 与 nav.xhtml 的章节树、资源节点接到节点框（[`_resource_attach`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/epub.py#L201-L231)）。
+**已解析**：`mimetype` 校验（媒体类型 / 是否首个 / 是否存储）、container.xml → OPF → 元数据 / 清单 / 阅读顺序 / 指南、NCX 与 nav.xhtml 的章节树、资源节点接到节点框（[`_resource_attach`](backend/app/structure/adapters/epub.py#L201-L231)）。
 
 **可解析未解析**（均低价值）
 
@@ -239,7 +239,7 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：章节正文二次解析（书籍预览已覆盖）。
 
-### 2.9 PDF（[pdf.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/pdf.py)）
+### 2.9 PDF（[pdf.py](backend/app/structure/adapters/pdf.py)）
 
 **已解析**：对象解析（字典 / 数组 / 名字 / 数字 / 字符串按 UTF-16BE/LE/UTF-8/Latin-1 解码）、xref 表与 xref 流、trailer、对象流内部对象、页面树与 MediaBox、流解码（Flate / JPEG / JPX）、xref 行语义、加密标记。
 
@@ -258,9 +258,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 | 加密字典（`/V` `/R` `/Length` `/P`） | 只提示已加密 | 标准安全处理器 | 加密算法版本与密钥长度 | §7.6.1 | 小 | 低 |
 | 内容流操作符 | 只当文本 / Flate 流 | 内容流语法 | 需解释器，收益低 | §8.2 | 大 | 不值得 |
 
-**结构限制备注**：字典字段节点的 `start/end` 恒为 0（[`_field_descriptor`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/pdf.py#L1073-L1104)），所以字段无法跳 Hex——这不是字段语义问题，但做「字段级解析」时会被一起问到。
+**结构限制备注**：字典字段节点的 `start/end` 恒为 0（[`_field_descriptor`](backend/app/structure/adapters/pdf.py#L1073-L1104)），所以字段无法跳 Hex——这不是字段语义问题，但做「字段级解析」时会被一起问到。
 
-### 2.10 AI（[ai.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/ai.py)）
+### 2.10 AI（[ai.py](backend/app/structure/adapters/ai.py)）
 
 **已解析**：容器形态判定（PDF 兼容 / PostScript）、PDF 部分全复用 PDF 适配器、`/AIPrivateData` 标记定位（不解码）、DSC 头注释逐行、`%%Page` 标记、正文文本预览、`%%EOF`。
 
@@ -276,9 +276,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 | AI 私有（PGF）数据 | 只给标记偏移 | 未公开格式 | — | ExifTool 社区文档 | 大 | 不值得 |
 | PostScript 正文 | 一个文本数据节点 | PostScript 语言 | 需解释器 | PLRM | 大 | 不值得 |
 
-### 2.11 CDR（[cdr.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/cdr.py)）
+### 2.11 CDR（[cdr.py](backend/app/structure/adapters/cdr.py)）
 
-**已解析**：RIFF 头 / 声明长度 / 表单类型与版本换算、`vrsn` / `fver` 版本块、记录与 LIST 命名（40 个 FOURCC）、嵌套展开与上限、`cmpr` 解压 + 块长度表 + 记录流再解析（[`decode_cmpr`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/cdr.py#L431-L481)）。
+**已解析**：RIFF 头 / 声明长度 / 表单类型与版本换算、`vrsn` / `fver` 版本块、记录与 LIST 命名（40 个 FOURCC）、嵌套展开与上限、`cmpr` 解压 + 块长度表 + 记录流再解析（[`decode_cmpr`](backend/app/structure/adapters/cdr.py#L431-L481)）。
 
 **可解析未解析**（记录载荷目前一律是「名称 + 裸字节」）
 
@@ -298,9 +298,9 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 **不值得解析**：图形对象几何（libcdr 级别）、OLE 内嵌对象、ICC 剖面内容。
 
-### 2.12 字节序 / 文本类（[markup_tree.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/markup_tree.py)、[json_tree.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/json_tree.py)、[css_tree.py](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/css_tree.py)）
+### 2.12 字节序 / 文本类（[markup_tree.py](backend/app/structure/adapters/markup_tree.py)、[json_tree.py](backend/app/structure/adapters/json_tree.py)、[css_tree.py](backend/app/structure/adapters/css_tree.py)）
 
-**已解析**：UTF-8 BOM 独立节点（[`bom_descriptor`](file:///D:/Projects/FileLancetWeb/backend/app/structure/adapters/lazy_common.py#L689-L704)）、编码检测与切换（[`detect_encoding`](file:///D:/Projects/FileLancetWeb/backend/app/services/text_service.py#L24-L45)）、文本按行分页、XML/HTML 标签 / 属性 / 文本节点、CSS 规则、JSON 路径展开。
+**已解析**：UTF-8 BOM 独立节点（[`bom_descriptor`](backend/app/structure/adapters/lazy_common.py#L689-L704)）、编码检测与切换（[`detect_encoding`](backend/app/services/text_service.py#L24-L45)）、文本按行分页、XML/HTML 标签 / 属性 / 文本节点、CSS 规则、JSON 路径展开。
 
 **可解析未解析**：基本没有字节级语义空白。可选增强项（低价值）：JSON 标量标注类型、XML 命名空间前缀与 URI 展开、CSS 颜色 / 长度单位换算。
 
@@ -323,8 +323,8 @@ fields.append(field_descriptor(data, _M("伽马"), start, 4, f"{value / 100000:.
 
 ## 4. 落地时的注意事项
 
-- 先看既有回归样例：[test_cr2_crw_structure.py](file:///D:/Projects/FileLancetWeb/backend/tests/test_cr2_crw_structure.py) 里对 `label_en` / 字段数量的断言方式，照此补各格式用例。
-- 文案表由 [test_i18n](file:///D:/Projects/FileLancetWeb/backend/tests/test_i18n.py#L134-L150) 强制中英齐全，新增 `_M("…")` 必须同时给英文，否则测试失败。
+- 先看既有回归样例：[test_cr2_crw_structure.py](backend/tests/test_cr2_crw_structure.py) 里对 `label_en` / 字段数量的断言方式，照此补各格式用例。
+- 文案表由 [test_i18n](backend/tests/test_i18n.py#L134-L150) 强制中英齐全，新增 `_M("…")` 必须同时给英文，否则测试失败。
 - 字段区间必须夹在「记录/块」边界内（CRW 的 `_add_field` 已给出范式），避免截断文件读到相邻数据。
-- 内嵌图片/文本只有显式声明 `preview` 才会出现「预览」Tab；不要按字节内容嗅探（[node_view 判据](file:///D:/Projects/FileLancetWeb/backend/app/structure/node_view.py#L275-L318)）。
+- 内嵌图片/文本只有显式声明 `preview` 才会出现「预览」Tab；不要按字节内容嗅探（[node_view 判据](backend/app/structure/node_view.py#L275-L318)）。
 - 未知/超出规范的取值保持十六进制原样并标注 `未知`，不要猜测含义（与 CRW 的 `_IMAGE_FORMATS.get(code, 未知格式 0x…)` 一致）。

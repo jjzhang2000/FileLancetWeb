@@ -8,6 +8,8 @@
 
 ## 1. 现状盘点
 
+> 以下为实施前实测快照，当前状态见 §8。
+
 ### 1.1 前端
 
 - `frontend/src` 共 23 个 ts/tsx 文件含中文，约 330 行。
@@ -38,7 +40,7 @@
 - **后端单测：248 条断言直接断言中文字符串**，全部集中在结构适配器与 API 测试（`description` / `label` / `format_label` / `detail`）。例如 `assertIn("3 个顶层记录块", result.root.description)`、`assertEqual(result.format_label, "CDR 矢量图")`。
 - 其中只有 2 条断言把 `detail` 当字符串用（`test_api_binary_and_encoding.py:82,97`），其余都是结构内容断言。
 - **前端 e2e：5 个脚本中 4 个共 76 行选择器依赖中文 UI**（`node-box.mjs` 40、`pdf-preview.mjs` 16、`epub-preview.mjs` 14、`bmp-psd-structure.mjs` 6），例如 `getByTitle('上一页')`、`getByRole('button', { name: '结构' })`、`getByText('名称 / 索引')`。5 个脚本各自 `launchPersistentContext`，且复用同一 `.tmp\browser\profile`。
-- `.trae/agents.md` 现存规则：**「所有面向用户的文本必须使用中文」**——与本次目标直接冲突，需要同步修订。
+- `.trae/agents.md` 曾规定「所有面向用户的文本必须使用中文」，与本次目标冲突；该规则已修订为「默认中文、支持中英双语，新增文案同时补齐 zh/en」，详见 §8。
 
 ---
 
@@ -202,7 +204,7 @@
 7. **`about.md` 双份漂移**：两份文件必须同结构同顺序，节标题只在 `SiteIntro` 一处维护；新增章节要两份一起加。
 8. **不要在阶段 2 引入 `Accept-Language` 中间件**：结构解析层是无状态纯函数，语言只能靠 `contextvars` 注入，侵入核心模块且与可选缓存冲突；C1 的 key 方案已经足够。
 9. **URL E2E 测试器与注册表列宽**：`node-box.mjs` 有大量 `getByTitle('中央目录')`、`getByTitle('数据')` 之类依赖**后端中文 label** 的选择器——阶段 2 不动这些字段，所以这些断言安全；阶段 4 一旦动 `label`，这批断言必须同步改。
-10. **规则冲突**：`.trae/agents.md`「所有面向用户的文本必须使用中文」需改为「默认中文、支持中英；新增文案必须同时补齐 zh/en」，否则后续改动会按旧规则把英文文案改回中文。
+10. **规则口径（已处理）**：`.trae/agents.md` 已改为「默认中文、支持中英；新增文案必须同时补齐 zh/en」，不会再按旧规则把英文文案改回中文（见 §8）。
 
 ---
 
@@ -250,3 +252,6 @@
 5. **未 key 化**：EPUB / 节点 HTML 预览里注入净化 HTML 的「坏图占位」诊断文本
    仍是中文——它属于书籍内容而非界面文案，HTML 与界面语言解耦；其余界面与
    结构说明已全部双语。
+6. **`.trae/agents.md` 的语言规则已修订**：原「所有面向用户的文本必须使用中文」
+   改为「默认中文、支持中英双语；新增界面文案必须同时补齐 zh/en」，与本文方案一致；
+   §1.3 与 §6 中关于旧规则的描述已同步更正。
