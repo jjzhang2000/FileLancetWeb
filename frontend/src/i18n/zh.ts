@@ -22,6 +22,7 @@ export const zh = {
   "main.searchFailed": "搜索失败",
   "main.fallbackFormatLabel": "二进制文件",
   "main.policeBadgeAlt": "公安备案",
+  "footer.moreTools": "更多工具",
 
   // 预览标签页
   "tab.source": "源文",

@@ -23,6 +23,7 @@ export const en: Messages = {
   "main.searchFailed": "Search failed",
   "main.fallbackFormatLabel": "Binary file",
   "main.policeBadgeAlt": "Police record badge",
+  "footer.moreTools": "More tools",
 
   "tab.source": "Source",
   "tab.markdown": "Preview",

@@ -1235,3 +1235,113 @@ AI（adapters/ai.py，与其它惰性适配器同一套 path/offset/limit/value 
 | `structure/pdf_book.py` | PDF 书籍预览：PDFium 按页渲染 PNG、页宽等比缩放、加密降级 |
 | `models/schemas.py` | Pydantic 请求 / 响应模型 |
 | `tests/` | 后端单元测试（unittest） |
+
+---
+
+## 五、SEO（第一批 L0：技术项）
+
+第一批只做不改变功能与交互的技术项：可抓取、可索引、不出软 404、能正确展示分享卡片。
+所有涉及线上配置的项都在 `deployment.md` 有对应部署记录。
+
+### 5.1 `frontend/index.html` 的 head 元信息
+
+| 项 | 值 |
+|---|---|
+| `meta description` | 「File Lancet 是一个免费在线的文件结构解析与预览工具：支持 PSD/PSB、JPEG、TIFF、CR2、PDF、EPUB、ZIP、AI、CDR 等格式，按字节展开结构树查看偏移与字段，并可直接预览图片、PDF 与电子书内容。」 |
+| `meta robots` | `index,follow,max-image-preview:large` |
+| `link rel=canonical` | `https://artozi.com/filelancet/` |
+| `og:type` / `og:site_name` | `website` / `File Lancet` |
+| `og:title` | `File Lancet - 文件结构解析与预览` |
+| `og:description` | 与 description 同义的精简版（分享卡片用短句，避免被截断） |
+| `og:url` | `https://artozi.com/filelancet/` |
+| `og:image` | `https://artozi.com/filelancet/og-cover.png`（绝对 URL，带 `/filelancet/` 前缀） |
+| `twitter:card` | `summary_large_image` |
+
+- 描述以中文为主，与站点定位（文件结构解析与预览）一致，不堆砌关键词。
+- `og:image` 必须写绝对 URL 且带子路径前缀：页面部署在 `/filelancet/` 下，Vite 只会改写
+  `href`/`src` 里的 public 资源，`meta content` 不会被改写。
+- 分享图 `frontend/public/og-cover.png` 为 1200×630 PNG（约 158 KB），由现有结构树 E2E 截图
+  `.screenshots/structure-psd.png` 居中裁切并叠加品牌文字生成，随构建输出到 `dist/og-cover.png`。
+
+### 5.2 `<noscript>` 静态正文
+
+- 位置：`<body>` 内的 `<noscript>` 块，位于 `#root` **之前**，不参与 React 挂载。
+- 内容：H1（`File Lancet · 文件结构解析与预览`）、一句话定位、支持格式清单、GitHub 仓库链接、
+  ICP 备案号与公安备案号，末尾一行英文简介；中文约 250 字。
+- 样式走行内 `style`：不依赖 JS 注入的 CSS，禁用脚本时也能读。
+- 目的：搜索引擎与「禁用 JS」的抓取环境至少能看到站点主题与备案信息；正文仍以 React 渲染为准，
+  不做关键词堆砌。
+
+### 5.3 canonical 与语言参数
+
+- canonical 现阶段静态写死 `https://artozi.com/filelancet/`，不随 `?lang=` 变化。
+- 因此也**不**加 `Disallow: /*?lang=`：`?lang=` 只影响首屏语言，内容同源，
+  收口交给 canonical，不需要在 robots 里屏蔽（避免误伤正常分享链接）。
+
+### 5.4 根域 `robots.txt` 与 `sitemap.xml`
+
+| 文件 | 服务器路径 | 内容 |
+|---|---|---|
+| `robots.txt` | `/var/www/artozi/robots.txt` | `User-agent: *` / `Allow: /` / `Sitemap: https://artozi.com/sitemap.xml` |
+| `sitemap.xml` | `/var/www/artozi/sitemap.xml` | 只列 `https://artozi.com/` 与 `https://artozi.com/filelancet/` |
+
+- 两者放在站点根静态目录 `/var/www/artozi`，由 `location / { root /var/www/artozi; }` 直接命中。
+- sitemap 只列两个真实页面：`?lang=` 变体与 `about.*.md` 都不进 sitemap。
+
+### 5.5 `about.(zh|en).md` 的响应头
+
+nginx 用正则 location 单独声明类型并禁止索引：
+
+```nginx
+location ~ ^/filelancet/about\.(zh|en)\.md$ {
+    rewrite ^/filelancet/(.*)$ /$1 break;
+    root /var/www/filelancet/dist;
+    default_type text/markdown;
+    charset utf-8;
+    charset_types text/markdown;
+    add_header Cache-Control "no-cache";
+    add_header X-Robots-Tag "noindex";
+}
+```
+
+- 改动前这两个文件由 `location /filelancet/` 兜底，`Content-Type` 是 `application/octet-stream`。
+- `charset utf-8` 只对 `charset_types` 里列出的类型生效（默认不含 `text/markdown`），
+  因此必须显式补 `charset_types text/markdown`，否则响应头只有 `text/markdown` 而没有 `charset`。
+- 这两个 md 是前端介绍框的数据源，不是给人直接读的页面，故 `X-Robots-Tag: noindex`。
+
+### 5.6 软 404 收口（白名单回退）
+
+- 前端没有前端路由（`App.tsx` 只渲染 `MainPage`，语言走 `?lang=` 查询参数），不依赖 SPA catch-all。
+- 因此把 `location /filelancet/` 的 `try_files $uri /filelancet/index.html` 改为 `try_files $uri =404`：
+  只让 `/filelancet/`（命中 `index.html`）、`/filelancet/index.html`、`/filelancet/about.zh.md`、
+  `/filelancet/about.en.md` 与真实存在的产物命中，其余（如 `/filelancet/foo/bar`）直接 404。
+- **`/filelancet/` 必须单独一条精确 location**：
+
+  ```nginx
+  location = /filelancet/ {
+      rewrite ^ /index.html break;
+      root /var/www/filelancet/dist;
+      add_header Cache-Control "no-cache";
+  }
+  ```
+
+  `try_files $uri =404` 里的 `$uri` 对 `/filelancet/` 是目录，nginx 不会走 `index`，会直接判为不存在；
+  只改 catch-all 会让首页变成 404（本次部署踩到，已补该 location）。
+- 收益：消除「任意路径都 200」的软 404，抓取预算不再被无限路径消耗。
+
+### 5.7 页脚回链
+
+- 页脚在版权后新增一条指向 `https://artozi.com/` 的链接，文案走字典 `footer.moreTools`
+  （中文「更多工具」/ 英文「More tools」），保持站内互链。
+
+### 5.8 验收口径
+
+| 检查 | 预期 |
+|---|---|
+| `https://artozi.com/filelancet/` | 200，head 内含 description / canonical / og:* / twitter:card |
+| 页面源码中的 `<noscript>` | `curl` 可见 H1、格式清单、GitHub 链接与两个备案号 |
+| `/robots.txt`、`/sitemap.xml` | 200，内容与上表一致 |
+| `/filelancet/about.zh.md` | `Content-Type: text/markdown; charset=utf-8`，带 `X-Robots-Tag: noindex` |
+| `/filelancet/foo/bar` | 404（不再是 200） |
+| 页脚 | 存在指向 `https://artozi.com/` 的「更多工具 / More tools」链接 |
+

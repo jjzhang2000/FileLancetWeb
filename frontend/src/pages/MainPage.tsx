@@ -735,6 +735,12 @@ export function MainPage() {
       <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border bg-background/60 backdrop-blur-xl">
         <span>© {new Date().getFullYear()} File Lancet</span>
         <a
+          href="https://artozi.com/"
+          className="hover:text-foreground transition-colors"
+        >
+          {t("footer.moreTools")}
+        </a>
+        <a
           href="https://beian.miit.gov.cn/"
           target="_blank"
           rel="noopener noreferrer"

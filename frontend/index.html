@@ -6,8 +6,50 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#131316" />
     <title>File Lancet - 文件分析与预览</title>
+    <meta
+      name="description"
+      content="File Lancet 是一个免费在线的文件结构解析与预览工具：支持 PSD/PSB、JPEG、TIFF、CR2、PDF、EPUB、ZIP、AI、CDR 等格式，按字节展开结构树查看偏移与字段，并可直接预览图片、PDF 与电子书内容。"
+    />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <link rel="canonical" href="https://artozi.com/filelancet/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="File Lancet" />
+    <meta property="og:title" content="File Lancet - 文件结构解析与预览" />
+    <meta
+      property="og:description"
+      content="免费在线的文件结构解析与预览工具：按字节展开 PSD、JPEG、TIFF、PDF、EPUB、ZIP、AI、CDR 等格式的结构树，并预览图片、电子书与文本内容。"
+    />
+    <meta property="og:url" content="https://artozi.com/filelancet/" />
+    <meta property="og:image" content="https://artozi.com/filelancet/og-cover.png" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
+    <noscript>
+      <div
+        style="max-width:640px;margin:48px auto;padding:0 20px;line-height:1.8;font-family:system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;color:#f2f2f3;background:#131316"
+      >
+        <h1 style="font-size:22px;margin:0 0 12px">File Lancet · 文件结构解析与预览</h1>
+        <p style="margin:0 0 12px">
+          File Lancet 是一个免费在线工具，把文件按字节拆成可视化结构树，查看每个字段的偏移、长度与取值，并直接预览内容。图片支持
+          JPG / PNG / GIF / BMP / TIFF / PSD / PSB / CR2 / CRW，矢量图支持 AI / CDR，压缩包支持
+          ZIP，书籍支持 EPUB / PDF，文本支持 MD / JSON / XML / HTML / CSS / TXT。
+        </p>
+        <p style="margin:0 0 12px">
+          本站源码公开：<a
+            href="https://github.com/jjzhang2000/FileLancetWeb"
+            style="color:#f08bb1"
+            >github.com/jjzhang2000/FileLancetWeb</a
+          >。使用本站需要启用 JavaScript。
+        </p>
+        <p style="margin:0;font-size:12px;color:#a1a1aa">
+          File Lancet parses file structures byte by byte and previews images, PDF, EPUB and text files.
+        </p>
+        <p style="margin:12px 0 0;font-size:12px;color:#a1a1aa">
+          <a href="https://beian.miit.gov.cn/" style="color:#a1a1aa">沪ICP备2026063802号-1</a>
+          · 沪公网安备31010702011005号
+        </p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
