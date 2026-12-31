@@ -14,7 +14,8 @@ const TMP_DIR = path.join(TMP_ROOT, 'tmp')
 const BROWSERS_PATH = path.join(TMP_ROOT, 'browsers')
 const PROFILE_DIR = path.join(TMP_ROOT, 'browser', 'profile')
 const FIXTURES_DIR = path.join(TMP_ROOT, 'fixtures', 'epub-preview')
-const SHOTS_DIR = path.join(REPO_ROOT, '.screenshots')
+// 截图只是临时产物：落在 .tmp/shots（每轮清理），不进版本库
+const SHOTS_DIR = path.join(TMP_ROOT, 'shots')
 const PAGE_SHOTS_DIR = path.join(SHOTS_DIR, 'epub-pages')
 
 const argv = process.argv.slice(2)

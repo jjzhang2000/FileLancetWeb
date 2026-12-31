@@ -14,7 +14,8 @@ const TMP_ROOT = path.join(REPO_ROOT, '.tmp')
 const TMP_DIR = path.join(TMP_ROOT, 'tmp')
 const BROWSERS_PATH = path.join(TMP_ROOT, 'browsers')
 const PROFILE_DIR = path.join(TMP_ROOT, 'browser', 'profile')
-const SHOTS_DIR = path.join(REPO_ROOT, '.screenshots')
+// 截图只是临时产物：落在 .tmp/shots（每轮清理），不进版本库
+const SHOTS_DIR = path.join(TMP_ROOT, 'shots')
 
 const argv = process.argv.slice(2)
 const BASE_URL =

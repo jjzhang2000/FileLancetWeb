@@ -12,6 +12,15 @@ build/
 # Fixed local temp root (browser profiles, e2e deps, screenshots, packages)
 .tmp/
 
+# Screenshots: only the images shown in README are tracked.
+# 先忽略目录内容再逐个放回：直接忽略 `.screenshots/` 目录本身会让下面的否定规则失效。
+.screenshots/*
+!.screenshots/structure-psd.png
+!.screenshots/node-box-jpeg.png
+!.screenshots/epub-preview.png
+!.screenshots/pdf-preview.png
+!.screenshots/e2e-i18n-en.png
+
 # Python
 __pycache__/
 *.py[cod]

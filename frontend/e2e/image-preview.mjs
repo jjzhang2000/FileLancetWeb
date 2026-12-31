@@ -14,7 +14,8 @@ const TMP_DIR = path.join(TMP_ROOT, 'tmp')
 const BROWSERS_PATH = path.join(TMP_ROOT, 'browsers')
 const PROFILE_DIR = path.join(TMP_ROOT, 'browser', 'profile')
 const FIXTURES_DIR = path.join(TMP_ROOT, 'fixtures', 'image-preview')
-const SHOTS_DIR = path.join(REPO_ROOT, '.screenshots')
+// 截图只是临时产物：落在 .tmp/shots（每轮清理），不进版本库
+const SHOTS_DIR = path.join(TMP_ROOT, 'shots')
 
 const argv = process.argv.slice(2)
 // 持久 profile 会残留手选语言：用 ?lang=zh 固定中文，避免默认语言变化让中文选择器失效
