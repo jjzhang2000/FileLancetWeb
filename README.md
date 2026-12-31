@@ -18,9 +18,7 @@ cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 cd frontend && npm run dev
 ```
 
-Windows 用户可直接双击 `run.bat`，自动启动前后端并打开浏览器。
-
-访问 `http://localhost:5173/filelancet/`
+Windows 用户在 PowerShell 中执行上述同样的命令即可，前端启动后访问 `http://localhost:5173/filelancet/`。
 
 ## 生产部署
 
@@ -79,5 +77,4 @@ React 19 + TypeScript + Tailwind CSS + Base UI | Python FastAPI + chardet + Pill
 frontend/          # React 前端
 backend/           # FastAPI 后端
 .trae/documents/   # 需求与设计文档
-run.bat            # Windows 一键启动
 ```
