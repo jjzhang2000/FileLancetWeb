@@ -38,3 +38,4 @@ Thumbs.db
 
 # Local agent rules (machine-specific, not shared)
 .trae/agents.md
+.trae/documents/deployment.md

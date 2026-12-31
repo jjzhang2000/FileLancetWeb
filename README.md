@@ -55,8 +55,6 @@ server {
 }
 ```
 
-完整的服务器部署、备案与加固清单见 [部署文档](.trae/documents/deployment.md)。
-
 ### 后端
 
 ```bash

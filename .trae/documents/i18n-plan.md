@@ -243,8 +243,8 @@
 2. **248 条中文断言未重写**：中文仍是默认语言且措辞逐字未变，断言继续验证内容；
    改为新增 `backend/tests/test_i18n.py`，检查「各适配器 Catalog 英文非空、
    结构树中英成对、英文不含 CJK」，比「只验证 key」更有约束力。
-3. **`about.md` 拆成 `about.zh.md` / `about.en.md`**：nginx 由精确匹配改为正则
-   （见 `deployment.md`），两份必须同结构同顺序，节标题只在 `SiteIntro` 维护。
+3. **`about.md` 拆成 `about.zh.md` / `about.en.md`**：nginx 由精确匹配改为正则，
+   两份必须同结构同顺序，节标题只在 `SiteIntro` 维护。
 4. **e2e**：5 个中文脚本固定 `locale: 'zh-CN'` 且 URL 带 `?lang=zh`；新增
    `frontend/e2e/i18n-smoke.mjs`（`npm run e2e:i18n`）做英文冒烟。
 5. **未 key 化**：EPUB / 节点 HTML 预览里注入净化 HTML 的「坏图占位」诊断文本

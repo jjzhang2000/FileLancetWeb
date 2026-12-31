@@ -1256,9 +1256,7 @@ FileLancetWeb/
 │   ├── requirements.txt
 │   └── pyproject.toml
 └── .trae/
-    ├── agents.md                    # 项目规范
     └── documents/
         ├── requirements.md          # 需求文档
-        ├── design.md                # 设计文档
-        └── deployment.md            # 生产部署与验证记录
+        └── design.md                # 设计文档
 ```
