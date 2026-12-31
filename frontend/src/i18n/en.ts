@@ -13,6 +13,7 @@ export const en: Messages = {
   "main.counterSuffix": "files",
   "main.githubRepo": "GitHub source code",
   "main.githubSource": "Source code",
+  "header.homeLabel": "File Lancet home",
   "main.markdownTooLarge":
     "This file is large, so the Markdown preview is disabled. Open the Source tab to read it.",
   "main.loading": "Loading...",
@@ -217,10 +218,9 @@ export const en: Messages = {
   "upload.failed": "Upload failed",
   "upload.tooLarge": "File exceeds the size limit ({0} MB)",
 
-  "about.supportTitle": "Supported file formats",
-  "about.disclaimerTitle": "Disclaimer",
-  "about.bugReport":
-    "## Feedback\n\nIf you run into any problem, please email [artozi@outlook.com](mailto:artozi@outlook.com) with a detailed description and, if possible, the file involved.",
+  "about.bugReportTitle": "Feedback",
+  "about.bugReportText":
+    "If you run into any problem, please email {0} with a detailed description and, if possible, the file involved.",
 
   "structure.failed": "Unable to parse the file structure",
   "structure.loading": "Parsing structure...",

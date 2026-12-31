@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FileDropZone } from "@/components/FileDropZone";
-import { FileProps } from "@/components/FileProperties";
 import { EncodingSelector } from "@/components/EncodingSelector";
-import { TextPreview } from "@/components/TextPreview";
-import { HexViewer, HEX_ROWS_PER_PAGE } from "@/components/HexViewer";
-import { MarkdownPreview } from "@/components/MarkdownPreview";
-import { EpubPreview } from "@/components/EpubPreview";
-import { PdfPreview } from "@/components/PdfPreview";
-import { ImageViewer } from "@/components/ImageViewer";
-import { StructureView } from "@/components/StructureView";
 import { PanelNotice } from "@/components/PanelNotice";
-import { NodeViewPanel } from "@/components/NodeViewPanel";
-import { BugReport, Disclaimer, SupportFormats } from "@/components/SiteIntro";
+import { SiteFooter } from "@/components/SiteFooter";
+import { SiteHeader } from "@/components/SiteHeader";
+import { BugReport } from "@/components/SiteIntro";
 import { SearchBar } from "@/components/SearchBar";
-import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
+import { HEX_ROWS_PER_PAGE } from "@/lib/format";
 import { useLocale } from "@/i18n";
 import type { MessageKey } from "@/i18n/zh";
 import {
@@ -26,7 +28,6 @@ import {
   getFileStats,
   getFileMeta,
   getFileExif,
-  getSiteStats,
   searchFile,
 } from "@/services/api";
 import type {
@@ -38,6 +39,46 @@ import type {
   SearchMatch,
   TextPage,
 } from "@/types";
+
+// 首屏只保留页首、拖拽框与「问题反馈」之外的骨架：体积大、只在特定预览里用到的组件
+// 全部按需加载。每个组件各自一个 Suspense 边界，切换标签时不会因为别的分包加载
+// 把已挂载的结构树 / 图片预览卸载掉（「切 Tab 不卸载」的既有行为保持不变）。
+const EpubPreview = lazy(() =>
+  import("@/components/EpubPreview").then((m) => ({ default: m.EpubPreview }))
+);
+const PdfPreview = lazy(() =>
+  import("@/components/PdfPreview").then((m) => ({ default: m.PdfPreview }))
+);
+const MarkdownPreview = lazy(() =>
+  import("@/components/MarkdownPreview").then((m) => ({
+    default: m.MarkdownPreview,
+  }))
+);
+const StructureView = lazy(() =>
+  import("@/components/StructureView").then((m) => ({
+    default: m.StructureView,
+  }))
+);
+const NodeViewPanel = lazy(() =>
+  import("@/components/NodeViewPanel").then((m) => ({
+    default: m.NodeViewPanel,
+  }))
+);
+const FileProps = lazy(() =>
+  import("@/components/FileProperties").then((m) => ({ default: m.FileProps }))
+);
+const TextPreview = lazy(() =>
+  import("@/components/TextPreview").then((m) => ({ default: m.TextPreview }))
+);
+const HexViewer = lazy(() =>
+  import("@/components/HexViewer").then((m) => ({ default: m.HexViewer }))
+);
+const ImageViewer = lazy(() =>
+  import("@/components/ImageViewer").then((m) => ({ default: m.ImageViewer }))
+);
+const SiteSummary = lazy(() =>
+  import("@/components/SiteSummary").then((m) => ({ default: m.SiteSummary }))
+);
 
 /** 预览区标签页，由后端分析结果（结构种类 + 能力）推导 */
 type TabKey = "source" | "markdown" | "epub" | "pdf" | "image" | "structure" | "bytes";
@@ -86,29 +127,11 @@ function buildTabs(analysis: FileAnalysis): TabKey[] {
 /** 单列布局的内容栏宽度：页首与所有框共用同一宽度 */
 const CONTENT_MAX_WIDTH = "max-w-[800px]";
 
-/** 页首右列 GitHub 入口：仓库地址本身不翻译，只有链接文案走字典 */
-const GITHUB_REPO_URL = "https://github.com/jjzhang2000/FileLancetWeb";
-
 export function MainPage() {
   const { t, formatNumber } = useLocale();
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [analysis, setAnalysis] = useState<FileAnalysis | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey | null>(null);
-  // 页首累计分析计数：新文件分析完成后由 FILE_ANALYZED_EVENT 触发刷新
-  const [analyzedFiles, setAnalyzedFiles] = useState<number | null>(null);
-
-  useEffect(() => {
-    const loadSiteStats = () => {
-      getSiteStats()
-        .then((stats) => setAnalyzedFiles(stats.analyzed_files))
-        .catch(() => {
-          // 统计接口不可用时保持原值
-        });
-    };
-    loadSiteStats();
-    window.addEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
-    return () => window.removeEventListener(FILE_ANALYZED_EVENT, loadSiteStats);
-  }, []);
 
   // 预览框内容区高度 = Hex 单页行数 × 实测行高 + 底部工具栏 + 卡片上下边框，
   // 让 Hex 恰好容纳 16 行（不多留白、不挤压），其他标签页沿用同一高度
@@ -482,13 +505,15 @@ export function MainPage() {
       onFileLoaded={handleFileLoaded}
       details={
         fileInfo ? (
-          <FileProps
-            key={fileInfo.id}
-            info={fileInfo}
-            lines={analysis?.structure_kind === "list" ? txtLines : undefined}
-            chars={analysis?.structure_kind === "list" ? txtChars : undefined}
-            exifEntries={exifEntries}
-          />
+          <Suspense fallback={null}>
+            <FileProps
+              key={fileInfo.id}
+              info={fileInfo}
+              lines={analysis?.structure_kind === "list" ? txtLines : undefined}
+              chars={analysis?.structure_kind === "list" ? txtChars : undefined}
+              exifEntries={exifEntries}
+            />
+          </Suspense>
         ) : null
       }
     />
@@ -549,17 +574,19 @@ export function MainPage() {
 
           <div className="flex min-h-0 flex-1 flex-col">
             {activeTab === "source" && (
-              <TextPreview
-                page={textPage}
-                loading={textLoading}
-                totalLines={txtLines}
-                align={pageAlign}
-                onPrev={handlePrevPage}
-                onNext={handleNextPage}
-                onVisibleRangeChange={handleVisibleRangeChange}
-                highlights={searchMatches}
-                activeIndex={activeMatch}
-              />
+              <Suspense fallback={<PanelNotice>{t("text.loading")}</PanelNotice>}>
+                <TextPreview
+                  page={textPage}
+                  loading={textLoading}
+                  totalLines={txtLines}
+                  align={pageAlign}
+                  onPrev={handlePrevPage}
+                  onNext={handleNextPage}
+                  onVisibleRangeChange={handleVisibleRangeChange}
+                  highlights={searchMatches}
+                  activeIndex={activeMatch}
+                />
+              </Suspense>
             )}
 
             {activeTab === "markdown" &&
@@ -570,12 +597,22 @@ export function MainPage() {
               ) : fullContentLoading || fullContent === null ? (
                 <PanelNotice>{t("main.loading")}</PanelNotice>
               ) : (
-                <MarkdownPreview content={fullContent} />
+                <Suspense fallback={<PanelNotice>{t("main.loading")}</PanelNotice>}>
+                  <MarkdownPreview content={fullContent} />
+                </Suspense>
               ))}
 
-            {activeTab === "epub" && <EpubPreview fileId={fileInfo.id} />}
+            {activeTab === "epub" && (
+              <Suspense fallback={<PanelNotice>{t("main.loading")}</PanelNotice>}>
+                <EpubPreview fileId={fileInfo.id} />
+              </Suspense>
+            )}
 
-            {activeTab === "pdf" && <PdfPreview fileId={fileInfo.id} />}
+            {activeTab === "pdf" && (
+              <Suspense fallback={<PanelNotice>{t("main.loading")}</PanelNotice>}>
+                <PdfPreview fileId={fileInfo.id} />
+              </Suspense>
+            )}
 
             {analysis.preview === "image" &&
               (imageMountedFor === fileInfo.id || activeTab === "image") && (
@@ -587,12 +624,16 @@ export function MainPage() {
                     : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col overflow-hidden"
                 }
               >
-                <ImageViewer fileId={fileInfo.id} />
+                <Suspense fallback={<PanelNotice>{t("main.loading")}</PanelNotice>}>
+                  <ImageViewer fileId={fileInfo.id} />
+                </Suspense>
               </div>
             )}
 
             {activeTab === "bytes" && (
-              <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
+              <Suspense fallback={<PanelNotice>{t("main.loading")}</PanelNotice>}>
+                <HexViewer fileId={fileInfo.id} fileSize={fileInfo.size} />
+              </Suspense>
             )}
           </div>
 
@@ -607,12 +648,16 @@ export function MainPage() {
                   : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col overflow-hidden"
               }
             >
-              <StructureView
-                key={fileInfo.id}
-                fileId={fileInfo.id}
-                openNode={openNode}
-                onOpenNodeChange={setOpenNode}
-              />
+              <Suspense
+                fallback={<PanelNotice>{t("structure.loading")}</PanelNotice>}
+              >
+                <StructureView
+                  key={fileInfo.id}
+                  fileId={fileInfo.id}
+                  openNode={openNode}
+                  onOpenNodeChange={setOpenNode}
+                />
+              </Suspense>
             </div>
           )}
         </div>
@@ -624,12 +669,14 @@ export function MainPage() {
             className={activeTab === "structure" ? "min-w-0" : "hidden"}
             style={{ height: contentHeight }}
           >
-            <NodeViewPanel
-              key={`${fileInfo.id}:${openNode.path}`}
-              fileId={fileInfo.id}
-              node={openNode}
-              onClose={() => setOpenNode(null)}
-            />
+            <Suspense fallback={<PanelNotice>{t("node.dataLoading")}</PanelNotice>}>
+              <NodeViewPanel
+                key={`${fileInfo.id}:${openNode.path}`}
+                fileId={fileInfo.id}
+                node={openNode}
+                onClose={() => setOpenNode(null)}
+              />
+            </Suspense>
           </div>
         )}
       </div>
@@ -637,66 +684,7 @@ export function MainPage() {
 
   return (
     <div className="min-h-dvh flex flex-col text-foreground">
-      <header className="flex-shrink-0 border-b border-border bg-background/60 backdrop-blur-xl">
-        {/* 三列：左 logo（定宽）/ 中三行标题左对齐 / 右三行（语言切换、GitHub、计数器）；
-            左右两栏都是 80px 高，底对齐即逐行对齐 */}
-        <div className={`mx-auto flex w-full ${CONTENT_MAX_WIDTH} items-end gap-3 px-4 py-2`}>
-          <span
-            className="material-symbols-outlined shrink-0 text-primary"
-            style={{ fontSize: 80, lineHeight: 1 }}
-            aria-hidden="true"
-          >
-            quick_reference
-          </span>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold tracking-tight leading-8">
-              File Lancet
-            </h1>
-            <p className="text-base text-muted-foreground leading-6">v0.1.0</p>
-            <p className="truncate text-base text-muted-foreground leading-6">
-              {t("app.subtitle")}
-            </p>
-          </div>
-          {/* 右列三行：语言切换 / GitHub 源码入口 / 累计计数。
-              行高固定为 32 + 24 + 24 = 80px，与左侧标题三行（leading-8 + 2×leading-6）逐行对齐；
-              计数器未就绪时仍占位，避免加载完成后页首高度变化。 */}
-          <div className="flex shrink-0 flex-col items-end whitespace-nowrap leading-6">
-            <div className="flex h-8 items-center justify-end">
-              <LocaleSwitcher />
-            </div>
-            <a
-              href={GITHUB_REPO_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t("main.githubRepo")}
-              title={GITHUB_REPO_URL}
-              className="flex h-6 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {/* GitHub mark：品牌 logo 不在 Material Symbols 里，按官方 16×16 mark 内联 */}
-              <svg
-                viewBox="0 0 16 16"
-                aria-hidden="true"
-                focusable="false"
-                className="size-4 shrink-0 fill-current"
-              >
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-              </svg>
-              {t("main.githubSource")}
-            </a>
-            <div className="flex h-6 items-center justify-end">
-              {analyzedFiles !== null && (
-                <p className="text-right text-xs text-muted-foreground">
-                  {t("main.counterPrefix")}{" "}
-                  <span className="text-base font-bold text-accent-foreground">
-                    {formatNumber(analyzedFiles)}
-                  </span>{" "}
-                  {t("main.counterSuffix")}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
+      <SiteHeader />
       <div className={`mx-auto flex w-full ${CONTENT_MAX_WIDTH} flex-col gap-3 p-4`}>
         {/* 拖拽框 + 属性框 */}
         <div className="flex min-w-0 flex-col gap-3">{filePanel}</div>
@@ -727,41 +715,13 @@ export function MainPage() {
         </div>
         {/* 问题反馈：与预览框同批插入，无文件时不渲染、不占位 */}
         {fileInfo && <BugReport />}
-        {/* 支持的文件格式 */}
-        <SupportFormats />
-        {/* 免责声明（含累计分析计数） */}
-        <Disclaimer />
+        {/* 站点定位段：只留一句话定位、格式概览与说明页入口。
+            完整正文（七个 H2 与常见问题）已迁到独立的说明页，无脚本环境的精简版在 <noscript> 里 */}
+        <Suspense fallback={null}>
+          <SiteSummary />
+        </Suspense>
       </div>
-      <footer className="mt-auto px-6 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-faint border-t border-border bg-background/60 backdrop-blur-xl">
-        <span>© {new Date().getFullYear()} File Lancet</span>
-        <a
-          href="https://artozi.com/"
-          className="hover:text-foreground transition-colors"
-        >
-          {t("footer.moreTools")}
-        </a>
-        <a
-          href="https://beian.miit.gov.cn/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hover:text-foreground transition-colors"
-        >
-          沪ICP备2026063802号-1
-        </a>
-        <a
-          href="https://beian.mps.gov.cn/#/query/webSearch?code=31010702011005"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-        >
-          <img
-            src="/assets/police-badge.png"
-            alt={t("main.policeBadgeAlt")}
-            className="h-4 w-auto"
-          />
-          沪公网安备31010702011005号
-        </a>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

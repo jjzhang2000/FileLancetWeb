@@ -1,11 +1,16 @@
 import { LOCALES, useLocale } from "@/i18n"
+import { faqHref, toolHref } from "@/lib/pages"
 
 /**
  * 语言切换器：页首右列，与累计计数同一行右对齐。
- * 两态切换（中 / EN），当前语言高亮；只在用户点击时写入存储。
+ * 两态切换（中 / EN），当前语言高亮；切换即跳转到对应语言的独立 URL，
+ * 语言由路径决定（不再依赖手选存储，分享出去的中英链接各自稳定）。
+ *
+ * `page` 决定切到哪一页的同语言版本：工具页互切（默认），常见问题页在
+ * 两个语言的常见问题页之间互切，不会把用户从正文页弹回工具页。
  */
-export function LocaleSwitcher() {
-  const { locale, setLocale, t } = useLocale()
+export function LocaleSwitcher({ page = "tool" }: { page?: "tool" | "faq" }) {
+  const { locale, t } = useLocale()
 
   return (
     <div
@@ -16,11 +21,11 @@ export function LocaleSwitcher() {
       {LOCALES.map((item) => {
         const active = locale === item
         return (
-          <button
+          <a
             key={item}
-            type="button"
-            aria-pressed={active}
-            onClick={() => setLocale(item)}
+            href={page === "faq" ? faqHref(item) : toolHref(item)}
+            hrefLang={item === "zh" ? "zh-CN" : "en"}
+            aria-current={active ? "page" : undefined}
             className={`rounded px-1.5 py-0.5 text-xs leading-4 transition-colors ${
               active
                 ? "bg-accent text-accent-foreground font-medium"
@@ -28,7 +33,7 @@ export function LocaleSwitcher() {
             }`}
           >
             {t(item === "zh" ? "locale.zh" : "locale.en")}
-          </button>
+          </a>
         )
       })}
     </div>

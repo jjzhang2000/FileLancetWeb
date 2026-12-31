@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getFileHex } from "@/services/api";
 import { useWheelPaging } from "@/lib/wheel-paging";
-import { formatOffset } from "@/lib/format";
+import { formatOffset, HEX_ROWS_PER_PAGE } from "@/lib/format";
 import { HexDumpRows } from "@/components/HexDumpRows";
 import { Pager } from "@/components/Pager";
 import type { HexData } from "@/types";
@@ -13,8 +13,6 @@ interface HexViewerProps {
 }
 
 const BYTES_PER_ROW = 16;
-/** 单页字节行数，同时决定预览框内容区高度（见 MainPage 的行高标尺） */
-export const HEX_ROWS_PER_PAGE = 16;
 const PAGE_SIZE = BYTES_PER_ROW * HEX_ROWS_PER_PAGE; // 256
 
 export function HexViewer({ fileId, fileSize }: HexViewerProps) {

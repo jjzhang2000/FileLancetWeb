@@ -17,16 +17,9 @@ const FIXTURES_DIR = path.join(TMP_ROOT, 'fixtures', 'bmp-psd')
 const SHOTS_DIR = path.join(TMP_ROOT, 'shots')
 
 const argv = process.argv.slice(2)
-// 持久 profile 会残留手选语言：用 ?lang=zh 固定中文，避免默认语言变化让中文选择器失效
-const BASE_URL =
+// 语言由路径决定：中文就是默认路径 /filelancet/（不再依赖 ?lang= 与持久 profile 里的手选值）
+const TARGET_URL =
   argv.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4173/filelancet/'
-const TARGET_URL = withLang(BASE_URL, 'zh')
-
-function withLang(url, lang) {
-  const parsed = new URL(url)
-  parsed.searchParams.set('lang', lang)
-  return parsed.toString()
-}
 
 for (const dir of [TMP_DIR, BROWSERS_PATH, PROFILE_DIR, FIXTURES_DIR, SHOTS_DIR]) {
   fs.mkdirSync(dir, { recursive: true })

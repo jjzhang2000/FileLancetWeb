@@ -12,8 +12,13 @@
     />
     <meta name="robots" content="index,follow,max-image-preview:large" />
     <link rel="canonical" href="https://artozi.com/filelancet/" />
+    <link rel="alternate" hreflang="zh-CN" href="https://artozi.com/filelancet/" />
+    <link rel="alternate" hreflang="en" href="https://artozi.com/filelancet/en/" />
+    <link rel="alternate" hreflang="x-default" href="https://artozi.com/filelancet/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="File Lancet" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:title" content="File Lancet - 文件结构解析与预览" />
     <meta
       property="og:description"
@@ -24,32 +29,9 @@
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
-    <noscript>
-      <div
-        style="max-width:640px;margin:48px auto;padding:0 20px;line-height:1.8;font-family:system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;color:#f2f2f3;background:#131316"
-      >
-        <h1 style="font-size:22px;margin:0 0 12px">File Lancet · 文件结构解析与预览</h1>
-        <p style="margin:0 0 12px">
-          File Lancet 是一个免费在线工具，把文件按字节拆成可视化结构树，查看每个字段的偏移、长度与取值，并直接预览内容。图片支持
-          JPG / PNG / GIF / BMP / TIFF / PSD / PSB / CR2 / CRW，矢量图支持 AI / CDR，压缩包支持
-          ZIP，书籍支持 EPUB / PDF，文本支持 MD / JSON / XML / HTML / CSS / TXT。
-        </p>
-        <p style="margin:0 0 12px">
-          本站源码公开：<a
-            href="https://github.com/jjzhang2000/FileLancetWeb"
-            style="color:#f08bb1"
-            >github.com/jjzhang2000/FileLancetWeb</a
-          >。使用本站需要启用 JavaScript。
-        </p>
-        <p style="margin:0;font-size:12px;color:#a1a1aa">
-          File Lancet parses file structures byte by byte and previews images, PDF, EPUB and text files.
-        </p>
-        <p style="margin:12px 0 0;font-size:12px;color:#a1a1aa">
-          <a href="https://beian.miit.gov.cn/" style="color:#a1a1aa">沪ICP备2026063802号-1</a>
-          · 沪公网安备31010702011005号
-        </p>
-      </div>
-    </noscript>
+    <!-- 工具页的 <noscript> 精简定位段与 JSON-LD（SoftwareApplication）由 vite.config.ts 的
+         seoPlugin 按 <html lang> 注入，内容与页面同源（src/content/site.ts），不做 cloaking；
+         完整正文与 FAQPage 结构化数据在常见问题页 /filelancet/faq/。 -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -21,7 +21,7 @@ const STORAGE_KEY = "fl.locale"
 const MESSAGES: Record<Locale, Record<MessageKey, string>> = { zh, en }
 
 /** `<html lang>` 与 Intl 使用的语言标签 */
-const LANG_TAG: Record<Locale, string> = { zh: "zh-CN", en: "en-US" }
+const LANG_TAG: Record<Locale, string> = { zh: "zh-CN", en: "en" }
 
 export type Translate = (key: MessageKey, ...params: (string | number)[]) => string
 
@@ -38,6 +38,25 @@ function normalize(value: string | null | undefined): Locale | null {
 export function readQueryLocale(search: string): Locale | null {
   if (!search) return null
   return normalize(new URLSearchParams(search).get("lang"))
+}
+
+/**
+ * 路径语言：`/filelancet/` 与 `/filelancet/faq/` 为中文，`/filelancet/en/`
+ * 与 `/filelancet/en/faq/` 为英文。路径是最高优先级——否则「曾手选英文」的
+ * 存储值会把中文 URL 顶掉。
+ */
+export function readPathLocale(
+  pathname: string = typeof window === "undefined" ? "" : window.location.pathname
+): Locale | null {
+  const base = import.meta.env.BASE_URL.replace(/\/+$/, "")
+  if (!pathname.startsWith(base)) return null
+  const rest = pathname.slice(base.length).replace(/^\/+/, "").toLowerCase()
+  const first = rest.split("/")[0] ?? ""
+  // 根路径（/filelancet/）、带尾斜杠的中文路径与中文常见问题页都归中文；其余未知路径不表态
+  if (!first) return "zh"
+  if (first === "faq") return "zh"
+  if (first === "en") return "en"
+  return null
 }
 
 /** 读取手选语言：非法值直接清除并回退探测 */
@@ -71,11 +90,17 @@ export function detectLocale(): Locale {
   return primary.toLowerCase().startsWith("zh") ? "zh" : "en"
 }
 
-/** 优先级：`?lang=` > 手选 > 浏览器探测 > 英文 */
+/** 优先级：路径 > `?lang=` > 手选 > 浏览器探测 > 英文 */
 export function resolveInitialLocale(search?: string): Locale {
   const query =
     search ?? (typeof window === "undefined" ? "" : window.location.search)
-  return readQueryLocale(query) ?? readStoredLocale() ?? detectLocale() ?? "en"
+  return (
+    readPathLocale() ??
+    readQueryLocale(query) ??
+    readStoredLocale() ??
+    detectLocale() ??
+    "en"
+  )
 }
 
 /**
@@ -150,9 +175,10 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   // 同步模块级快照，供非 React 代码（api.ts 的兜底文案）读取
   activeLocale = locale
 
+  // 只同步 `<html lang>`：标题由各页面自己的 HTML 声明（工具页与说明页不同），
+  // 语言又只能靠路径切换（整页跳转），运行时不需要再改写标题
   useEffect(() => {
     document.documentElement.lang = LANG_TAG[locale]
-    document.title = MESSAGES[locale]["app.title"]
   }, [locale])
 
   const setLocale = useCallback((next: Locale) => {

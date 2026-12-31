@@ -12,6 +12,7 @@ export const zh = {
   "main.counterSuffix": "个文件",
   "main.githubRepo": "GitHub 项目源码",
   "main.githubSource": "项目源码",
+  "header.homeLabel": "返回 File Lancet 首页",
   "main.markdownTooLarge":
     "文件较大，已关闭 Markdown 整体预览，请切换到「源文」分页查看。",
   "main.loading": "正在加载...",
@@ -226,11 +227,10 @@ export const zh = {
   "upload.failed": "上传失败",
   "upload.tooLarge": "文件大小超过上限（最大 {0}MB）",
 
-  // 站点简介
-  "about.supportTitle": "支持的文件格式",
-  "about.disclaimerTitle": "免责声明",
-  "about.bugReport":
-    "## 问题反馈\n\n如果发现任何问题，请发送邮件至 [artozi@outlook.com](mailto:artozi@outlook.com) 提交错误，尽量详细地描述发现的问题，如果可能的话附上对应的文件。",
+  // 问题反馈（正文区内容见 src/content/site.ts）
+  "about.bugReportTitle": "问题反馈",
+  "about.bugReportText":
+    "如果发现任何问题，请发送邮件至 {0} 提交错误，尽量详细地描述发现的问题，如果可能的话附上对应的文件。",
 
   // 结构框
   "structure.failed": "无法解析文件结构",

@@ -1198,11 +1198,18 @@ AI（adapters/ai.py，与其它惰性适配器同一套 path/offset/limit/value 
 | `components/HexDumpRows.tsx` | Hex 行渲染与占位行（Hex 视图 / 节点框共用） |
 | `components/PanelNotice.tsx` | 内容区整块提示卡（结构框 / Markdown 预览共用） |
 | `components/PreviewState.tsx` | 书籍预览空态覆盖层（PDF / EPUB 共用） |
-| `components/SiteIntro.tsx` | 网站简介（复用 `MarkdownBody`） |
+| `components/SiteIntro.tsx` | 问题反馈卡（`BugReport`，仅在有文件时出现） |
+| `components/SiteHeader.tsx` | 站点页首（工具页与常见问题页共用）：logo / 三行标题 / 语言切换 / GitHub / 计数器 |
+| `components/SiteSummary.tsx` | 工具页定位段：一句话定位 + 格式概览 + 常见问题页入口链接 |
+| `components/SiteArticle.tsx` | 常见问题页正文分节渲染（七个 H2 与各自内容，数据来自 `content/site.ts`） |
+| `components/SiteFooter.tsx` | 站脚（版权 / 站点回链 / ICP / 公安备案），工具页与常见问题页共用 |
+| `content/site.ts` | 站点正文与页面定位文案的唯一数据源（中英各一套；前端与构建期插件同源 import） |
+| `lib/pages.ts` | 站内路径拼装（工具页 / 常见问题页）与常见问题页路径判定 |
 | `components/SearchBar.tsx` | 正则搜索栏与命中高亮 |
 | `components/LocaleSwitcher.tsx` | 中英语言切换入口 |
 | `components/ui/` | Base UI 封装组件（当前为 `button.tsx`） |
-| `pages/MainPage.tsx` | 主页面（按分析结果推导 Tab、布局编排） |
+| `pages/MainPage.tsx` | 工具页（按分析结果推导 Tab、布局编排） |
+| `pages/FaqPage.tsx` | 常见问题页（纯内容页：800px 单列、深色卡片，不含交互组件） |
 | `services/api.ts` | API 调用封装 |
 | `lib/format.ts` | 地址 / 大小列格式化（结构树与节点框共用） |
 | `lib/wheel-paging.ts` | 滚轮翻页（Hex / PDF / EPUB 共用） |
@@ -1263,30 +1270,37 @@ AI（adapters/ai.py，与其它惰性适配器同一套 path/offset/limit/value 
 - 分享图 `frontend/public/og-cover.png` 为 1200×630 PNG（约 158 KB），由现有结构树 E2E 截图
   `.screenshots/structure-psd.png` 居中裁切并叠加品牌文字生成，随构建输出到 `dist/og-cover.png`。
 
-### 5.2 `<noscript>` 静态正文
+### 5.2 `<noscript>` 静态内容
 
-- 位置：`<body>` 内的 `<noscript>` 块，位于 `#root` **之前**，不参与 React 挂载。
-- 内容：H1（`File Lancet · 文件结构解析与预览`）、一句话定位、支持格式清单、GitHub 仓库链接、
-  ICP 备案号与公安备案号，末尾一行英文简介；中文约 250 字。
+- 位置：`<body>` 内的 `<noscript>` 块，位于 `#root` **之前**，不参与 React 挂载；构建期由
+  `vite.config.ts` 的 `seoPlugin` 按 `<html lang>` 与入口文件位置注入（见 6.7 / 6.9）。
+- 工具页（`/filelancet/`、`/filelancet/en/`）：H1（站名 + 定位）、一句话定位、格式概览一句话、
+  指向常见问题页的入口链接、另一语言版本链接，末尾接 GitHub 仓库链接与 ICP / 公安备案号。中文正文约 350 字。
+- 常见问题页（`/filelancet/faq/`、`/filelancet/en/faq/`）：H1（`常见问题与使用说明`）、一句话定位、
+  七个 H2 的完整正文、回到工具页的入口、另一语言版本链接，末尾同样是 GitHub 链接与两个备案号。
+- `<noscript>` 的 H1 本身是回工具页的链接（`<h1><a href="{工具页}">…</a></h1>`），脚本不可用时
+  页首的 logo/H1 入口仍可用。
+- 语言链接在服务端 HTML 里就有（`<noscript>` 内的 `English version` / `中文版本`，带 `hreflang`）：
+  脚本可用时由页首的 `LocaleSwitcher` 承担同一件事，脚本不可用时语言仍然可切换。
 - 样式走行内 `style`：不依赖 JS 注入的 CSS，禁用脚本时也能读。
-- 目的：搜索引擎与「禁用 JS」的抓取环境至少能看到站点主题与备案信息；正文仍以 React 渲染为准，
-  不做关键词堆砌。
+- 两页内容**不互相镜像**：工具页只是定位与入口，长正文只在常见问题页出现一次，避免重复正文与关键词堆砌。
 
 ### 5.3 canonical 与语言参数
 
-- canonical 现阶段静态写死 `https://artozi.com/filelancet/`，不随 `?lang=` 变化。
-- 因此也**不**加 `Disallow: /*?lang=`：`?lang=` 只影响首屏语言，内容同源，
-  收口交给 canonical，不需要在 robots 里屏蔽（避免误伤正常分享链接）。
+- 第一批（L0）阶段 canonical 静态写死 `https://artozi.com/filelancet/`，不随 `?lang=` 变化，
+  因此也没有加 `Disallow: /*?lang=`。
+- 第二批（L1）起中英拆成两个独立 URL：canonical 各自自指（中文 `/filelancet/`、英文 `/filelancet/en/`），
+  `?lang=` 由 nginx 301 到对应路径，详见第六章。
 
 ### 5.4 根域 `robots.txt` 与 `sitemap.xml`
 
 | 文件 | 服务器路径 | 内容 |
 |---|---|---|
 | `robots.txt` | `/var/www/artozi/robots.txt` | `User-agent: *` / `Allow: /` / `Sitemap: https://artozi.com/sitemap.xml` |
-| `sitemap.xml` | `/var/www/artozi/sitemap.xml` | 只列 `https://artozi.com/` 与 `https://artozi.com/filelancet/` |
+| `sitemap.xml` | `/var/www/artozi/sitemap.xml` | 列 `https://artozi.com/`、`/filelancet/`、`/filelancet/faq/`、`/filelancet/en/`、`/filelancet/en/faq/` 五个 URL |
 
 - 两者放在站点根静态目录 `/var/www/artozi`，由 `location / { root /var/www/artozi; }` 直接命中。
-- sitemap 只列两个真实页面：`?lang=` 变体与 `about.*.md` 都不进 sitemap。
+- sitemap 只列真实页面：`?lang=` 变体（会被 301 收口）与 `about.*.md` 都不进 sitemap。
 
 ### 5.5 `about.(zh|en).md` 的响应头
 
@@ -1313,9 +1327,11 @@ location ~ ^/filelancet/about\.(zh|en)\.md$ {
 
 - 前端没有前端路由（`App.tsx` 只渲染 `MainPage`，语言走 `?lang=` 查询参数），不依赖 SPA catch-all。
 - 因此把 `location /filelancet/` 的 `try_files $uri /filelancet/index.html` 改为 `try_files $uri =404`：
-  只让 `/filelancet/`（命中 `index.html`）、`/filelancet/index.html`、`/filelancet/about.zh.md`、
-  `/filelancet/about.en.md` 与真实存在的产物命中，其余（如 `/filelancet/foo/bar`）直接 404。
-- **`/filelancet/` 必须单独一条精确 location**：
+  只让四个页面入口（`/filelancet/`、`/filelancet/faq/`、`/filelancet/en/`、`/filelancet/en/faq/`）、
+  `/filelancet/index.html`、`/filelancet/about.(zh|en).md` 与真实存在的产物命中，
+  其余（如 `/filelancet/foo/bar`、`/filelancet/faq/nope`）直接 404。
+- **每个目录入口都必须单独一条精确 location**（`/filelancet/`、`/filelancet/faq/`、
+  `/filelancet/en/`、`/filelancet/en/faq/`）：
 
   ```nginx
   location = /filelancet/ {
@@ -1326,7 +1342,8 @@ location ~ ^/filelancet/about\.(zh|en)\.md$ {
   ```
 
   `try_files $uri =404` 里的 `$uri` 对 `/filelancet/` 是目录，nginx 不会走 `index`，会直接判为不存在；
-  只改 catch-all 会让首页变成 404（本次部署踩到，已补该 location）。
+  只改 catch-all 会让首页变成 404（本次部署踩到，已补该 location）。常见问题页同理：漏掉
+  `location = /filelancet/faq/` 时常见问题页会 404。
 - 收益：消除「任意路径都 200」的软 404，抓取预算不再被无限路径消耗。
 
 ### 5.7 页脚回链
@@ -1339,9 +1356,263 @@ location ~ ^/filelancet/about\.(zh|en)\.md$ {
 | 检查 | 预期 |
 |---|---|
 | `https://artozi.com/filelancet/` | 200，head 内含 description / canonical / og:* / twitter:card |
-| 页面源码中的 `<noscript>` | `curl` 可见 H1、格式清单、GitHub 链接与两个备案号 |
+| 页面源码中的 `<noscript>` | `curl` 可见 H1、格式概览、常见问题页入口、GitHub 链接与两个备案号 |
 | `/robots.txt`、`/sitemap.xml` | 200，内容与上表一致 |
 | `/filelancet/about.zh.md` | `Content-Type: text/markdown; charset=utf-8`，带 `X-Robots-Tag: noindex` |
 | `/filelancet/foo/bar` | 404（不再是 200） |
 | 页脚 | 存在指向 `https://artozi.com/` 的「更多工具 / More tools」链接 |
+
+## 六、SEO（第二批 L1：中英独立 URL）
+
+L1 把「一个页面 + `?lang=` 切换」改为「中英各自一个 URL」，让每种语言都有自己的 title、
+description、canonical 与 hreflang，抓取与分享不再依赖 JS 或查询参数。
+
+### 6.1 URL 结构
+
+| 页面 | 语言 | URL | 产物 | canonical | og:locale |
+|---|---|---|---|---|---|
+| 工具页 | 中文（默认） | `https://artozi.com/filelancet/` | `dist/index.html` | 同 URL（自指） | `zh_CN` |
+| 工具页 | 英文 | `https://artozi.com/filelancet/en/` | `dist/en/index.html` | 同 URL（自指） | `en_US` |
+| 常见问题页 | 中文 | `https://artozi.com/filelancet/faq/` | `dist/faq/index.html` | 同 URL（自指） | `zh_CN` |
+| 常见问题页 | 英文 | `https://artozi.com/filelancet/en/faq/` | `dist/en/faq/index.html` | 同 URL（自指） | `en_US` |
+
+- 落地方式：**Vite 多入口**。四个 HTML（`frontend/index.html`、`frontend/faq/index.html`、
+  `frontend/en/index.html`、`frontend/en/faq/index.html`）各自写自己的 head，都引用同一份
+  `src/main.tsx`，页面由路径分派（`src/lib/pages.ts` 的 `isFaqPath()`）；
+  `vite.config.ts` 的 `build.rollupOptions.input` 同时声明四个入口，构建后天然产出上述四份 HTML，
+  不需要「构建后复制再改写 HTML」的脚本。
+- 四份 HTML 的差异只在 head（title / description / canonical / og:locale / og:url / JSON-LD）
+  与 `<noscript>` 内容；脚本、样式、字体、分享图是同一份产物，缓存与体积不受影响。
+- 互加 hreflang（每种语言的两页里内容相同，指向同页的另一语言版本 + 中文版作 x-default）：
+
+  ```html
+  <link rel="alternate" hreflang="zh-CN" href="https://artozi.com/filelancet/faq/" />
+  <link rel="alternate" hreflang="en" href="https://artozi.com/filelancet/en/faq/" />
+  <link rel="alternate" hreflang="x-default" href="https://artozi.com/filelancet/faq/" />
+  ```
+
+  `x-default` 指向中文：中文是默认语言，未匹配到语言时给出中文页（工具页同理指向 `/filelancet/`）。
+
+### 6.2 语言解析优先级（前端）
+
+`frontend/src/i18n/index.tsx` 的 `resolveInitialLocale()`：
+
+| 顺序 | 来源 | 说明 |
+|---|---|---|
+| 1 | 路径 | `/filelancet/en/` 强制英文，`/filelancet/` 强制中文（`readPathLocale()` 取 base 之后第一段） |
+| 2 | `?lang=` | 本地 dev/preview 与兜底时生效（线上已被 nginx 301 掉） |
+| 3 | `localStorage["fl.locale"]` | 只在用户手点切换时写入的历史值 |
+| 4 | 浏览器语言 | `navigator.languages[0]` 以 `zh` 开头为中文 |
+| 5 | 英文 | 兜底 |
+
+- 路径排第一是本次重点：否则「曾经手选英文」的存储值会让中文 URL 也渲染英文，
+  canonical / hreflang 与实际渲染语言不一致。
+- `<html lang>` 与 `Intl` 的语言标签：中文 `zh-CN`、英文 `en`（与两份 HTML 的 `lang` 一致）。
+
+### 6.3 语言切换器
+
+- `LocaleSwitcher` 由 `<button onClick>` 改为真正的 `<a href>`：中文链接 `/filelancet/`、
+  英文链接 `/filelancet/en/`，当前语言用 `aria-current="page"` 高亮，并带 `hreflang`。
+- 切换即整页跳转，语言由目标 URL 决定，不再写 `localStorage`；页内状态（已上传文件）本来只存在于
+  当前会话，跳转自然重置，与「换一个语言页面」的语义一致。
+
+### 6.4 nginx 路由与 `?lang=` 301
+
+- 两个入口都必须**显式精确匹配**（`try_files` 对目录不会走 index，这是第一批踩过的坑）：
+
+  ```nginx
+  location = /filelancet/ {
+      if ($arg_lang = en) { return 301 /filelancet/en/; }
+      if ($arg_lang = zh) { return 301 /filelancet/; }
+      rewrite ^ /index.html break;
+      root /var/www/filelancet/dist;
+      add_header Cache-Control "no-cache";
+  }
+
+  location = /filelancet/en/ {
+      if ($arg_lang = zh) { return 301 /filelancet/; }
+      if ($arg_lang = en) { return 301 /filelancet/en/; }
+      rewrite ^ /en/index.html break;
+      root /var/www/filelancet/dist;
+      add_header Cache-Control "no-cache";
+  }
+
+  # 常见问题页（同样必须显式精确匹配），无尾斜杠先补 301
+  location = /filelancet/faq/ {
+      rewrite ^ /faq/index.html break;
+      root /var/www/filelancet/dist;
+      add_header Cache-Control "no-cache";
+  }
+  location = /filelancet/faq { return 301 /filelancet/faq/; }
+
+  location = /filelancet/en/faq/ {
+      rewrite ^ /en/faq/index.html break;
+      root /var/www/filelancet/dist;
+      add_header Cache-Control "no-cache";
+  }
+  location = /filelancet/en/faq { return 301 /filelancet/en/faq/; }
+  ```
+
+- `?lang=` 只做 301（`return 301 /path;` 不带参数，跳转后参数即丢弃），保护已经分享出去的
+  `?lang=zh` / `?lang=en` 链接；其它取值不跳转，交给前端按路径与存储兜底。
+- `/filelancet/en`（无尾斜杠）301 到 `/filelancet/en/`；`location = /filelancet` 对带 `?lang=en`
+  的旧链接先跳英文路径再补斜杠。
+- 静态资源仍走 `location /filelancet/assets/`；未知路径仍由 `location /filelancet/` 的
+  `try_files $uri =404` 收口（`/filelancet/en/foo` 也是 404，不出现软 404）。
+
+### 6.5 e2e 调整
+
+- 中文断言脚本（`smoke` / `node-box` / `epub-preview` / `pdf-preview` / `image-preview` /
+  `bmp-psd-structure`）不再拼 `?lang=zh`，直接用默认中文路径 `/filelancet/`。
+- 英文冒烟 `i18n-smoke.mjs` 改为打开 `/filelancet/en/`，断言 `html lang="en"`；切换器断言从
+  `button` 改为 `link`，点击后等待 URL 变成另一语言路径再断言文案。
+- 常见问题页拆分后，`i18n-smoke.mjs` 增加 6 项断言：工具页有常见问题页入口、工具页不再有 FAQ 标题、
+  点入 `/filelancet/en/faq/` 后 `html lang`/标题为英文、常见问题页有七个 H2 与回到工具页的入口、
+  能返回工具页继续后续上传与结构断言。
+- 所有脚本仍用 `vite preview` 提供产物：多入口产物在 preview 下按目录索引可直接访问
+  `/filelancet/en/`、`/filelancet/faq/`、`/filelancet/en/faq/`（实测 200 且返回对应 head）。
+
+### 6.6 验收口径（L1 结构层）
+
+| 检查 | 预期 |
+|---|---|
+| `https://artozi.com/filelancet/` | 200，`html lang="zh-CN"`，title / description / canonical / og 均为中文，canonical 自指 |
+| `https://artozi.com/filelancet/en/` | 200，`html lang="en"`，title / description / canonical / og 均为英文，canonical 自指 |
+| `https://artozi.com/filelancet/faq/` | 200，中文 head、canonical 自指、`FAQPage` 结构化数据 |
+| `https://artozi.com/filelancet/en/faq/` | 200，英文 head、canonical 自指、`FAQPage` 结构化数据 |
+| 四份 HTML 的 hreflang | 都含 `zh-CN` / `en` / `x-default` 三条，同页互指（常见问题页指常见问题页） |
+| `?lang=zh` / `?lang=en` | 301 到对应路径，跳转目标不带参数 |
+| `/filelancet/en`、`/filelancet/faq`、`/filelancet/en/faq` | 301 到带尾斜杠的路径 |
+| `/filelancet/foo/bar`、`/filelancet/en/nope`、`/filelancet/faq/nope` | 404 |
+| 语言切换器 | 两个 `<a>`，当前语言带 `aria-current="page"` |
+
+### 6.7 站点正文与结构化数据（唯一数据源）
+
+第二批第二步把原来「运行时 fetch `about.*.md` 渲染的两张小卡」换成真正的正文数据源；
+第三批（6.9）再把长正文从工具页搬到独立的常见问题页。当前形态如下。
+
+- **唯一数据源**：`frontend/src/content/site.ts` 导出 `SITE_CONTENT.zh / .en`，结构为
+  `{ lang, url, h1, summary, formatLine, faqLink, faq{url,heading,backLink,otherLangLabel},
+  sections[], jsNotice }`；每个 section 是 `{ id, heading, blocks[] }`，block 只有四种：
+  `p` / `ul` / `groups`（按类别逐条说明格式）/ `qa`（问答）。该文件是纯数据模块，
+  前端组件（工具页定位段、常见问题页正文）与构建插件都 import 同一份。
+- **正文分节（H2）**：这是什么 / 支持的文件格式 / 结构树与字段级解析 / HEX 与绝对偏移 /
+  EXIF、哈希与扩展名校验 / 常见问题 / 免责声明。格式一节按图片、矢量图形、压缩包、书籍、
+  结构化文本、纯文本、其它七类逐条写「能看什么」，事实取自各格式解析器的实际层级与 README 格式表。
+- **运行期不请求 Markdown**：`about.zh.md` / `about.en.md` 保留在 `public/` 作为事实源与线上
+  可核对文档，前端不 fetch，站点文案也不经 `react-markdown` 渲染。
+- **`<noscript>` 与 JSON-LD 在构建期注入**：`vite.config.ts` 的 `seoPlugin()` 用
+  `transformIndexHtml`（dev 与 build 都生效），按 `<html lang>` 选语言、按入口文件位置
+  （`isFaqEntry()`）选页面后注入 `<noscript>` 与 `<script type="application/ld+json">`。
+  - 四份 HTML 里不手写静态正文，因此不存在「页面文案与 noscript 文案漂移」和 cloaking：
+    两者出自同一个 `SITE_CONTENT`。
+  - 结构化数据按页面分配：工具页 `SoftwareApplication`（`applicationCategory:
+    DeveloperApplication`、`operatingSystem: Any`、`offers.price: "0"`、`isAccessibleForFree: true`、
+    `url` / `inLanguage` 按语言），常见问题页 `FAQPage`（`mainEntity` 直接来自 FAQ 一节的 `qa` 块，
+    问答与常见问题页可见内容字面一致）。同一页面不再混放两类，避免与可见内容不对应的富媒体标记。
+- **页面结构**：常见问题页是单张卡片里的 `<article>`，标题层级为页首 `<h1>`（File Lancet）→
+  页内 `<h2>`（常见问题与使用说明 / FAQ and guide）→ 每个 section 一个 `<h3>`；
+  格式类别与问答用 `<h4>` / `<dl>`，只读展示、不折叠，便于抓取与阅读。
+
+验收：静态 HTML（`curl` 直取，不执行 JS）里，工具页能看到精确定位段与 `SoftwareApplication`，
+常见问题页能看到 `<noscript>` 的七个 H2 与 `FAQPage`；执行 JS 后常见问题页正文的七个 H2 与 noscript 一致，
+中英各自输出对应语言。
+
+### 6.8 首屏拆包（按需加载）
+
+- 首屏只留页首（logo / 标题 / 语言链接 / GitHub / 计数）、拖拽框；其余组件用 `React.lazy`
+  按需加载：`EpubPreview` / `PdfPreview` / `MarkdownPreview` / `StructureView` / `NodeViewPanel` /
+  `FileProps` / `TextPreview` / `HexViewer` / `ImageViewer` / `SiteSummary` / `FaqPage`。
+- **每个组件各自一个 `Suspense` 边界**：共享一个边界时，任一子组件分包加载都会显示 fallback 并
+  卸载兄弟节点，结构树的展开层级与图片预览的对象 URL 就会丢；拆开后 `imageMountedFor`
+  「切 Tab 不卸载」与「结构树保留挂载」的既有行为保持不变。
+- **占位高度与数据态一致**：预览内容区本来就是固定高度（`contentHeight` 由 Hex 行高标尺实测），
+  fallback 统一用 `PanelNotice`（`h-full`），加载前后容器高度不变，不产生布局抖动。
+- `HEX_ROWS_PER_PAGE` 从 `HexViewer` 移到 `lib/format.ts`：首屏的行高标尺要用它，不能因为
+  `HexViewer` 懒加载而把整个模块拉回首屏。
+- 工具页定位段（`SiteSummary`）同样按需加载，首屏只剩页首与拖拽框；常见问题页整页（`FaqPage`）
+  用 `React.lazy` 单独分包，工具页不加载常见问题页代码与正文数据。
+
+实测（同一份代码的 `vite build` 产物，gzip -9）：
+
+| 项 | 拆包前 | 拆包后 |
+|---|---|---|
+| 入口 JS 原始体积 | 455,164 B | 304,369 B |
+| 入口 JS gzip | 139,414 B（约 140 KB） | 95,672 B（约 96.7 KB） |
+| 首屏加载的 JS 文件数 | 1 | 1（其余分包按需追加） |
+| 按需分包（gzip） | — | MarkdownPreview 35.5 KB / SiteArticle 8.2 KB / NodeViewPanel 2.6 KB / LazyStructureTree 2.4 KB / FileProperties 2.3 KB / EpubPreview 1.9 KB / TextPreview 1.7 KB / PdfPreview 1.4 KB / 其余 < 1 KB |
+
+**为什么没到 80 KB（实测，不是估算）**：React 运行时无法再拆。用一个只渲染 `<div>` 的探针入口
+单独构建，`react + react-dom + scheduler + jsx-runtime` 合计 219.20 KB / **68.45 KB gzip**，
+也就是任何 React 页面的首屏 JS 下限约 68 KB gzip；剩下的约 27 KB gzip 是 `MainPage`、i18n 字典、
+`api.ts`、`tailwind-merge` 与 Base UI 按钮等基础件。
+
+还能再降但本轮刻意没做的取舍：把 `tailwind-merge` 从 `cn()` 换成 `clsx`、按钮从 Base UI 换成原生
+`button` 并改为懒加载、按语言拆字典（每页只加载当前语言）——合计约 10 KB gzip，代价是类名合并
+语义变化与首屏交互样式退化，收益小于风险，故保留现状。
+
+（2026-12-31 第三批起，按需分包里 `SiteArticle` 8.2 KB 换成 `SiteSummary` 0.34 KB 与共享的
+`site` 分包 7.97 KB + `FaqPage` 1.04 KB：工具页只加载定位段，常见问题页才用完整正文。）
+
+### 6.9 常见问题页拆分（工具页瘦身）
+
+用户反馈首页长正文影响观感，因此把七个 H2 的正文与 FAQ 从工具页拆到独立的常见问题页，
+中英各一份。
+
+| 页面 | URL | 正文 | 结构化数据 |
+|---|---|---|---|
+| 工具页（中/英） | `/filelancet/`、`/filelancet/en/` | 一句话定位 + 格式概览 + 常见问题页入口 | `SoftwareApplication` |
+| 常见问题页（中/英） | `/filelancet/faq/`、`/filelancet/en/faq/` | 七个 H2 完整正文 + 回到工具页的入口 | `FAQPage` |
+
+- **页面分派**：`App.tsx` 用 `lib/pages.ts` 的 `isFaqPath()`（base 之后任意一段是 `faq`）
+  选择 `FaqPage`（`React.lazy`）或 `MainPage`；没有引入前端路由库，四个入口仍是同一份
+  `main.tsx`。
+- **版式**：常见问题页沿用工具页的视觉语言——`max-w-[800px]` 单列、深色卡片
+  （`rounded-2xl border bg-card shadow-panel`）、H1 18px / H2 16px / 正文 14px 的层级；
+  但不引入拖拽框、标签页、翻页栏等交互组件，只保留返回工具页与另一语言版本两条链接，
+  页脚复用 `SiteFooter`（版权 / 站点回链 / 两个备案号）。
+- **页首**：与工具页共用 `SiteHeader`（见 6.9.1），logo、三行标题、语言切换、GitHub、计数器
+  在视觉与尺寸上完全一致。
+- **内容不重复**：工具页只保留定位与入口，长正文只在常见问题页出现一次；工具页 `<noscript>` 同步
+  精简为「定位 + 格式概览一句话 + 入口」，不再整份镜像正文。中文工具页可抓取正文由约 2,900 字
+  降到约 340 字（`<noscript>` 文本），常见问题页承载约 2,900 字（中文）/ 7,900 字符（英文）。
+- **语言判定**：`readPathLocale()` 增加 `faq` 段——`/filelancet/faq/` 归中文，
+  `/filelancet/en/faq/` 归英文，路径仍是最高优先级。
+- **标题**：语言只能靠路径切换（整页跳转），因此 `LocaleProvider` 不再在运行时改写
+  `document.title`，标题由各页 HTML 自己声明（工具页 `File Lancet - 文件分析与预览`、
+  常见问题页 `File Lancet 常见问题与使用说明 - 文件结构解析与预览`），避免 hydration 后把常见问题页
+  标题改回工具页标题。
+- **内链方向**：
+  - 工具页定位段 → 常见问题页（`SiteSummary` 的锚文本「查看常见问题与使用说明 / Read the FAQ and full guide」）；
+  - 常见问题页顶部站点名与底部链接 → 工具页（「返回文件解析工具 / Back to the file analyzer」）；
+  - 常见问题页顶部右列 → 另一语言的同一页（`English version` / `中文版本`）；
+  - 四页 `hreflang` 同页互指（常见问题页指常见问题页），`x-default` 指向中文版本。
+- **sitemap**：`/var/www/artozi/sitemap.xml` 增加两个常见问题页 URL；`robots.txt` 不变（全站允许，
+  已声明 sitemap），两者无冲突。
+- **nginx**：`location = /filelancet/faq/` 与 `location = /filelancet/en/faq/` 两条精确匹配
+  （`rewrite ^ /faq/index.html` / `^ /en/faq/index.html`），另加两条无尾斜杠的 301；
+  漏掉精确匹配会 404，原因同 `/filelancet/`（`try_files` 对目录不走 index）。
+
+#### 6.9.1 两页共用的页首
+
+常见问题页首行与工具页完全一致，做法是抽出 `components/SiteHeader.tsx` 由两页共用
+（不是各写一份），而不是靠改 CSS 对齐：
+
+- 三列结构：左 logo（`material-symbols` 80px 定宽）/ 中三行标题（`File Lancet` h1 32px 行高、
+  `v0.1.0`、简介，行高 32+24+24）/ 右三行（语言切换 32px 行、GitHub 24px 行、计数器 24px 行）。
+  容器 `items-end`，左右两栏各 80px 高，底对齐即逐行对齐；页首总高 = 80 + `py-2`×2 + 1px 边框 = 97px。
+- `page` 属性只影响语言切换的去向：`tool` 互切工具页，`faq` 在两份常见问题页之间互切
+  （`LocaleSwitcher` 的 `page` 传参），不会把用户从正文页弹回工具页。
+- 累计计数器的取数与刷新（`getSiteStats` + `FILE_ANALYZED_EVENT`）随页首一起搬到该组件，
+  常见问题页同样展示；未就绪时保留 `h-6` 占位，页首高度不变。
+- 标题层级因此调整：`File Lancet` 仍是两页唯一的 h1，常见问题页的页内标题降为 h2，
+  正文七节降为 h3，格式类别降为 h4。
+- **logo 与 H1 都是回首页的链接**：两者各自包在一个指向「本语言工具页」的 `<a>` 里（分别为
+  `toolHref(locale)`，不嵌套、无新死区）。工具页上是自链接（首页的 logo/标题仍可点，符合惯例），
+  常见问题页上据此回到 `/filelancet/` 或 `/filelancet/en/`，而不是站点根路径。logo 的图标
+  `aria-hidden`，链接名由 `header.homeLabel`（「返回 File Lancet 首页 / File Lancet home」）提供；
+  H1 内保留 `File Lancet` 原文，层级仍是 h1、可访问名称不变。悬停与全站链接一致
+  （`hover:text-primary`，标题额外 `hover:underline`），键盘可聚焦且带 `focus-visible` 描边。
+- 实测（e2e `measureHeader`，1440×1000）：两页页首高度 97px、三行底边 40 / 64 / 88px 完全一致，
+  计数器占位 24px。
 
