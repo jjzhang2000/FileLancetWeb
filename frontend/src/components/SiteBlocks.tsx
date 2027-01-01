@@ -97,6 +97,27 @@ export function Blocks({ blocks }: { blocks: SiteBlock[] }) {
             </ul>
           );
         }
+        if (block.type === "extern") {
+          return (
+            <ul key={index} className="mb-3 list-disc space-y-1 pl-5">
+              {block.items.map(({ name, url, note }) => (
+                <li key={url}>
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline underline-offset-2 hover:text-accent-foreground"
+                  >
+                    {name}
+                  </a>
+                  {", "}
+                  <span className="text-muted-foreground">{note}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+
         if (block.type === "qa") {
           return (
             <dl key={index} className="mb-3 space-y-2">

@@ -9,6 +9,7 @@ import {
   pageAbsoluteUrl,
   type FormatPageId,
 } from './src/content/formats.ts'
+import { officialSpecSection } from './src/content/formats-specs.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -82,6 +83,19 @@ function renderNoscriptBlocks(blocks: SiteBlock[], locale: 'zh' | 'en'): string 
           })
           .join('')
         return `<dl style="margin:0 0 10px">${items}</dl>`
+      }
+      if (block.type === 'extern') {
+        // 官方规范外链：新窗口打开并带 noopener noreferrer，锚文本是来源名称
+        const items = block.items
+          .map(
+            ({ name, url, note }) =>
+              `<li style="margin:0 0 4px">` +
+              `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" ` +
+              `style="color:#f08bb1">${escapeHtml(name)}</a>, ` +
+              `<span style="${MUTED}">${escapeHtml(note)}</span></li>`
+          )
+          .join('')
+        return `<ul style="margin:0 0 10px;padding-left:20px">${items}</ul>`
       }
       if (block.type === 'table') {
         // 字段表：表头一行，单元格之间用细边框分隔；窄屏可横向滚动
@@ -263,7 +277,8 @@ function renderFaqNoscript(site: SiteLocale): string {
 function renderFormatNoscript(site: SiteLocale, page: FormatPageId): string {
   const locale = localeKeyOf(site)
   const content = FORMAT_CONTENT[locale].pages[page]
-  const sections = content.sections
+  // 末尾固定追加「官方规范与定义」：与渲染版 FormatPage 共用 officialSpecSection，保证两侧一致
+  const sections = [...content.sections, officialSpecSection(locale, page)]
     .map(
       (section) =>
         `<h2 style="font-size:16px;margin:22px 0 8px;padding-bottom:4px;border-bottom:1px solid #3f3f46">${escapeHtml(
@@ -355,14 +370,15 @@ function renderFormatJsonLd(site: SiteLocale, page: FormatPageId): string {
 }
 
 /**
- * 入口文件属于哪一页：`formats/psd/`、`formats/cr2/`、`file-signature/`、`faq/`，
- * 其余按工具页。中英两份入口在文件名上只差一层 `en/`，页面判定与语言判定互不影响。
+ * 入口文件属于哪一页：`formats/<slug>/`（slug 取自 `FORMAT_CONTENT` 的键，新增格式页
+ * 无需再改这里）、`file-signature/`、`faq/`，其余按工具页。
+ * 中英两份入口在文件名上只差一层 `en/`，页面判定与语言判定互不影响。
  */
 function entryPage(filename: string): ContentPageKey {
   if (/[\\/]file-signature[\\/]/.test(filename)) return 'signature'
-  if (/[\\/]formats[\\/]psd[\\/]/.test(filename)) return 'psd'
-  if (/[\\/]formats[\\/]cr2[\\/]/.test(filename)) return 'cr2'
   if (/[\\/]faq[\\/]/.test(filename)) return 'faq'
+  const slug = filename.match(/[\\/]formats[\\/]([a-z0-9-]+)[\\/]/)?.[1]
+  if (slug && slug in FORMAT_CONTENT.zh.pages) return slug as ContentPageKey
   return 'tool'
 }
 
@@ -439,11 +455,35 @@ export default defineConfig({
         faq: path.resolve(__dirname, 'faq/index.html'),
         psd: path.resolve(__dirname, 'formats/psd/index.html'),
         cr2: path.resolve(__dirname, 'formats/cr2/index.html'),
+        crw: path.resolve(__dirname, 'formats/crw/index.html'),
+        tiff: path.resolve(__dirname, 'formats/tiff/index.html'),
+        jpeg: path.resolve(__dirname, 'formats/jpeg/index.html'),
+        png: path.resolve(__dirname, 'formats/png/index.html'),
+        gif: path.resolve(__dirname, 'formats/gif/index.html'),
+        bmp: path.resolve(__dirname, 'formats/bmp/index.html'),
+        pdf: path.resolve(__dirname, 'formats/pdf/index.html'),
+        ai: path.resolve(__dirname, 'formats/ai/index.html'),
+        cdr: path.resolve(__dirname, 'formats/cdr/index.html'),
+        zip: path.resolve(__dirname, 'formats/zip/index.html'),
+        epub: path.resolve(__dirname, 'formats/epub/index.html'),
+        text: path.resolve(__dirname, 'formats/text/index.html'),
         signature: path.resolve(__dirname, 'file-signature/index.html'),
         en: path.resolve(__dirname, 'en/index.html'),
         enFaq: path.resolve(__dirname, 'en/faq/index.html'),
         enPsd: path.resolve(__dirname, 'en/formats/psd/index.html'),
         enCr2: path.resolve(__dirname, 'en/formats/cr2/index.html'),
+        enCrw: path.resolve(__dirname, 'en/formats/crw/index.html'),
+        enTiff: path.resolve(__dirname, 'en/formats/tiff/index.html'),
+        enJpeg: path.resolve(__dirname, 'en/formats/jpeg/index.html'),
+        enPng: path.resolve(__dirname, 'en/formats/png/index.html'),
+        enGif: path.resolve(__dirname, 'en/formats/gif/index.html'),
+        enBmp: path.resolve(__dirname, 'en/formats/bmp/index.html'),
+        enPdf: path.resolve(__dirname, 'en/formats/pdf/index.html'),
+        enAi: path.resolve(__dirname, 'en/formats/ai/index.html'),
+        enCdr: path.resolve(__dirname, 'en/formats/cdr/index.html'),
+        enZip: path.resolve(__dirname, 'en/formats/zip/index.html'),
+        enEpub: path.resolve(__dirname, 'en/formats/epub/index.html'),
+        enText: path.resolve(__dirname, 'en/formats/text/index.html'),
         enSignature: path.resolve(__dirname, 'en/file-signature/index.html'),
       },
     },

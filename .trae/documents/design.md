@@ -1672,7 +1672,7 @@ description、canonical 与 hreflang，抓取与分享不再依赖 JS 或查询�
 
 - 文件头对照表是真正可用的表：13 行二进制格式（格式名 / 扩展名 / 十六进制 / 偏移 / 备注）
   + 6 行无魔数格式的嗅探规则（BOM、NUL 分布、首字符）；深度以注册表签名与内容检测为边界。
-- 三页各含 2–3 张表：PSD 三张（头部字段、四段、资源块）、CR2 三张（头部、IFD 条目、三格式对照）、
+- 三页各含 2–3 张表：PSD 三张（头部字段、前三段长度字段与图像数据、资源块）、CR2 三张（头部、IFD 条目、三格式对照）、
   对照表两张（签名主表、文本嗅探）。表格单元格里的十六进制与字段名用行内 `<code>` 呈现。
 
 ### 7.4 实现
@@ -1810,3 +1810,101 @@ noscript 里同样有这些链接与问答、`FAQPage` 的 `mainEntity` 为 7 �
   避免链接切句造成的假阴性）、4 条链接的 href 与数量、第四段整句为 FAQ 链接、
   专题行不存在、noscript 同款四段与链接、无 `crw` 死链；`i18n-smoke.mjs` 的 FAQ 入口名称改为
   「More FAQ and usage notes.」。常见问题页列表内的格式页链接保持不变。
+
+### 7.12 补齐其余格式介绍页（2027-01-01 第五轮）
+
+在第一批三页（PSD/PSB、CR2、文件头对照表）之外，把其余已支持格式补成 12 个中英页（24 条 URL），
+合计 15 个格式页 / 30 条 URL。
+
+**页面与家族拆分**（正文按家族拆文件，`formats.ts` 只做汇总与地址映射）：
+
+| 家族模块 | 页面 |
+| --- | --- |
+| `formats-images.ts` | JPEG、PNG、GIF、BMP |
+| `formats-raw.ts` | TIFF、CRW |
+| `formats-docs.ts` | PDF、AI、CDR |
+| `formats-archive.ts` | ZIP、EPUB |
+| `formats-text.ts` | 结构化文本与纯文本（JSON / XML / HTML / CSS / Markdown / TXT，合并为一页 `formats/text/`） |
+
+- 类型单独放在 `formats-types.ts`（`FormatPageId` 扩到 15 个），避免家族模块与汇总模块循环依赖。
+- 合并取舍：文本六类共用同一套判定与展示链路（BOM / NUL 分布 / UTF-8 嗅探 + JSON 键值树、标记树、CSS 规则、整篇渲染），
+  单拆会得到六篇高度重复的页面，故合成 `text` 一页并在页内分节；其余 12 类各有独立适配器与节点层级，逐页展开。
+- 事实来源按页写在各模块头部注释里：`adapters/` 下对应解析器（jpeg / png / gif / bmp / tiff / crw / pdf / ai / cdr /
+  zip_tree / epub / json_tree / markup_tree / css_tree / lazy_common），以及 `registry.py` 的 signatures 与
+  `file_service.py` 的内容检测。解析器未实现的部分统一写进「本站解析的边界」一节。
+
+**head 与静态正文**：24 个 HTML 入口由一次性脚本从元数据表生成（目录 `formats/<slug>/`、`en/formats/<slug>/`），
+每页 canonical 自指、三条 hreflang（zh-CN / en / x-default 指中文）、`og:type=article` 与对应 locale；
+`seoPlugin` 的 `entryPage` 改为按 `FORMAT_CONTENT` 的键推断 slug，新增页面无需再改插件；
+noscript 正文与 `TechArticle` 结构化数据同源注入。
+
+**链接接入**：
+- 工具页概览第三段（文案不变，只切分片段）里 14 个格式名 + 文本家族共 15 条行内链接，各一处；
+- 常见问题页「支持的文件格式」列表：`SiteFormatGroup` 的条目逐个加 `page`，CRW 有页面后也链上，
+  「未列出的格式」仍指向文件头对照表（`linkLabel`）；
+- 各格式页正文的 `related` 链接块互相跳转（TIFF ↔ CR2 ↔ CRW、ZIP ↔ EPUB、PDF ↔ AI 等）。
+
+**路由与部署**：nginx 先尝试两条正则 location 覆盖十二条路径，实测**未命中**（请求回落到
+`location /filelancet/` 的 `try_files $uri =404`，目录再走 index 的内部跳转，最终落到工具页 200）——
+这正是本项目已知的 try_files + 目录 index 坑。改为与原 psd / cr2 一致的 48 个精确 location
+（12 页 × 中英 × 页面 + 无斜杠 301），恢复备份后重新插入，`nginx -t` 通过后 reload。
+`sitemap.xml` 由 11 条增至 35 条。
+
+**验收**：`scripts\verify-round.ps1 -WithE2E` 全绿；`e2e/content-pages.mjs` 重写为数据驱动，
+遍历 15 个格式页 × 2 语言（200、`<html lang>`、canonical 自指、三条 hreflang、og:url、description、
+noscript ≥600 字符含字段表、渲染版 H2 / 分节 ≥5 / 字段表 / 链回工具页 / 语言切换），
+常见问题页 7 组问答 + 每个格式名恰好一处链接 + 文本家族 5 条，工具页概览四段 + 15 条行内链接，
+并对工具页与常见问题页做站内链接死链扫描。
+
+### 7.13 格式页内容审核与官方规范一节（2027-01-01 第六轮）
+
+**官方规范一节**：15 个格式页末尾各追加一节「官方规范与定义 / Official specification」。
+
+- 数据在 `src/content/formats-specs.ts`：每页 1–3 条，字段是规范名称（锚文本）、URL、一句说明；
+  渲染版（`FormatPage`）与构建期 noscript（`vite.config.ts` 的 `renderFormatNoscript`）都调用同一个
+  `officialSpecSection(locale, page)`，所以文案、顺序、链接天然一致。
+- 新块类型 `extern`（`SiteBlock` 联合里新增）：渲染成 `ul > li`，外链带
+  `target="_blank"` 与 `rel="noopener noreferrer"`，锚文本是来源名称而不是裸 URL；
+  noscript 里用同一套属性输出，`href` 是外链原始绝对地址。
+- 一手来源：Adobe（PSD 存档版、TIFF 6.0、PDF 1.7 / ISO 32000-1）、W3C（PNG 3、EPUB 3.3、GIF89a、JPEG T.81 与 JFIF 镜像）、
+  IETF（RFC 8259）、ITU-T（T.81）、PKWARE（APPNOTE）、Microsoft Learn（BITMAPFILEHEADER / BITMAPINFOHEADER）、
+  WHATWG（HTML）、CommonMark。
+- 厂商无公开规范的四处如实写明：CR2（以 TIFF 6.0 为容器规范 + LibRaw 文档）、CRW（LibRaw + ExifTool Canon 标签）、
+  CDR（Corel 官方页面 + 公开整理）、AI（PDF 1.7 + 公开整理）；文件头对照表则说明签名没有统一国际标准
+  （IANA 媒体类型 + 公开整理）。
+- 所有 URL 都实测过：`curl -sL` 跟随重定向后取最终地址与状态码，403/404/503 及跳到首页的一律换掉
+  （例如 Adobe 的 PSD 规范页与 TIFF 6.0 原地址已失效，改用 Wayback 存档副本与 libtiff 镜像；
+  ISO 页面与 man7 的 magic(5) 拒绝自动抓取，改用可访问的等价来源）。
+- e2e（`content-pages.mjs`）新增：每页 noscript 必须出现该节标题、1–3 条带 `target`/`rel` 的站外 https 链接；
+  渲染版末尾一节标题必须是「官方规范与定义」、链接数 1–3、`rel` 含 `noopener` 与 `noreferrer`、
+  锚文本不是裸 URL，且渲染版与 noscript 的 href 集合完全相同。
+
+**内容审核**：逐页对照 `backend/app/structure/adapters/` 与规范核对字段名、偏移、长度、取值含义、
+版本差异与「解析的边界」，中英同步修正（详见第 7.14 节的问题清单）。
+
+### 7.14 格式页逐页审核结论（2027-01-01 第六轮）
+
+以 `backend/app/structure/adapters/` 的实现为准，逐页核对 15 个格式页（中英各一份）的字段名、偏移、长度、取值含义、
+版本差异与「解析的边界」，共修正约 70 处，中英同步。每页结论与主要修正：
+
+| 页 | 结论 | 主要修正（原文 → 改为） |
+| --- | --- | --- |
+| PSD / PSB | 修正 6 处 | 「四段各自带长度字段」→「前三段带长度字段，图像数据延伸到文件末尾」；颜色模式枚举按 Adobe 规范改为 7 多通道 / 8 双色调 / 9 Lab；1005 分辨率改为「2 个 16.16 定点 + 4 个 u16，共 16 B」；缩略图头改为 8 个字段；图层记录补「4 B 混合模式签名 + 4 B 键」，通道长度 PSB 为 8 B |
+| CR2 | 修正 4 处 | IFD0 偏移补「签名要求为 16」；私有 IFD 改名补「不在链上时单独补节点」；预取 JPEG 限定「非私有 IFD」；BigTIFF 说明改为「签名对不上则不构建结构树」（该提示只在 TIFF 适配器里） |
+| 文件头对照表 | 修正 10 处 | 检测顺序改为「先签名表、猜不出才嗅探 8 KB」；TIFF 的 BIgTIFF 43 不登记签名；AI 签名改为 25 21（`%!`）；CDR 签名只认 RIFF 前缀；EPUB 条件改为 container.xml 或 mimetype「或」；PDF 结构树只在偏移 0 命中时才出现；JPEG 段链不成立的说法删除；`image/x-canon-` 归一范围收窄 |
+| JPEG | 修正 6 处 | APP0 需 `JFIF\0` 才按 JFIF 解析；「四字节一行」改为「FF + 标识字节」；补 13 个帧头标记；GIF 子块「一个 0 长度子块收尾」；超时 SOS 不给「—」而是「压缩数据过大，长度未计算」 |
+| PNG | 修正 4 处 | `tEXt`/`zTXt`/`iTXt` 三种文本块布局分开写；块名非全字母时按十六进制显示；gAMA/cHRM/pHYs 描述只有字节数（删掉凭空引用的 cHRM 摘要示例）；APNG 只给字节区间，GIF 的 GCE 是逐字段解析 |
+| GIF | 修正 5 处 | 图像描述符「以 `0x2C` 开头 + 9 B」；Plain Text 扩展改为「1 B 块大小 + 12 B + 子块链」；循环次数只在子块以 `01` 开头时读取；OS/2 1.x 调色板每项 3 B |
+| BMP | 修正 12 处 | 16/64 字节 OS/2 头同样读宽高位深与压缩方式；V2+ 的位域掩码在头内 +40、V1 在头后补 12/16 B；渲染意图只在 V5（+108）；Alpha 掩码仅 V3+；BI_JPEG / BI_PNG 的内嵌图可直接预览 |
+| TIFF | 修正 4 处 | 值偏移是「从 TIFF 头起点算起」（嵌在 JPEG/PNG 时不是文件开头）；签名只重合前 4 字节（原文说 8 字节）；CR2 行补 IFD0 固定 0x10；删掉「超出即截断」改为「按分页续取」（适配器不消费探测预算） |
+| CRW | 修正 3 处 | 目录「长度」不表示内联值占 8 B；内嵌 JPEG 判 `FF D8` 两个字节；「CRW 偏移 8 起是 HEAPCCDR」改为「偏移 6 起」（与本页表格自相矛盾） |
+| PDF | 修正 10 处 | xref 行按空白切字段（规范 20 字节，本站可读畸形表）；流边界需 16 字节内确认 `endstream`；签名取前 16 字节并在 1024 字节内匹配；启动扫描兜底后对象仍按对象号排序（原文说按扫描顺序，属错误）；页面数取 `/Pages` `/Count` 上限 5000；加密流「只给原始字节不解码」 |
+| AI | 修正 4 处 | `%!` 只看偏移 0（原文说前 1024 字节）；DSC 标签 40 字符、描述折空白后 200 字符截断；无冒号/空值/`(atend)` 不给字段；英文补回「正常情形」漏掉的描述模板 |
+| CDR | 修正 5 处 | `CDST`/`DESC` 在容器判定阶段就被拒绝（原文说能识别）；记录长度按 4 字节小端、不套 RIFF 偶数对齐；`LIST` 与罕见 `RIFF` 记录同一路径且越界加「长度越界（已截断）」；font 描述示例改为「字体 · ID 12 · 「Arial」」；英文 `a archive` → `an archive` |
+| ZIP | 修正 12 处 | EOCD 搜索窗口 66,000 字节；Zip64 字段「此处常为全 1」且原样显示；Zip64 触发条件是条目数 0xFFFF 或目录大小/偏移全 1；中央目录描述不含偏移（偏移在结束记录节点）；本地头字段从「版本需求」开始（签名由节点自身覆盖）；预览 Tab 的扩展名清单按实际表；零字节条目没有「数据」节点 |
+| EPUB | 修正 3 处 | 元数据元素名「去掉命名空间前缀」（不是 `dc:title`）；书籍预览是页面顶部 Tab；普通 ZIP 改名 `.epub` 不会进 EPUB 语义层（`match()` 先按 zip 返回） |
+| 文本家族 | 修正 17 处 | 文本嗅探只给 text/plain、application/json、application/xml 三种结论；UTF-16 判定改为「2 字节配对的零字节比例」；控制字符含 `7F`；JSON 空容器给 `{}`/`[]`；CSS 未闭合块会吞掉后续内容、只有超预算才标未解析；Markdown 渲染器无 GFM（删「表格」）；2 MB 时预览只给提示；编码置信度切换需非 UTF-8/ASCII；EPUB 章节走净化 HTML 预览而非 markup 树 |
+
+另外发现两处代码/文档侧问题（本轮未改代码，仅记录）：`psd.py` 的 `_COLOR_MODES` 与 Adobe 规范不符
+（5 多通道 / 7 双色调 / 8 Lab / 9 灰度 16 位，规范是 7 多通道 / 8 双色调 / 9 Lab），页面已按规范写，
+工具显示的枚举名仍不一致；`structure-field-audit.md` 2.6 的 1005 分辨率行已按 16 B 更正。

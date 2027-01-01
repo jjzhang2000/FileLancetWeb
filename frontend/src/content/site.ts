@@ -19,7 +19,24 @@
  * 站点页面标识：正文块里的内部链接按它指认目标页，实际 href 由语言与页面标识解析，
  * 文案里不写死路径（中英两套文案共用同一份页面标识）。
  */
-export type ContentPageKey = "tool" | "faq" | "psd" | "cr2" | "signature"
+export type ContentPageKey =
+  | "tool"
+  | "faq"
+  | "psd"
+  | "cr2"
+  | "crw"
+  | "tiff"
+  | "jpeg"
+  | "png"
+  | "gif"
+  | "bmp"
+  | "pdf"
+  | "ai"
+  | "cdr"
+  | "zip"
+  | "epub"
+  | "text"
+  | "signature"
 
 /** 正文块：段落 / 列表 / 分类格式说明 / 问答 / 字段表 / 相关页面 */
 export type SiteBlock =
@@ -27,6 +44,11 @@ export type SiteBlock =
   | { type: "ul"; items: string[] }
   | { type: "groups"; groups: SiteFormatGroup[] }
   | { type: "qa"; items: SiteQaItem[] }
+  /**
+   * 外链清单（格式页末尾的官方规范）：新窗口打开并带 `noopener noreferrer`，
+   * 锚文本用来源名称而不是裸 URL。
+   */
+  | { type: "extern"; items: { name: string; url: string; note: string }[] }
   /** 字段表：`columns` 是表头，`rows` 的每一行长度与表头一致 */
   | { type: "table"; columns: string[]; rows: string[][] }
   /** 相关页面入口：链接文字走文案，href 由页面标识解析 */
@@ -119,10 +141,34 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
       [
         { text: "支持 " },
         { text: "PSD/PSB", page: "psd" },
-        { text: "、JPEG、TIFF、" },
+        { text: "、" },
+        { text: "JPEG", page: "jpeg" },
+        { text: "、" },
+        { text: "TIFF", page: "tiff" },
+        { text: "、" },
         { text: "CR2", page: "cr2" },
+        { text: "/" },
+        { text: "CRW", page: "crw" },
+        { text: "、" },
+        { text: "PNG", page: "png" },
+        { text: "、" },
+        { text: "GIF", page: "gif" },
+        { text: "、" },
+        { text: "BMP", page: "bmp" },
+        { text: "、" },
+        { text: "PDF", page: "pdf" },
+        { text: "、" },
+        { text: "EPUB", page: "epub" },
+        { text: "、" },
+        { text: "ZIP", page: "zip" },
+        { text: "、" },
+        { text: "AI", page: "ai" },
+        { text: "、" },
+        { text: "CDR", page: "cdr" },
+        { text: " 与 " },
+        { text: "JSON/XML/HTML/CSS/MD/TXT", page: "text" },
         {
-          text: "/CRW、PNG、GIF、BMP、PDF、EPUB、ZIP、AI、CDR 与 JSON/XML/HTML/CSS/MD/TXT；未列出的格式按二进制处理，仍可查看 Hex 与哈希。",
+          text: "；未列出的格式按二进制处理，仍可查看 Hex 与哈希。",
         },
       ],
       [{ text: "更多常见问题与使用说明。", page: "faq" }],
@@ -174,26 +220,31 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "JPG / JPEG",
+                    page: "jpeg",
                     detail:
                       "按段展开 SOI、APPn、DQT、SOF、SOS 与扫描数据；APP1 里的 EXIF 继续按 TIFF / IFD 展开到每个标签。",
                   },
                   {
                     name: "PNG",
+                    page: "png",
                     detail:
                       "签名之后是 IHDR、PLTE、gAMA、tIME、IDAT、IEND 等块，每块的长度、类型与 CRC 都能单独展开。",
                   },
                   {
                     name: "GIF",
+                    page: "gif",
                     detail:
                       "文件头、逻辑屏幕描述符、全局调色板，以及逐帧的图像描述符与图像数据。",
                   },
                   {
                     name: "BMP",
+                    page: "bmp",
                     detail:
                       "File Header、DIB Header、调色板与像素数据；位深、压缩方式与图像尺寸在头部字段里可直接对照。",
                   },
                   {
                     name: "TIFF",
+                    page: "tiff",
                     detail:
                       "IFD 链与条目逐个展开（标签、类型、数量、取值），条带与瓦片给出偏移和长度。",
                   },
@@ -211,6 +262,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                   },
                   {
                     name: "CRW",
+                    page: "crw",
                     detail: "CIFF 容器与目录项，按层级展开到具体数据块。",
                   },
                 ],
@@ -220,11 +272,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "AI",
+                    page: "ai",
                     detail:
                       "PostScript 版按 DSC 注释与页面解析；与 PDF 兼容的版本复用 PDF 结构，并可按页渲染预览。",
                   },
                   {
                     name: "CDR",
+                    page: "cdr",
                     detail: "RIFF 容器与 cmpr 压缩列表，压缩数据可以继续展开。",
                   },
                 ],
@@ -234,6 +288,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "ZIP",
+                    page: "zip",
                     detail:
                       "本地文件头、中央目录与条目；条目按需解压，解压出的图片、文本与 HTML 还能接着预览和解析。",
                   },
@@ -244,11 +299,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "EPUB",
+                    page: "epub",
                     detail:
                       "container.xml → OPF 的 metadata / manifest / spine / guide，加上目录与章节；阅读视图按章分页渲染。",
                   },
                   {
                     name: "PDF",
+                    page: "pdf",
                     detail:
                       "交叉引用表或对象流、页面树与页面对象；阅读视图按页渲染，页面尺寸取自 MediaBox。",
                   },
@@ -259,19 +316,23 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "JSON",
+                    page: "text",
                     detail: "惰性结构树：只展开你看的那一层，大文件不会整篇解析。",
                   },
                   {
                     name: "XML / HTML",
+                    page: "text",
                     detail:
                       "元素、属性、文本、注释与 doctype 各成节点；HTML 节点还可以按浏览器渲染预览。",
                   },
                   {
                     name: "CSS",
+                    page: "text",
                     detail: "规则、@规则与声明逐条展开。",
                   },
                   {
                     name: "MD",
+                    page: "text",
                     detail:
                       "Markdown 整体渲染预览；文件超过 2MB 时降级为源文分页，避免一次性传输与渲染整篇内容。",
                   },
@@ -282,6 +343,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "TXT",
+                    page: "text",
                     detail:
                       "自动检测编码并支持手动切换，按行分页，正则搜索高亮命中。",
                   },
@@ -441,10 +503,34 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
       [
         { text: "Supports " },
         { text: "PSD/PSB", page: "psd" },
-        { text: ", JPEG, TIFF, " },
+        { text: ", " },
+        { text: "JPEG", page: "jpeg" },
+        { text: ", " },
+        { text: "TIFF", page: "tiff" },
+        { text: ", " },
         { text: "CR2", page: "cr2" },
+        { text: "/" },
+        { text: "CRW", page: "crw" },
+        { text: ", " },
+        { text: "PNG", page: "png" },
+        { text: ", " },
+        { text: "GIF", page: "gif" },
+        { text: ", " },
+        { text: "BMP", page: "bmp" },
+        { text: ", " },
+        { text: "PDF", page: "pdf" },
+        { text: ", " },
+        { text: "EPUB", page: "epub" },
+        { text: ", " },
+        { text: "ZIP", page: "zip" },
+        { text: ", " },
+        { text: "AI", page: "ai" },
+        { text: ", " },
+        { text: "CDR", page: "cdr" },
+        { text: " and " },
+        { text: "JSON/XML/HTML/CSS/MD/TXT", page: "text" },
         {
-          text: "/CRW, PNG, GIF, BMP, PDF, EPUB, ZIP, AI, CDR and JSON/XML/HTML/CSS/MD/TXT; anything not listed is treated as binary and still gets the hex view and hashes.",
+          text: "; anything not listed is treated as binary and still gets the hex view and hashes.",
         },
       ],
       [{ text: "More FAQ and usage notes.", page: "faq" }],
@@ -496,26 +582,31 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "JPG / JPEG",
+                    page: "jpeg",
                     detail:
                       "Segments are unpacked as SOI, APPn, DQT, SOF, SOS and the scan data; EXIF inside APP1 continues as TIFF / IFD down to each tag.",
                   },
                   {
                     name: "PNG",
+                    page: "png",
                     detail:
                       "After the signature come the IHDR, PLTE, gAMA, tIME, IDAT and IEND chunks, each with its own length, type and CRC.",
                   },
                   {
                     name: "GIF",
+                    page: "gif",
                     detail:
                       "Header, logical screen descriptor, global colour table, then per-frame image descriptors and image data.",
                   },
                   {
                     name: "BMP",
+                    page: "bmp",
                     detail:
                       "File header, DIB header, colour table and pixel data; bit depth, compression and dimensions can be checked against the header fields.",
                   },
                   {
                     name: "TIFF",
+                    page: "tiff",
                     detail:
                       "IFD chains and entries are expanded one by one (tag, type, count, value); strips and tiles report their offset and length.",
                   },
@@ -533,6 +624,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                   },
                   {
                     name: "CRW",
+                    page: "crw",
                     detail:
                       "The CIFF container and its directory entries, expanded down to individual data blocks.",
                   },
@@ -543,11 +635,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "AI",
+                    page: "ai",
                     detail:
                       "PostScript-based files are parsed through DSC comments and pages; PDF-compatible files reuse the PDF structure and can be rendered page by page.",
                   },
                   {
                     name: "CDR",
+                    page: "cdr",
                     detail:
                       "RIFF container with the cmpr compressed list; compressed payloads can be expanded further.",
                   },
@@ -558,6 +652,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "ZIP",
+                    page: "zip",
                     detail:
                       "Local file headers, the central directory and its entries; entries are decompressed on demand, and the resulting images, text or HTML can be previewed and parsed in turn.",
                   },
@@ -568,11 +663,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "EPUB",
+                    page: "epub",
                     detail:
                       "container.xml → OPF metadata / manifest / spine / guide, plus the table of contents and chapters; the reader renders chapter by chapter with page breaks.",
                   },
                   {
                     name: "PDF",
+                    page: "pdf",
                     detail:
                       "Cross-reference table or object streams, page tree and page objects; the reader renders page by page, with page size taken from the MediaBox.",
                   },
@@ -583,20 +680,24 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "JSON",
+                    page: "text",
                     detail:
                       "A lazy structure tree: only the level you open is parsed, so large files are never loaded whole.",
                   },
                   {
                     name: "XML / HTML",
+                    page: "text",
                     detail:
                       "Elements, attributes, text, comments and doctype each become a node; HTML nodes can also be previewed as the browser renders them.",
                   },
                   {
                     name: "CSS",
+                    page: "text",
                     detail: "Rules, at-rules and declarations, expanded entry by entry.",
                   },
                   {
                     name: "MD",
+                    page: "text",
                     detail:
                       "Full Markdown rendering; files above 2MB fall back to paged source text to avoid transferring and rendering the whole document.",
                   },
@@ -607,6 +708,7 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "TXT",
+                    page: "text",
                     detail:
                       "Encoding is detected automatically and can be switched manually; text is paged by line and regex search highlights every match.",
                   },

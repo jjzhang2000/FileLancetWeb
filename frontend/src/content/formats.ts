@@ -22,23 +22,20 @@
 
 // `vite.config.ts` 所在的 tsconfig.node 用 nodenext 解析，相对导入必须带扩展名，
 // 因此这里显式写到 `.ts`（应用侧 tsconfig 同样允许导入扩展名）。
-import type { ContentPageKey, SiteSection } from "./site.ts"
+import type { ContentPageKey } from "./site.ts"
+import type { FormatFamilyContent, FormatPageContent, FormatPageId } from "./formats-types.ts"
+import { IMAGE_FORMATS } from "./formats-images.ts"
+import { RAW_FORMATS } from "./formats-raw.ts"
+import { DOC_FORMATS } from "./formats-docs.ts"
+import { ARCHIVE_FORMATS } from "./formats-archive.ts"
+import { TEXT_FORMATS } from "./formats-text.ts"
 
-/** 三个格式介绍页 */
-export type FormatPageId = "psd" | "cr2" | "signature"
-
-export interface FormatPageContent {
-  /** 页内 H2（head 里的 title 写在各自 HTML 入口文件里） */
-  heading: string
-  /** 导语：一句话说明这是什么、为什么值得看内部结构 */
-  lead: string
-  /** 正文分节（h3），最后一段是相关页面入口 */
-  sections: SiteSection[]
-}
+export type { FormatPageContent, FormatPageId } from "./formats-types.ts"
 
 export interface FormatLocaleContent {
   /** 本语言下各页面的绝对地址：noscript、JSON-LD 与相关页面链接共用 */
   urls: Record<ContentPageKey, string>
+  /** 全部格式页正文；`BASE_CONTENT` 是第一批三页，其余按家族模块合并进来 */
   pages: Record<FormatPageId, FormatPageContent>
 }
 
@@ -50,19 +47,41 @@ export function pageAbsoluteUrl(
   return FORMAT_CONTENT[locale].urls[page]
 }
 
-export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
+/**
+ * 第一批三页（PSD / PSB、CR2、文件头对照表）的原始数据；
+ * 其余格式按家族拆在 `formats-*.ts`，在文件末尾合并成完整的 `FORMAT_CONTENT`。
+ */
+const BASE_CONTENT: Record<
+  "zh" | "en",
+  {
+    urls: Record<ContentPageKey, string>
+    pages: Partial<Record<FormatPageId, FormatPageContent>>
+  }
+> = {
   zh: {
     urls: {
       tool: "https://artozi.com/filelancet/",
       faq: "https://artozi.com/filelancet/faq/",
       psd: "https://artozi.com/filelancet/formats/psd/",
       cr2: "https://artozi.com/filelancet/formats/cr2/",
+      crw: "https://artozi.com/filelancet/formats/crw/",
+      tiff: "https://artozi.com/filelancet/formats/tiff/",
+      jpeg: "https://artozi.com/filelancet/formats/jpeg/",
+      png: "https://artozi.com/filelancet/formats/png/",
+      gif: "https://artozi.com/filelancet/formats/gif/",
+      bmp: "https://artozi.com/filelancet/formats/bmp/",
+      pdf: "https://artozi.com/filelancet/formats/pdf/",
+      ai: "https://artozi.com/filelancet/formats/ai/",
+      cdr: "https://artozi.com/filelancet/formats/cdr/",
+      zip: "https://artozi.com/filelancet/formats/zip/",
+      epub: "https://artozi.com/filelancet/formats/epub/",
+      text: "https://artozi.com/filelancet/formats/text/",
       signature: "https://artozi.com/filelancet/file-signature/",
     },
     pages: {
       psd: {
         heading: "PSD / PSB 文件结构",
-        lead: "PSD 是 Photoshop 的原始文档格式：26 字节定长文件头之后，是四段各自带长度字段的数据。图层数、每层的边界与混合模式、每个通道的压缩方式与字节区间都写在文件里，不打开 Photoshop 也能逐项读出来。",
+        lead: "PSD 是 Photoshop 的原始文档格式：26 字节定长文件头之后，是颜色模式数据、图像资源、图层与蒙版信息三段（各自带一个长度字段）再加一段图像数据。图层数、每层的边界与混合模式、每个通道的压缩方式与字节区间都写在文件里，不打开 Photoshop 也能逐项读出来。",
         sections: [
           {
             id: "what",
@@ -70,7 +89,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
             blocks: [
               {
                 type: "p",
-                text: "PSD 以 `8BPS` 开头，紧跟一个定长头声明画布尺寸、位深与颜色模式；其后依次是颜色模式数据、图像资源、图层与蒙版信息、图像数据四段，每段前面都写明自己有多少字节。只要顺着长度字段往前推，就能在不碰像素的前提下把整份文档切成互不重叠的区间——结构树能逐层展开，靠的就是这套显式长度。",
+                text: "PSD 以 `8BPS` 开头，紧跟一个定长头声明画布尺寸、位深与颜色模式；其后依次是颜色模式数据、图像资源、图层与蒙版信息、图像数据，前三段各自带一个长度字段写明自己有多少字节，图像数据则一直延伸到文件末尾。只要顺着长度字段往前推，就能在不碰像素的前提下把整份文档切成互不重叠的区间——结构树能逐层展开，靠的就是这套显式长度。",
               },
               {
                 type: "p",
@@ -115,7 +134,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     "Color mode",
                     "24",
                     "2 B",
-                    "0 位图 / 1 灰度 / 2 索引色 / 3 RGB / 4 CMYK / 5 多通道 / 7 双色调 / 8 Lab / 9 灰度 16 位",
+                    "0 位图 / 1 灰度 / 2 索引色 / 3 RGB / 4 CMYK / 7 多通道 / 8 双色调 / 9 Lab；位深另由 Depth 字段给出（灰度 16 位仍是 1 + 16）",
                   ],
                 ],
               },
@@ -183,10 +202,10 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               {
                 type: "ul",
                 items: [
-                  "1005 分辨率信息是 4 个 s15Fixed16 定点数加 4 个单位字段，直接折成 dpi 或 ppcm。",
-                  "1015 / 1028 / 1036 / 1058 缩略图是 28 字节头 + JPEG：宽高、每行字节、总大小、压缩大小、位深、平面数各是一个字段。",
+                  "1005 分辨率信息是 2 个 16.16 定点数（水平、垂直）加 4 个 u16 单位字段，共 16 字节，直接折成 dpi 或 ppcm。",
+                  "1015 / 1028 / 1036 / 1058 缩略图是 28 字节头 + 图像数据：格式（1 = JPEG）、宽、高、每行字节、总大小、压缩后大小、位深、平面数共 8 个字段。",
                   "1016 版权标志只有 1 字节，1057 版本信息是 u32 + 1 字节合并标记 + 两段 Unicode 字符串。",
-                  "图层记录开头 16 字节是四条 i32 边界（上、左、下、右），随后是通道数、每通道 2 字节 ID + 长度、8 字节混合模式键、1 字节不透明度与 1 字节剪贴标记。",
+                  "图层记录开头 16 字节是四条 i32 边界（上、左、下、右），随后是通道数、每通道 2 字节 ID + 长度（PSB 下长度是 8 字节）、4 字节混合模式签名 + 4 字节键、1 字节不透明度与 1 字节剪贴标记。",
                 ],
               },
             ],
@@ -294,7 +313,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 rows: [
                   ["字节序", "0", "2 B", "`49 49`（II，小端）或 `4D 4D`（MM，大端）"],
                   ["魔数", "2", "2 B", "`2A 00` 或 `00 2A` = 42，TIFF 6.0"],
-                  ["IFD0 偏移", "4", "4 B", "第一个 IFD 相对文件开头的绝对偏移"],
+                  ["IFD0 偏移", "4", "4 B", "第一个 IFD 相对文件开头的绝对偏移；注册表签名要求它是 16（IFD0 紧接 16 字节头）"],
                   ["CR2 标记", "8", "2 B", "`43 52`（`CR`）"],
                   ["主版本", "10", "1 B", "格式注册表的签名要求 `02`"],
                   ["次版本", "11", "1 B", "次要版本标记；格式注册表的签名只校验主版本"],
@@ -348,7 +367,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "根层第一个节点是 CR2 Header，描述直接给出「小端 · TIFF 6.0 · CR2 2.0 · IFD0 @ 0x… · RAW IFD @ 0x…」。",
-                  "随后是 IFD 链：IFD0、ExifIFD、GPS IFD、Interop IFD、IFD1……；私有 IFD 在链上会改名成「CR2 私有 IFD」，并补上 RAW 数据的条带总字节与内嵌 JPEG 原图字节。",
+                  "随后是 IFD 链：IFD0、ExifIFD、GPS IFD、Interop IFD、IFD1……；私有 IFD 命中链上某一页时改名成「CR2 私有 IFD」并补上 RAW 数据的条带总字节与内嵌 JPEG 原图字节，不在链上时单独补一个同名节点。",
                   "普通 IFD 的描述会补一句「内嵌 JPEG 缩略图 N B」：偏移与长度取自 0x0201 / 0x0202，越界或为 0 时不写这句。",
                   "条目节点是 `0x0100` 这样的标签号，描述形如「ImageWidth: LONG ×1 = 6000」；展开后是 Tag 与 Value 两个字节节点，条带偏移条目还会展开出 Strip 0、Strip 1…… 的数据区。",
                   "条目值按类型格式化：SHORT / LONG 列数值，RATIONAL 折成小数，ASCII 去掉尾零，GPS 坐标补出度分秒。",
@@ -356,7 +375,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               },
               {
                 type: "p",
-                text: "图片预览 Tab 不交给浏览器解码：后端在 IFD0 / IFD1 里找最大的完整内嵌 JPEG（校验 SOI / EOI）后下发，因此私有 IFD 里的原始条带不会被当成预览图。",
+                text: "图片预览 Tab 不交给浏览器解码：后端在 IFD0 / IFD1 等非私有 IFD 里找最大的完整内嵌 JPEG（校验 SOI / EOI）后下发，因此私有 IFD 里的原始条带不会被当成预览图。",
               },
             ],
           },
@@ -409,7 +428,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               {
                 type: "ul",
                 items: [
-                  "BigTIFF（魔数 43、64 位偏移）只识别不解析，会给出可读提示而不是错误的结构。",
+                  "BigTIFF（魔数 43、64 位偏移）不在支持范围：CR2 的签名要求 TIFF 6.0 的魔数 42，签名对不上时结构树不会构建，只能看 Hex。",
                   "MakerNote 是厂商私有数据，结构树里按 UNDEFINED 给 Hex；属性区的 MakerNote 解析是另一条路径。",
                   "RAW 像素不解码，只给条带的偏移、字节数与 Hex。",
                   "CR3 是 ISO BMFF 容器，与 CR2 不是一回事，不在支持范围。",
@@ -444,11 +463,11 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
             blocks: [
               {
                 type: "p",
-                text: "本站的类型判定分两步：先按扩展名推一个 MIME，再读文件头做内容检测（签名表加文本嗅探），两者语义不一致时在属性区给出「扩展名与内容不符」的类型告警。结构树只在签名与格式对得上时才构建，改过名的文件不会得到一份错位的结构。",
+                text: "本站的类型判定分两步：先按扩展名推一个 MIME，再读文件头做内容检测——先按魔数表猜类型，猜不出时才读开头 8 KB 做文本嗅探。两者分属「文本 / 二进制」不同族，或同属图片但具体格式不同时，属性区给出「扩展名与内容不符」的告警。声明了签名的格式只有在签名对得上时才构建结构树，改过名的文件不会得到一份错位的结构。",
               },
               {
                 type: "p",
-                text: "下表里的偏移都相对文件开头的字节位置，多数格式是 0。十六进制按文件里的原始字节顺序给出（例如 `II` 说明这台机器上写的是小端），空格只是分隔可读性。",
+                text: "下表里的偏移都相对文件开头的字节位置，多数格式是 0。签名校验只读开头 16 字节（表里最长的 CRW 签名占 14 字节），所以签名必须落在这一小段里。十六进制按文件里的原始字节顺序给出（例如 `II` 说明写入方用的是小端），空格只是分隔可读性。",
               },
             ],
           },
@@ -472,14 +491,14 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     ".tif .tiff",
                     "49 49 2A 00（小端）/ 4D 4D 00 2A（大端）",
                     "0",
-                    "魔数 42；BigTIFF 用 43，只识别不解析",
+                    "魔数 42；BigTIFF 用 43，不是登记的签名，因此不给结构树",
                   ],
                   [
                     "CR2",
                     ".cr2",
                     "49 49 2A 00 10 00 00 00 43 52 02",
                     "0",
-                    "前 8 字节与 TIFF 相同；偏移 8 起是 `CR` + 版本 `02`",
+                    "前 8 字节与 TIFF 相同，且 IFD0 偏移固定为 16（`10 00 00 00`）；偏移 8 起是 `CR` + 版本 `02`；大端文件对应 `4D 4D 00 2A 00 00 00 10 43 52 02`",
                   ],
                   [
                     "CRW",
@@ -522,28 +541,28 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     ".epub",
                     "50 4B 03 04",
                     "0",
-                    "与 ZIP 同签名；要靠容器里的 `mimetype` 与 `container.xml` 才认成电子书",
+                    "与 ZIP 同签名；容器里有 `META-INF/container.xml`，或 `mimetype` 声明为 `application/epub+zip`，才认成电子书",
                   ],
                   [
                     "PDF",
                     ".pdf",
                     "25 50 44 46",
-                    "0（规范允许落在前 1024 字节内）",
-                    "`%PDF`；头部有少量垃圾字节时按窗口查找",
+                    "0",
+                    "`%PDF`；规范允许文件头落在前 1024 字节内，适配器也按这个窗口查找，但结构树只在偏移 0 命中签名时才出现",
                   ],
                   [
                     "AI",
                     ".ai",
-                    "25 50 44 46（PDF 兼容）/ 25 21 50 53（PostScript 版，`%!PS`）",
+                    "25 50 44 46（PDF 兼容）/ 25 21（PostScript 版，`%!`）",
                     "0",
-                    "与 PDF 同签名，靠扩展名与内容分流",
+                    "注册表不单独给 AI 登记签名：`.ai` 靠扩展名加内容分流，`%PDF` 落在前 1024 字节内按 PDF 兼容版解析，`%!` 开头按 PostScript 版解析",
                   ],
                   [
                     "CDR",
                     ".cdr",
-                    "52 49 46 46，偏移 8 起为 `CDR9` / `CDRE` 等表单类型",
-                    "0 / 8",
-                    "RIFF 容器；表单类型决定 CorelDRAW 版本",
+                    "52 49 46 46",
+                    "0",
+                    "注册的签名只是 RIFF 前缀；偏移 8 的表单类型（`CDR9` / `CDRE` 等）由适配器再校验，它同时决定 CorelDRAW 版本",
                   ],
                 ],
               },
@@ -576,14 +595,14 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                   [
                     "首个非空白字符是 `<`",
                     "前 8 KB",
-                    "XML / HTML（`<?xml` 或以字母开头的元素）",
+                    "XML（`<?xml` 声明，或以字母开头的元素）；HTML 不走这条路径，只按扩展名认领",
                   ],
                   ["其余可解码文本", "前 8 KB", "text/plain"],
                 ],
               },
               {
                 type: "p",
-                text: "内容检测只读开头 8 KB，不会把整份文件读进内存；也因此大文件只按「像不像」判断，不做全文解析。",
+                text: "文本嗅探只读开头 8 KB，不会把整份文件读进内存；也因此大文件只按「像不像」判断，不做全文解析。",
               },
             ],
           },
@@ -595,10 +614,10 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "TIFF / CR2：前 8 字节完全一样，区别从偏移 8 开始（`CR` + 版本 + RAW IFD 偏移）。只看 `49 49 2A 00` 无法分辨两者。",
-                  "ZIP / EPUB：EPUB 就是一个 ZIP，签名同样是 `50 4B 03 04`；本站按容器里有没有 `mimetype` 与 `container.xml` 再分流，认不出时才归入压缩包。",
+                  "ZIP / EPUB：EPUB 就是一个 ZIP，签名同样是 `50 4B 03 04`；本站再看容器里有没有 `META-INF/container.xml`，或 `mimetype` 是否声明为 `application/epub+zip`，两样都没有才归入压缩包。",
                   "PDF / AI：Illustrator 9 起 .ai 与 PDF 共用 `%PDF` 头，所以扩展名为 .ai 且内容是 PDF 时按 AI 解析（给出 AI 私有数据位置），.pdf 仍按 PDF 解析；更老的 AI 是 `%!` 开头的 PostScript。",
-                  "JPEG 的签名只有 2 字节 `FF D8`，比其它格式弱得多；被截断或拼错的文件也可能以它开头，所以工具会继续按段结构判断，段链不成立时只给 Hex。",
-                  "RIFF 家族：CDR 与 WAV / AVI 都以 `52 49 46 46` 开头，靠偏移 8 的表单类型区分；本站只按 .cdr 认领，不解析别的 RIFF 子类型。",
+                  "JPEG 的签名只有 2 字节 `FF D8`，比其它格式弱得多；被截断或拼错的文件也可能以它开头，所以工具会继续按标记一段段往下走，段头被截断或段长非法时只在该段标「截断」并停下。",
+                  "RIFF 家族：CDR 与 WAV / AVI 都以 `52 49 46 46` 开头，靠偏移 8 的表单类型区分；CDR 注册的签名只认这个前缀，表单类型由适配器再校验，其它 RIFF 子类型不会按 CDR 解析。",
                   "PNG 的 8 字节签名里带 `0D 0A 1A 0A`：这一段是为传输损坏设计的（换行转换与 EOF 检测），因此它能帮助判断文件是否被文本模式传输破坏过。",
                 ],
               },
@@ -612,7 +631,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "属性区同时给出「MIME」（按扩展名推导）与「内容检测」（按文件头），两者不一致时出现类型告警——先看内容检测那一栏。",
-                  "内容检测给的是 MIME 而不是格式名：`image/x-canon-cr2`、`image/vnd.adobe.photoshop` 这类带厂商前缀的写法会先归一后比较，不会误报不符。",
+                  "内容检测给的是 MIME 而不是格式名：同一格式常被写成 `image/CR2` 与 `image/x-canon-cr2` 两种，比较前会统一成小写并去掉 `image/x-canon-` 前缀，不会因写法不同误报不符。",
                   "没有结构树不代表文件坏了：未列入签名的格式按二进制处理，仍可看 Hex 与 MD5 / SHA256。",
                   "要确认某个字节区间到底是什么，用结构树里的偏移对照 Hex 视图，两者是同一套绝对偏移。",
                 ],
@@ -644,12 +663,24 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
       faq: "https://artozi.com/filelancet/en/faq/",
       psd: "https://artozi.com/filelancet/en/formats/psd/",
       cr2: "https://artozi.com/filelancet/en/formats/cr2/",
+      crw: "https://artozi.com/filelancet/en/formats/crw/",
+      tiff: "https://artozi.com/filelancet/en/formats/tiff/",
+      jpeg: "https://artozi.com/filelancet/en/formats/jpeg/",
+      png: "https://artozi.com/filelancet/en/formats/png/",
+      gif: "https://artozi.com/filelancet/en/formats/gif/",
+      bmp: "https://artozi.com/filelancet/en/formats/bmp/",
+      pdf: "https://artozi.com/filelancet/en/formats/pdf/",
+      ai: "https://artozi.com/filelancet/en/formats/ai/",
+      cdr: "https://artozi.com/filelancet/en/formats/cdr/",
+      zip: "https://artozi.com/filelancet/en/formats/zip/",
+      epub: "https://artozi.com/filelancet/en/formats/epub/",
+      text: "https://artozi.com/filelancet/en/formats/text/",
       signature: "https://artozi.com/filelancet/en/file-signature/",
     },
     pages: {
       psd: {
         heading: "PSD / PSB file structure",
-        lead: "A PSD is Photoshop's native document format: a fixed 26-byte header, then four sections that each declare their own length. Layer count, per-layer bounds, blend modes and the exact byte range and compression of every channel are all written in the file, so none of it needs Photoshop to read.",
+        lead: "A PSD is Photoshop's native document format: a fixed 26-byte header, then colour mode data, image resources and layer and mask information — each with its own length field — followed by one image data section. Layer count, per-layer bounds, blend modes and the exact byte range and compression of every channel are all written in the file, so none of it needs Photoshop to read.",
         sections: [
           {
             id: "what",
@@ -657,7 +688,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
             blocks: [
               {
                 type: "p",
-                text: "A PSD starts with `8BPS` and a fixed-length header that states canvas size, bit depth and colour mode. After it come colour mode data, image resources, layer and mask information, and image data — each prefixed by its own byte count. Following those length fields cuts the whole document into non-overlapping ranges without ever touching a pixel, which is exactly why a structure tree can expand it layer by layer.",
+                text: "A PSD starts with `8BPS` and a fixed-length header that states canvas size, bit depth and colour mode. After it come colour mode data, image resources, layer and mask information, and image data; the first three each carry their own length field, while image data simply runs to the end of the file. Following those length fields cuts the whole document into non-overlapping ranges without ever touching a pixel, which is exactly why a structure tree can expand it layer by layer.",
               },
               {
                 type: "p",
@@ -702,7 +733,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     "Color mode",
                     "24",
                     "2 B",
-                    "0 bitmap / 1 grayscale / 2 indexed / 3 RGB / 4 CMYK / 5 multichannel / 7 duotone / 8 Lab / 9 grayscale 16-bit",
+                    "0 bitmap / 1 grayscale / 2 indexed / 3 RGB / 4 CMYK / 7 multichannel / 8 duotone / 9 Lab; bit depth comes from the separate Depth field (16-bit grayscale is still 1 plus a depth of 16)",
                   ],
                 ],
               },
@@ -770,10 +801,10 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               {
                 type: "ul",
                 items: [
-                  "Resource 1005 is four s15Fixed16 fixed-point values plus four unit fields, resolved straight into dpi or ppcm.",
-                  "Resources 1015 / 1028 / 1036 / 1058 are a 28-byte thumbnail header plus JPEG: width, height, bytes per row, total size, compressed size, bit depth and plane count are separate fields.",
+                  "Resource 1005 is two 16.16 fixed-point values (horizontal and vertical) plus four u16 unit fields, 16 bytes in total, resolved straight into dpi or ppcm.",
+                  "Resources 1015 / 1028 / 1036 / 1058 are a 28-byte header plus image data: format (1 = JPEG), width, height, bytes per row, total size, size after compression, bit depth and plane count — eight fields in all.",
                   "Resource 1016 is a single byte, and 1057 is a u32, a 1-byte merged-data flag and two Unicode strings.",
-                  "A layer record opens with four i32 bounds (top, left, bottom, right), then the channel count, 2-byte channel ID + length pairs, an 8-byte blend signature and key, one byte of opacity and one clipping byte.",
+                  "A layer record opens with four i32 bounds (top, left, bottom, right), then the channel count, 2-byte channel ID + length pairs (8-byte lengths in PSB), a 4-byte blend signature plus a 4-byte key, one byte of opacity and one clipping byte.",
                 ],
               },
             ],
@@ -881,7 +912,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 rows: [
                   ["Byte order", "0", "2 B", "`49 49` (II, little endian) or `4D 4D` (MM, big endian)"],
                   ["Magic", "2", "2 B", "`2A 00` or `00 2A` = 42, TIFF 6.0"],
-                  ["IFD0 offset", "4", "4 B", "Absolute offset of the first IFD from the start of the file"],
+                  ["IFD0 offset", "4", "4 B", "Absolute offset of the first IFD from the start of the file; the registry signature expects 16 (IFD0 right after the 16-byte header)"],
                   ["CR2 marker", "8", "2 B", "`43 52` (`CR`)"],
                   ["Major version", "10", "1 B", "The format registry signature expects `02`"],
                   ["Minor version", "11", "1 B", "Secondary version marker; the registry signature only checks the major version"],
@@ -935,7 +966,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "The first root node is CR2 Header, described as little endian · TIFF 6.0 · CR2 2.0 · IFD0 @ 0x… · RAW IFD @ 0x….",
-                  "Then the IFD chain: IFD0, ExifIFD, GPS IFD, Interop IFD, IFD1 and so on. When the private IFD appears on the chain it is renamed CR2 private IFD and annotated with the total strip bytes of the RAW data and the size of the embedded JPEG preview.",
+                  "Then the IFD chain: IFD0, ExifIFD, GPS IFD, Interop IFD, IFD1 and so on. When a chain entry matches the private IFD it is renamed CR2 private IFD and annotated with the total strip bytes of the RAW data and the size of the embedded JPEG preview; when it is not on the chain, a node under that name is added.",
                   "Regular IFDs gain an “Embedded JPEG thumbnail N B” note, taken from tags 0x0201 / 0x0202; it is omitted when the offset is out of range or the length is zero.",
                   "Each entry node is labelled with its tag such as `0x0100` and reads “ImageWidth: LONG ×1 = 6000”. Expanding it gives Tag and Value byte nodes, and strip offset entries expand further into Strip 0, Strip 1 and so on.",
                   "Entry values are formatted per type: SHORT and LONG as numbers, RATIONAL as decimals, ASCII trimmed of trailing NULs, GPS coordinates expanded into degrees, minutes and seconds.",
@@ -943,7 +974,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               },
               {
                 type: "p",
-                text: "The image preview tab does not rely on the browser: the backend finds the largest complete embedded JPEG in IFD0 / IFD1 (validating SOI and EOI) and serves that, so raw sensor strips from the private IFD are never mistaken for a preview.",
+                text: "The image preview tab does not rely on the browser: the backend finds the largest complete embedded JPEG in the non-private IFDs (IFD0 / IFD1 and so on, validating SOI and EOI) and serves that, so raw sensor strips from the private IFD are never mistaken for a preview.",
               },
             ],
           },
@@ -996,7 +1027,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
               {
                 type: "ul",
                 items: [
-                  "BigTIFF (magic 43, 64-bit offsets) is recognised but not parsed, and says so instead of producing a broken tree.",
+                  "BigTIFF (magic 43, 64-bit offsets) is out of scope: the CR2 signature requires TIFF 6.0's magic 42, and when the signature does not match no structure tree is built — only the hex view remains.",
                   "MakerNote is vendor-private data and appears as UNDEFINED hex in the tree; the MakerNote breakdown in the properties panel is a separate path.",
                   "RAW pixels are not decoded — only strip offsets, byte counts and hex.",
                   "CR3 is an ISO BMFF container, not a CR2, and is out of scope.",
@@ -1031,11 +1062,11 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
             blocks: [
               {
                 type: "p",
-                text: "Type detection here runs in two steps: a MIME type is derived from the extension, then the file header is read to detect the content (signature table plus text sniffing). When the two disagree, the properties panel raises an extension/content mismatch warning. A structure tree is built only when the signature and the format agree, so renamed files never get a misaligned tree.",
+                text: "Type detection here runs in two steps: a MIME type is derived from the extension, then the file header is read to detect the content — a magic-number table first, and only when that fails are the first 8 KB sniffed as text. When the two land in different text/binary families, or are both images of different formats, the properties panel raises an extension/content mismatch warning. Formats that declare a signature only get a structure tree when that signature matches, so renamed files never get a misaligned tree.",
               },
               {
                 type: "p",
-                text: "Offsets are byte positions from the start of the file and are 0 for most formats. Hex bytes are listed in the order they appear in the file (`II` means the writer used little endian); the spaces only make them readable.",
+                text: "Offsets are byte positions from the start of the file and are 0 for most formats. Signature checks read only the first 16 bytes (the longest signature in the table, CRW's, is 14 bytes), so a signature has to sit inside that window. Hex bytes are listed in the order they appear in the file (`II` means the writer used little endian); the spaces only make them readable.",
               },
             ],
           },
@@ -1059,14 +1090,14 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     ".tif .tiff",
                     "49 49 2A 00 (little endian) / 4D 4D 00 2A (big endian)",
                     "0",
-                    "Magic 42; BigTIFF uses 43 and is recognised without being parsed",
+                    "Magic 42; BigTIFF uses 43, which is not a registered signature, so no structure tree is offered",
                   ],
                   [
                     "CR2",
                     ".cr2",
                     "49 49 2A 00 10 00 00 00 43 52 02",
                     "0",
-                    "First 8 bytes match TIFF; offset 8 holds `CR` and version `02`",
+                    "First 8 bytes match TIFF, with the IFD0 offset fixed at 16 (`10 00 00 00`); offset 8 holds `CR` and version `02`; a big-endian file reads `4D 4D 00 2A 00 00 00 10 43 52 02`",
                   ],
                   [
                     "CRW",
@@ -1109,28 +1140,28 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                     ".epub",
                     "50 4B 03 04",
                     "0",
-                    "Same signature as ZIP; `mimetype` and `container.xml` inside are what make it an ebook",
+                    "Same signature as ZIP; a `META-INF/container.xml` inside, or a `mimetype` declaring `application/epub+zip`, is what makes it an ebook",
                   ],
                   [
                     "PDF",
                     ".pdf",
                     "25 50 44 46",
-                    "0 (the spec allows the header within the first 1024 bytes)",
-                    "`%PDF`; searched inside a window when a few junk bytes precede it",
+                    "0",
+                    "`%PDF`; the spec allows the header within the first 1024 bytes and the adapter searches that window, but the structure tree only appears when the signature matches at offset 0",
                   ],
                   [
                     "AI",
                     ".ai",
-                    "25 50 44 46 (PDF-compatible) / 25 21 50 53 (PostScript, `%!PS`)",
+                    "25 50 44 46 (PDF-compatible) / 25 21 (PostScript, `%!`)",
                     "0",
-                    "Shares the PDF signature; routed by extension plus content",
+                    "The registry declares no signature for AI: `.ai` is routed by extension plus content — `%PDF` within the first 1024 bytes goes down the PDF-compatible path, a leading `%!` down the PostScript path",
                   ],
                   [
                     "CDR",
                     ".cdr",
-                    "52 49 46 46, with a form type such as `CDR9` / `CDRE` at offset 8",
-                    "0 / 8",
-                    "RIFF container; the form type carries the CorelDRAW version",
+                    "52 49 46 46",
+                    "0",
+                    "The registered signature is the RIFF prefix only; the adapter then checks the form type at offset 8 (`CDR9` / `CDRE` and so on), which also carries the CorelDRAW version",
                   ],
                 ],
               },
@@ -1163,14 +1194,14 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                   [
                     "First non-space character is `<`",
                     "first 8 KB",
-                    "XML / HTML (`<?xml` or an element starting with a letter)",
+                    "XML (`<?xml`, or an element starting with a letter); HTML never comes out of this path and is claimed by extension only",
                   ],
                   ["Any other decodable text", "first 8 KB", "text/plain"],
                 ],
               },
               {
                 type: "p",
-                text: "Detection reads only the first 8 KB, so the whole file never enters memory — which also means large files are judged by shape rather than fully parsed.",
+                text: "Text sniffing reads only the first 8 KB, so the whole file never enters memory — which also means large files are judged by shape rather than fully parsed.",
               },
             ],
           },
@@ -1182,10 +1213,10 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "TIFF / CR2: the first eight bytes are identical and the difference starts at offset 8 (`CR`, version, RAW IFD offset). `49 49 2A 00` alone cannot tell them apart.",
-                  "ZIP / EPUB: an EPUB is a ZIP and shares `50 4B 03 04`. Whether `mimetype` and `container.xml` exist inside decides the routing; only when they are missing does the file stay an archive.",
+                  "ZIP / EPUB: an EPUB is a ZIP and shares `50 4B 03 04`. Whether a `META-INF/container.xml` exists inside, or `mimetype` declares `application/epub+zip`, decides the routing; only when both are missing does the file stay an archive.",
                   "PDF / AI: since Illustrator 9, `.ai` files share the `%PDF` header, so an `.ai` whose content is PDF is parsed as AI (including the private AI data position) while `.pdf` stays PDF; older AI files start with `%!` PostScript.",
-                  "The JPEG signature is only two bytes, `FF D8`, far weaker than most. A truncated or hand-edited file can start with it, so the parser keeps walking the segment chain and falls back to hex when the chain does not hold.",
-                  "The RIFF family: CDR, WAV and AVI all start with `52 49 46 46`. The form type at offset 8 separates them, and this site only claims `.cdr`, leaving other RIFF subtypes alone.",
+                  "The JPEG signature is only two bytes, `FF D8`, far weaker than most. A truncated or hand-edited file can start with it, so the parser keeps walking marker by marker; a cut-off segment header or an illegal segment length only marks that segment truncated and stops there.",
+                  "The RIFF family: CDR, WAV and AVI all start with `52 49 46 46`, separated by the form type at offset 8. CDR's registered signature is that prefix alone, the adapter then checks the form type, and other RIFF subtypes are never parsed as CDR.",
                   "The PNG signature contains `0D 0A 1A 0A`: those bytes exist to catch transfer damage (newline conversion and EOF detection), which makes them useful for spotting a file mangled by a text-mode transfer.",
                 ],
               },
@@ -1199,7 +1230,7 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
                 type: "ul",
                 items: [
                   "The properties panel shows both the extension-derived MIME type and the detected content type; when they disagree a warning appears — read the detected column first.",
-                  "Detection reports MIME types rather than format names: vendor-prefixed spellings such as `image/x-canon-cr2` or `image/vnd.adobe.photoshop` are normalised before comparison, so they are not reported as mismatches.",
+                  "Detection reports MIME types rather than format names: the same format may be spelled `image/CR2` or `image/x-canon-cr2`, and comparison lowercases the value and strips the `image/x-canon-` prefix, so the spelling alone is never reported as a mismatch.",
                   "No structure tree does not mean a broken file: formats outside the signature table are treated as binary and still get the hex view plus MD5 / SHA256.",
                   "To confirm what a byte range is, compare an offset from the structure tree against the hex view — both use the same absolute offsets.",
                 ],
@@ -1225,4 +1256,29 @@ export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
       },
     },
   },
+}
+
+/**
+ * 各家族模块的正文：按「页面标识」合并进各自语言。
+ * 顺序无关（键互不重叠），但保留清晰的分组便于日后加页。
+ */
+const FAMILY_CONTENT: FormatFamilyContent[] = [
+  IMAGE_FORMATS,
+  RAW_FORMATS,
+  DOC_FORMATS,
+  ARCHIVE_FORMATS,
+  TEXT_FORMATS,
+]
+
+function mergePages(locale: "zh" | "en"): Record<FormatPageId, FormatPageContent> {
+  const merged = { ...BASE_CONTENT[locale].pages } as Record<FormatPageId, FormatPageContent>
+  for (const family of FAMILY_CONTENT) {
+    Object.assign(merged, family[locale])
+  }
+  return merged
+}
+
+export const FORMAT_CONTENT: Record<"zh" | "en", FormatLocaleContent> = {
+  zh: { urls: BASE_CONTENT.zh.urls, pages: mergePages("zh") },
+  en: { urls: BASE_CONTENT.en.urls, pages: mergePages("en") },
 }
