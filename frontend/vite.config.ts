@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { SITE_CONTENT, type ContentPageKey, type SiteBlock, type SiteInlinePart, type SiteLocale } from './src/content/site.ts'
+import { SITE_CONTENT, type ContentPageKey, type SiteBlock, type SiteInlinePart, type SiteLocale, type SiteTableCell } from './src/content/site.ts'
 import {
   FORMAT_CONTENT,
   pageAbsoluteUrl,
@@ -107,13 +107,20 @@ function renderNoscriptBlocks(blocks: SiteBlock[], locale: 'zh' | 'en'): string 
               )}</th>`
           )
           .join('')
+        // 单元格可以是纯文本，也可以是带 page 的链接（格式名 / 后缀链到格式页）
+        const renderCell = (cell: SiteTableCell): string =>
+          typeof cell === 'string'
+            ? renderInline(cell)
+            : `<a href="${pageAbsoluteUrl(locale, cell.page)}" style="color:#f08bb1">${escapeHtml(
+                cell.text
+              )}</a>`
         const body = block.rows
           .map(
             (row) =>
               `<tr>${row
                 .map(
                   (cell) =>
-                    `<td style="border-bottom:1px solid #33333a;padding:4px 6px;vertical-align:top;${MUTED}">${renderInline(
+                    `<td style="border-bottom:1px solid #33333a;padding:4px 6px;vertical-align:top;${MUTED}">${renderCell(
                       cell
                     )}</td>`
                 )

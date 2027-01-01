@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
-import type { SiteBlock } from "@/content/site";
+import type { SiteBlock, SiteTableCell } from "@/content/site";
 import { useLocale } from "@/i18n";
+import type { Locale } from "@/i18n";
 import { pageHref } from "@/lib/pages";
 
 /**
@@ -23,13 +24,15 @@ function withCode(text: string): ReactNode[] {
   });
 }
 
-/** 字段表：表头 + 逐行，单元格内容与段落同一套行内代码规则 */
+/** 字段表：表头 + 逐行，单元格内容与段落同一套行内代码规则；单元格可含站内链接 */
 function Table({
   columns,
   rows,
+  locale,
 }: {
   columns: string[];
-  rows: string[][];
+  rows: SiteTableCell[][];
+  locale: Locale;
 }) {
   return (
     <div className="mb-3 w-full overflow-x-auto">
@@ -55,7 +58,16 @@ function Table({
                   key={cellIndex}
                   className="border-b border-border/60 px-2 py-1 leading-relaxed text-muted-foreground"
                 >
-                  {withCode(cell)}
+                  {typeof cell === "string" ? (
+                    withCode(cell)
+                  ) : (
+                    <a
+                      href={pageHref(locale, cell.page)}
+                      className="text-primary underline underline-offset-2 hover:text-accent-foreground"
+                    >
+                      {withCode(cell.text)}
+                    </a>
+                  )}
                 </td>
               ))}
             </tr>
@@ -145,7 +157,7 @@ export function Blocks({ blocks }: { blocks: SiteBlock[] }) {
         }
         if (block.type === "table") {
           return (
-            <Table key={index} columns={block.columns} rows={block.rows} />
+            <Table key={index} columns={block.columns} rows={block.rows} locale={locale} />
           );
         }
         if (block.type === "links") {

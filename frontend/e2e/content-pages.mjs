@@ -66,6 +66,9 @@ function check(ok, message) {
 
 const OFFICIAL_HEADING = { zh: '官方规范与定义', en: 'Official specification' }
 
+/** 文件头对照表里有对应格式页的 13 个格式（BigTIFF 等无页面的保持纯文本） */
+const TABLE_FORMATS = ['jpeg', 'tiff', 'cr2', 'crw', 'png', 'gif', 'bmp', 'psd', 'zip', 'epub', 'pdf', 'ai', 'cdr']
+
 const norm = (text) => text.replace(/\s+/g, ' ').trim()
 const urlOf = (relPath) => new URL(relPath, `${ORIGIN}${BASE_PATH}`).href
 
@@ -128,6 +131,28 @@ async function checkStatic(page, key, locale) {
     official.every((href) => href.startsWith('https://') && !href.includes('artozi.com')),
     `${relPath} 官方规范链接都是站外 https`
   )
+  // 文件头对照表：每行只保留「格式名称」一处链接，后缀保持纯文本
+  if (key === 'signature') {
+    const cellLinks = [
+      ...noscript.matchAll(/<td[^>]*><a href="(https:\/\/artozi\.com[^"]+)"/g),
+    ].map((m) => m[1])
+    check(
+      cellLinks.length === 13,
+      `${relPath} noscript 对照表每行只剩名称链接，共 13 条（实际 ${cellLinks.length}）`
+    )
+    for (const formatKey of TABLE_FORMATS) {
+      check(
+        cellLinks.filter((href) => href.endsWith(LOCALE_LINKS[locale][formatKey])).length === 1,
+        `${relPath} noscript 对照表里 ${formatKey} 只有名称一处链接`
+      )
+    }
+    // 后缀单元格是纯文本：以 `.` 开头的单元格里不允许出现 <a>
+    const suffixCells = [...noscript.matchAll(/<td[^>]*>(\.[\s\S]*?)<\/td>/g)].map((m) => m[1])
+    check(
+      suffixCells.length === 13 && suffixCells.every((cell) => !cell.includes('<a ')),
+      `${relPath} noscript 后缀列 13 格均为纯文本（实际 ${suffixCells.length} 格）`
+    )
+  }
   return new Set(official)
 }
 
@@ -188,6 +213,27 @@ async function checkRendered(page, key, locale, staticOfficial) {
     anchorTexts.every((text) => !/^https?:\/\//.test(text.trim())),
     `${relPath} 官方规范锚文本不是裸 URL`
   )
+
+  // 文件头对照表：单元格里的格式名与后缀是链接，且都能打开（无死链）
+  // 文件头对照表：每行只留名称链接，后缀为纯文本，且链接都能打开（无死链）
+  if (key === 'signature') {
+    const cellLinks = await page.locator('article table a').count()
+    check(cellLinks === 13, `${relPath} 渲染版对照表每行 1 条名称链接，共 13 条（实际 ${cellLinks}）`)
+    for (const formatKey of TABLE_FORMATS) {
+      check(
+        (await page.locator(`article table a[href="${links[formatKey]}"]`).count()) === 1,
+        `${relPath} 渲染版对照表里 ${formatKey} 只有名称一处链接`
+      )
+    }
+    // 后缀列：以 `.` 开头的单元格内不得含 <a>
+    const suffixLinked = await page.locator('article table td').evaluateAll((cells) =>
+      cells.filter(
+        (cell) => (cell.textContent ?? '').trim().startsWith('.') && cell.querySelector('a') !== null
+      ).length
+    )
+    check(suffixLinked === 0, `${relPath} 渲染版后缀列没有链接（${suffixLinked} 格含链接）`)
+    await checkNoDeadLinks(page, relPath)
+  }
 }
 
 /** 页面内所有站内链接都必须能打开（无死链） */

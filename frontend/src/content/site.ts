@@ -50,12 +50,19 @@ export type SiteBlock =
    */
   | { type: "extern"; items: { name: string; url: string; note: string }[] }
   /** 字段表：`columns` 是表头，`rows` 的每一行长度与表头一致 */
-  | { type: "table"; columns: string[]; rows: string[][] }
+  /**
+   * 表格：单元格可以是纯文本，也可以是带 `page` 的行内片段（文件头对照表里格式名与后缀
+   * 就链到各自的格式页）。两种写法混用不会影响列宽与行高。
+   */
+  | { type: "table"; columns: string[]; rows: SiteTableCell[][] }
   /** 相关页面入口：链接文字走文案，href 由页面标识解析 */
   | { type: "links"; items: { page: ContentPageKey; label: string }[] }
 
 /** 行内富文本片段：带 `page` 的片段渲染成站内链接（href 由语言与页面标识解析） */
 export type SiteInlinePart = { text: string; page?: ContentPageKey }
+
+/** 表格单元格：纯文本，或一个指向站内某格式页的链接（文件头对照表的格式名与后缀） */
+export type SiteTableCell = string | { text: string; page: ContentPageKey }
 
 /** 问答条目：`link` 给出答句末尾指向的站内页面（FAQ JSON-LD 里以锚文本并进答句） */
 export interface SiteQaItem {
