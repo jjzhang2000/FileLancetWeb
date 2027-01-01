@@ -3,7 +3,12 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { SITE_CONTENT, type SiteBlock, type SiteLocale } from './src/content/site.ts'
+import { SITE_CONTENT, type ContentPageKey, type SiteBlock, type SiteInlinePart, type SiteLocale } from './src/content/site.ts'
+import {
+  FORMAT_CONTENT,
+  pageAbsoluteUrl,
+  type FormatPageId,
+} from './src/content/formats.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -31,36 +36,115 @@ function escapeHtml(text: string): string {
 /** noscript 里正文块的样式：禁用脚本时没有 CSS，一律行内声明 */
 const MUTED = 'color:#d4d4d8'
 
-function renderNoscriptBlocks(blocks: SiteBlock[]): string {
+/** 行内代码（十六进制字节、字段名）的行内样式 */
+const CODE_STYLE =
+  'font-family:ui-monospace,Consolas,monospace;background:#27272a;border-radius:3px;padding:0 3px'
+
+/**
+ * 正文行内渲染：`` `代码` `` 包成 `<code>`，其余按 HTML 转义。
+ * 与 React 侧 `SiteBlocks` 的 `withCode` 同一套规则（两处内容必须逐字一致）。
+ */
+function renderInline(text: string): string {
+  return text
+    .split(/(`[^`]+`)/g)
+    .map((part) =>
+      part.length > 2 && part.startsWith('`') && part.endsWith('`')
+        ? `<code style="${CODE_STYLE}">${escapeHtml(part.slice(1, -1))}</code>`
+        : escapeHtml(part)
+    )
+    .join('')
+}
+
+function renderNoscriptBlocks(blocks: SiteBlock[], locale: 'zh' | 'en'): string {
   return blocks
     .map((block) => {
       if (block.type === 'p') {
-        return `<p style="margin:0 0 10px">${escapeHtml(block.text)}</p>`
+        return `<p style="margin:0 0 10px">${renderInline(block.text)}</p>`
       }
       if (block.type === 'ul') {
         const items = block.items
-          .map((item) => `<li style="margin:0 0 4px">${escapeHtml(item)}</li>`)
+          .map((item) => `<li style="margin:0 0 4px">${renderInline(item)}</li>`)
           .join('')
         return `<ul style="margin:0 0 10px;padding-left:20px;${MUTED}">${items}</ul>`
       }
       if (block.type === 'qa') {
         const items = block.items
-          .map(
-            ({ q, a }) =>
+          .map(({ q, a, link }) => {
+            const trailing = link
+              ? ` <a href="${pageAbsoluteUrl(locale, link.page)}" style="color:#f08bb1">${escapeHtml(
+                  link.label
+                )}</a>`
+              : ''
+            return (
               `<dt style="margin:8px 0 2px;font-weight:600">${escapeHtml(q)}</dt>` +
-              `<dd style="margin:0 0 4px;${MUTED}">${escapeHtml(a)}</dd>`
-          )
+              `<dd style="margin:0 0 4px;${MUTED}">${escapeHtml(a)}${trailing}</dd>`
+            )
+          })
           .join('')
         return `<dl style="margin:0 0 10px">${items}</dl>`
+      }
+      if (block.type === 'table') {
+        // 字段表：表头一行，单元格之间用细边框分隔；窄屏可横向滚动
+        const head = block.columns
+          .map(
+            (column) =>
+              `<th style="border-bottom:1px solid #3f3f46;padding:4px 6px;text-align:left;font-weight:600;white-space:nowrap">${escapeHtml(
+                column
+              )}</th>`
+          )
+          .join('')
+        const body = block.rows
+          .map(
+            (row) =>
+              `<tr>${row
+                .map(
+                  (cell) =>
+                    `<td style="border-bottom:1px solid #33333a;padding:4px 6px;vertical-align:top;${MUTED}">${renderInline(
+                      cell
+                    )}</td>`
+                )
+                .join('')}</tr>`
+          )
+          .join('')
+        return (
+          `<div style="margin:0 0 12px;overflow-x:auto">` +
+          `<table style="width:100%;border-collapse:collapse;font-size:13px">` +
+          `<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+        )
+      }
+      if (block.type === 'links') {
+        const items = block.items
+          .map(
+            ({ page, label }) =>
+              `<li style="margin:0 0 4px">` +
+              `<a href="${pageAbsoluteUrl(locale, page)}" style="color:#f08bb1">${escapeHtml(
+                label
+              )}</a></li>`
+          )
+          .join('')
+        return `<ul style="margin:0 0 10px;padding-left:20px;${MUTED}">${items}</ul>`
       }
       return block.groups
         .map((group) => {
           const items = group.items
-            .map(
-              ({ name, detail }) =>
-                `<dt style="margin:6px 0 2px;font-weight:600">${escapeHtml(name)}</dt>` +
-                `<dd style="margin:0 0 2px;${MUTED}">${escapeHtml(detail)}</dd>`
-            )
+            .map(({ name, detail, page, linkLabel }) => {
+              // 有专属格式页的格式：格式名本身即链接；链接不落在名称上时追加到说明之后
+              const label =
+                page && !linkLabel
+                  ? `<a href="${pageAbsoluteUrl(locale, page)}" style="color:#f08bb1;` +
+                    `font-family:ui-monospace,Consolas,monospace">${escapeHtml(name)}</a>`
+                  : escapeHtml(name)
+              const trailing =
+                page && linkLabel
+                  ? ` <a href="${pageAbsoluteUrl(locale, page)}" style="color:#f08bb1">${escapeHtml(
+                      linkLabel
+                    )}</a>`
+                  : ''
+              return (
+                `<dt style="margin:6px 0 2px;font-weight:600">${label}</dt>` +
+                `<dd style="margin:0 0 2px;${MUTED}">${escapeHtml(detail)}${trailing}</dd>`
+              )
+            })
             .join('')
           return (
             `<h3 style="font-size:14px;margin:14px 0 4px">${escapeHtml(group.title)}</h3>` +
@@ -79,13 +163,22 @@ function renderNoscriptBlocks(blocks: SiteBlock[]): string {
  * 两个页面各写一份：工具页只留定位、格式概览与常见问题页入口；常见问题页承载完整正文。
  * 两页内容不互相镜像，避免重复正文被判定为堆砌。
  */
-/** 另一语言版本的同页链接：脚本不可用时页首的语言切换器不渲染，noscript 里必须仍可切换 */
-function otherLangLink(site: SiteLocale, page: 'tool' | 'faq') {
-  const other = site.lang === 'en' ? SITE_CONTENT.zh : SITE_CONTENT.en
+/** 站点语言 → `SITE_CONTENT` / `FORMAT_CONTENT` 的键（`zh` / `en`） */
+function localeKeyOf(site: SiteLocale): 'zh' | 'en' {
+  return site.lang === 'en' ? 'en' : 'zh'
+}
+
+/** 另一种语言 */
+function otherLocaleKey(site: SiteLocale): 'zh' | 'en' {
+  return localeKeyOf(site) === 'en' ? 'zh' : 'en'
+}
+
+function otherLangLink(site: SiteLocale, page: ContentPageKey) {
+  const other = otherLocaleKey(site)
   return {
-    href: page === 'faq' ? other.faq.url : other.url,
+    href: pageAbsoluteUrl(other, page),
     label: site.otherLangLabel,
-    hreflang: other.lang,
+    hreflang: SITE_CONTENT[other].lang,
   }
 }
 
@@ -111,16 +204,31 @@ function noscriptShell(
   )
 }
 
-/** 工具页 noscript：定位句 + 格式概览的一句话 + 常见问题页入口 + 语言切换 */
+/** 工具页 noscript：四段概览（同文案同链接）+ 语言切换 */
 function renderToolNoscript(site: SiteLocale): string {
+  const locale = localeKeyOf(site)
+  // 行内片段：带 page 的片段渲染成生产域绝对地址的链接（与 React 版 SiteSummary 同一套数据）
+  const renderParts = (parts: SiteInlinePart[]): string =>
+    parts
+      .map((part) =>
+        part.page
+          ? `<a href="${pageAbsoluteUrl(locale, part.page)}" style="color:#f08bb1">${escapeHtml(
+              part.text
+            )}</a>`
+          : escapeHtml(part.text)
+      )
+      .join('')
+  const overview = site.overview
+    .map(
+      (paragraph, index) =>
+        `<p style="margin:0 0 10px;${index === 0 ? '' : MUTED}">${renderParts(paragraph)}</p>`
+    )
+    .join('')
   return noscriptShell(
     site,
     `<h1 style="font-size:22px;margin:0 0 12px">` +
       `<a href="${site.url}" style="color:inherit;text-decoration:none">${escapeHtml(site.h1)}</a></h1>` +
-      `<p style="margin:0 0 10px">${escapeHtml(site.summary)}</p>` +
-      `<p style="margin:0 0 10px;${MUTED}">${escapeHtml(site.formatLine)}</p>` +
-      `<p style="margin:0 0 10px">` +
-      `<a href="${site.faq.url}" style="color:#f08bb1">${escapeHtml(site.faqLink)}</a></p>`,
+      overview,
     otherLangLink(site, 'tool')
   )
 }
@@ -132,7 +240,7 @@ function renderFaqNoscript(site: SiteLocale): string {
       (section) =>
         `<h2 style="font-size:16px;margin:22px 0 8px;padding-bottom:4px;border-bottom:1px solid #3f3f46">${escapeHtml(
           section.heading
-        )}</h2>` + renderNoscriptBlocks(section.blocks)
+        )}</h2>` + renderNoscriptBlocks(section.blocks, localeKeyOf(site))
     )
     .join('')
   return noscriptShell(
@@ -148,6 +256,34 @@ function renderFaqNoscript(site: SiteLocale): string {
   )
 }
 
+/**
+ * 格式介绍页 noscript：完整正文（导语 + 各节 h2 与字段表）+ 相关页面入口 + 语言切换。
+ * 内容与 React 版同源（`src/content/formats.ts`），禁用脚本时也能读到全部字段表。
+ */
+function renderFormatNoscript(site: SiteLocale, page: FormatPageId): string {
+  const locale = localeKeyOf(site)
+  const content = FORMAT_CONTENT[locale].pages[page]
+  const sections = content.sections
+    .map(
+      (section) =>
+        `<h2 style="font-size:16px;margin:22px 0 8px;padding-bottom:4px;border-bottom:1px solid #3f3f46">${escapeHtml(
+          section.heading
+        )}</h2>` + renderNoscriptBlocks(section.blocks, locale)
+    )
+    .join('')
+  return noscriptShell(
+    site,
+    // 标题即回本语言工具页的入口（脚本可用时由页首 logo 与 H1 链接承担同一职责）
+    `<h1 style="font-size:22px;margin:0 0 12px">` +
+      `<a href="${pageAbsoluteUrl(locale, 'tool')}" style="color:inherit;text-decoration:none">${escapeHtml(
+        content.heading
+      )}</a></h1>` +
+      `<p style="margin:0 0 10px">${escapeHtml(content.lead)}</p>` +
+      sections,
+    otherLangLink(site, page)
+  )
+}
+
 /** 工具页结构化数据：SoftwareApplication */
 function renderSoftwareJsonLd(site: SiteLocale): string {
   return JSON.stringify({
@@ -159,7 +295,8 @@ function renderSoftwareJsonLd(site: SiteLocale): string {
         applicationCategory: 'DeveloperApplication',
         operatingSystem: 'Any',
         url: site.url,
-        description: site.summary,
+        // 概览首段就是页面上那一段定位句（拼成纯文本，与可见文案一致）
+        description: site.overview[0].map((part) => part.text).join(''),
         inLanguage: site.lang,
         isAccessibleForFree: true,
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -181,25 +318,72 @@ function renderFaqJsonLd(site: SiteLocale): string {
         '@type': 'FAQPage',
         url: site.faq.url,
         inLanguage: site.lang,
-        mainEntity: questions.map(({ q, a }) => ({
+        mainEntity: questions.map(({ q, a, link }) => ({
           '@type': 'Question',
           name: q,
-          acceptedAnswer: { '@type': 'Answer', text: a },
+          // 答句里的锚文本并进 JSON-LD 的纯文本答案，与可见内容逐字一致
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: link ? `${a} ${link.label}` : a,
+          },
         })),
       },
     ],
   })
 }
 
-/** 入口文件是否属于常见问题页（`faq/index.html`、`en/faq/index.html`） */
-function isFaqEntry(filename: string): boolean {
-  return /(^|[\\/])faq[\\/]/.test(filename)
+/** 格式介绍页结构化数据：TechArticle，标题与导语与页面可见内容逐字一致 */
+function renderFormatJsonLd(site: SiteLocale, page: FormatPageId): string {
+  const content = FORMAT_CONTENT[localeKeyOf(site)].pages[page]
+  return JSON.stringify({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'TechArticle',
+        headline: content.heading,
+        description: content.lead,
+        url: pageAbsoluteUrl(localeKeyOf(site), page),
+        inLanguage: site.lang,
+        isPartOf: {
+          '@type': 'WebSite',
+          name: 'File Lancet',
+          url: pageAbsoluteUrl(localeKeyOf(site), 'tool'),
+        },
+      },
+    ],
+  })
 }
 
 /**
- * 按语言与页面注入 `<noscript>` 静态内容与 JSON-LD：四个 HTML 入口共用一份内容源
- * （`src/content/site.ts`），`lang` 属性决定语言，入口文件位置决定页面（工具页 / 常见问题页）。
- * dev 与 build 都生效。
+ * 入口文件属于哪一页：`formats/psd/`、`formats/cr2/`、`file-signature/`、`faq/`，
+ * 其余按工具页。中英两份入口在文件名上只差一层 `en/`，页面判定与语言判定互不影响。
+ */
+function entryPage(filename: string): ContentPageKey {
+  if (/[\\/]file-signature[\\/]/.test(filename)) return 'signature'
+  if (/[\\/]formats[\\/]psd[\\/]/.test(filename)) return 'psd'
+  if (/[\\/]formats[\\/]cr2[\\/]/.test(filename)) return 'cr2'
+  if (/[\\/]faq[\\/]/.test(filename)) return 'faq'
+  return 'tool'
+}
+
+/** 页面 → 结构化数据 */
+function renderJsonLd(site: SiteLocale, page: ContentPageKey): string {
+  if (page === 'faq') return renderFaqJsonLd(site)
+  if (page === 'tool') return renderSoftwareJsonLd(site)
+  return renderFormatJsonLd(site, page)
+}
+
+/** 页面 → noscript 正文 */
+function renderNoscript(site: SiteLocale, page: ContentPageKey): string {
+  if (page === 'faq') return renderFaqNoscript(site)
+  if (page === 'tool') return renderToolNoscript(site)
+  return renderFormatNoscript(site, page)
+}
+
+/**
+ * 按语言与页面注入 `<noscript>` 静态内容与 JSON-LD：七个 HTML 入口共用两份内容源
+ * （`src/content/site.ts` 与 `src/content/formats.ts`），`lang` 属性决定语言，
+ * 入口文件位置决定页面（工具页 / 常见问题页 / 三个格式介绍页）。dev 与 build 都生效。
  */
 function seoPlugin(): Plugin {
   return {
@@ -210,21 +394,19 @@ function seoPlugin(): Plugin {
         const site = /<html[^>]*\slang="en/.test(html)
           ? SITE_CONTENT.en
           : SITE_CONTENT.zh
-        const faq = isFaqEntry(ctx.filename)
+        const page = entryPage(ctx.filename)
         return {
           html,
           tags: [
             {
               tag: 'script',
               attrs: { type: 'application/ld+json' },
-              children: faq ? renderFaqJsonLd(site) : renderSoftwareJsonLd(site),
+              children: renderJsonLd(site, page),
               injectTo: 'head',
             },
             {
               tag: 'noscript',
-              children: faq
-                ? renderFaqNoscript(site)
-                : renderToolNoscript(site),
+              children: renderNoscript(site, page),
               injectTo: 'body-prepend',
             },
           ],
@@ -246,17 +428,23 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      // 中英各自独立 URL，且工具页与常见问题页各自一个产物：
-      // 中文 `/filelancet/`、`/filelancet/faq/`，英文 `/filelancet/en/`、
-      // `/filelancet/en/faq/`。四个入口共用同一份 main.tsx，页面由路径分派，
+      // 中英各自独立 URL，且每个页面各自一个产物：
+      // 中文 `/filelancet/`、`/filelancet/faq/`、`/filelancet/formats/psd/`、
+      // `/filelancet/formats/cr2/`、`/filelancet/file-signature/`，英文是它们在
+      // `/filelancet/en/` 下的同构路径。所有入口共用同一份 main.tsx，页面由路径分派，
       // head（title/description/canonical/hreflang/og）分别写在各自 HTML 里，
-      // 构建后产出 dist/index.html、dist/faq/index.html、dist/en/index.html
-      // 与 dist/en/faq/index.html。
+      // 构建后按入口文件的相对路径产出 dist/<同路径>/index.html。
       input: {
         main: path.resolve(__dirname, 'index.html'),
         faq: path.resolve(__dirname, 'faq/index.html'),
+        psd: path.resolve(__dirname, 'formats/psd/index.html'),
+        cr2: path.resolve(__dirname, 'formats/cr2/index.html'),
+        signature: path.resolve(__dirname, 'file-signature/index.html'),
         en: path.resolve(__dirname, 'en/index.html'),
         enFaq: path.resolve(__dirname, 'en/faq/index.html'),
+        enPsd: path.resolve(__dirname, 'en/formats/psd/index.html'),
+        enCr2: path.resolve(__dirname, 'en/formats/cr2/index.html'),
+        enSignature: path.resolve(__dirname, 'en/file-signature/index.html'),
       },
     },
   },

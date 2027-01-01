@@ -1616,3 +1616,197 @@ description、canonical 与 hreflang，抓取与分享不再依赖 JS 或查询�
 - 实测（e2e `measureHeader`，1440×1000）：两页页首高度 97px、三行底边 40 / 64 / 88px 完全一致，
   计数器占位 24px。
 
+
+## 七、SEO（第三批：格式介绍页 / 长尾内容页）
+
+第二批把工具页的长正文拆到了常见问题页，但「这工具能做什么」与「这个格式本身是什么结构」是两类搜索意图：
+前者对应品牌词与工具词，后者对应 PSD 文件结构、CR2 结构、文件头魔数这类长尾词。第三批先做三页看数据。
+
+### 7.1 页面与 URL
+
+| 页面 | 语言 | URL | 产物 | canonical |
+|---|---|---|---|---|
+| PSD / PSB 文件结构 | 中文 | `https://artozi.com/filelancet/formats/psd/` | `dist/formats/psd/index.html` | 自指 |
+| PSD / PSB 文件结构 | 英文 | `https://artozi.com/filelancet/en/formats/psd/` | `dist/en/formats/psd/index.html` | 自指 |
+| CR2 文件结构 | 中文 | `https://artozi.com/filelancet/formats/cr2/` | `dist/formats/cr2/index.html` | 自指 |
+| CR2 文件结构 | 英文 | `https://artozi.com/filelancet/en/formats/cr2/` | `dist/en/formats/cr2/index.html` | 自指 |
+| 文件头（魔数）对照表 | 中文 | `https://artozi.com/filelancet/file-signature/` | `dist/file-signature/index.html` | 自指 |
+| 文件头（魔数）对照表 | 英文 | `https://artozi.com/filelancet/en/file-signature/` | `dist/en/file-signature/index.html` | 自指 |
+
+- 沿用第二批的语言路径约定：中文在 `/filelancet/` 下，英文在 `/filelancet/en/` 下；
+  同一页的两份 HTML 互加 `hreflang=zh-CN / en / x-default`，`x-default` 指中文版本。
+- 三页的 title 各自不同（不是模板换名词）：`PSD / PSB 文件结构：文件头、图像资源与图层通道`、
+  `CR2 文件结构：TIFF 容器、私有 RAW IFD 与 CRW 的区别`、`文件头（魔数）对照表：常见格式的签名与偏移`；
+  英文侧对应 `PSD / PSB file structure: header, resources and layers`、
+  `CR2 file structure: TIFF container, private RAW IFD and CRW`、`File signature (magic number) reference`。
+- `description` 每页一句式摘要 + 该页实际覆盖的字段清单（长度 100–160 字符量级），不共用同一句。
+
+### 7.2 内容取材与事实边界
+
+内容只写解析器真正做得到的事，取材清单：
+
+| 页面 | 事实来源 |
+|---|---|
+| PSD / PSB | `adapters/psd.py`：26 字节文件头字段与顺序、三段长度前缀宽度（PSB 的图层与蒙版段 8 字节）、`8BIM` 资源块结构、已解析资源 ID（1005 / 1009 / 1016 / 1019·1049 / 1057 / 1015·1028·1036·1058）、图层记录布局、通道 ID 表、图像数据压缩方式与 RLE 行字节数表、扫描上限 500 资源 / 500 图层 / 200 附加块 |
+| CR2 | `adapters/cr2.py` + `tiff.py`：CR2 头 16 字节布局、IFD 与 12 字节条目、类型表、子 IFD 与条带/瓦片标签、内嵌 JPEG 标签、私有 IFD 改名与缩略图提示；`crw.py`：CIFF 头（26 字节、`HEAPCCDR` / `HEAPJPGM`）、堆与目录、标签位、记录上限 |
+| 文件头对照表 | `structure/registry.py` 的 `signatures`，以及 `file_service.py` 的内容检测（`filetype` + 8 KB 文本嗅探） |
+
+- 明确不写的：PSD 文字引擎 / 矢量蒙版 / 图层效果的语义、CR2 的 MakerNote 逐字段含义、RAW 像素解码、
+  CR3（ISO BMFF）、BigTIFF 解析。各页「本站解析的边界」一节把边界写出来，而不是留给读者猜。
+- 与常见问题页的分工：常见问题页讲「这工具能做什么」，格式页讲「这个格式本身是什么结构」；
+  三页没有整段复制常见问题页的文案，也没有互相套模板。
+
+### 7.3 正文结构与规模
+
+每页结构：导语（这是什么 / 为什么值得看内部结构）→ 字段表（签名或魔数、偏移、长度、取值含义）
+→ 相邻格式差异（PSD vs PSB、CR2 vs TIFF vs CRW、易混淆签名）→ 在工具里能看到什么（对应真实节点层级）
+→ 解析边界 → 相关页面入口。
+
+实测（线上 `<noscript>` 静态正文，去标签后计）：
+
+| 页面 | 中文字数（含十六进制等非中文） | 英文 |
+|---|---|---|
+| PSD / PSB | 3,292 字符（中文 1,582 字） | 7,454 字符 |
+| CR2 | 3,023 字符（中文 1,137 字） | 6,157 字符 |
+| 文件头对照表 | 2,726 字符（中文 1,101 字） | 5,635 字符 |
+
+- 文件头对照表是真正可用的表：13 行二进制格式（格式名 / 扩展名 / 十六进制 / 偏移 / 备注）
+  + 6 行无魔数格式的嗅探规则（BOM、NUL 分布、首字符）；深度以注册表签名与内容检测为边界。
+- 三页各含 2–3 张表：PSD 三张（头部字段、四段、资源块）、CR2 三张（头部、IFD 条目、三格式对照）、
+  对照表两张（签名主表、文本嗅探）。表格单元格里的十六进制与字段名用行内 `<code>` 呈现。
+
+### 7.4 实现
+
+- **数据源**：新增 `frontend/src/content/formats.ts`（纯数据模块，中英各三页），
+  导出 `FORMAT_CONTENT`、`pageAbsoluteUrl(locale, page)`；与 `site.ts` 一样被前端与
+  `vite.config.ts` 同时 import。
+- **块类型扩展**：`site.ts` 的 `SiteBlock` 增加两种块——`table`（表头 + 行）与 `links`
+  （相关页面，只写页面标识与锚文本，href 由语言解析）；新增 `ContentPageKey`
+  （`tool` / `faq` / `psd` / `cr2` / `signature`）供两处共用。
+- **共用正文渲染**：把原 `SiteArticle` 里的块渲染抽成 `components/SiteBlocks.tsx` 的 `Blocks`
+  （新增表格、相关页面与行内代码），`SiteArticle` 与新增的 `pages/FormatPage.tsx` 共用，
+  避免两套正文样式漂移。
+- **路由分派**：`lib/pages.ts` 的 `pageHref(locale, page)` + `resolveContentPage(pathname)`
+  取代原来的 `isFaqPath()`；`App.tsx` 据此分派 `MainPage` / `FaqPage` / `FormatPage`（后两者 `React.lazy`），
+  仍未引入前端路由库，十个入口共用同一份 `main.tsx`。
+- **语言判定**：`readPathLocale()` 增加 `formats` 与 `file-signature` 两个首段（都归中文），
+  路径仍是最高优先级；`LocaleSwitcher` 的 `page` 参数由 `"tool" | "faq"` 扩成 `ContentPageKey`，
+  格式页在两种语言的同一页之间互切，不会把读者弹回工具页。
+- **版式**：纯内容页，复用 `SiteHeader` / `SiteFooter` 与工具页的 `max-w-[800px]` 单列、深色卡片
+  （`rounded-2xl border bg-card shadow-panel`）、H1 32px / 页内 h2 18px / 分节 h3 16px / 正文 14px 层级；
+  不引入拖拽框、标签页等交互组件。
+
+### 7.5 静态注入与结构化数据
+
+- `vite.config.ts` 的 `seoPlugin()` 由「按 `isFaqEntry()` 判两页」改为 `entryPage(filename)`
+  判四类页面（工具页 / 常见问题页 / 三个格式页），再分派到各自的 noscript 与 JSON-LD 生成函数；
+  十份 HTML 里依旧不手写静态正文，noscript 与 React 正文出自同一个 `FORMAT_CONTENT`（不 cloaking）。
+- 格式页的 noscript 含导语、各节 h2、**完整字段表**（含 hex 单元格）、相关页面链接与语言切换；
+  `renderNoscriptBlocks()` 相应支持 `table` 与 `links`（链接用生产域绝对地址），
+  并新增行内代码渲染，与 React 侧 `withCode()` 同一套规则。
+- 结构化数据：格式页用 `TechArticle`（`headline` = 页内 h2、`description` = 导语、`url` = 自指、
+  `inLanguage`、`isPartOf` 指向本语言工具页），与可见内容逐字一致；工具页仍是 `SoftwareApplication`，
+  常见问题页仍是 `FAQPage`，三类不混放。
+
+### 7.6 nginx 与 sitemap
+
+- 六个目录入口各一条精确 `location`（`rewrite ^ /formats/psd/index.html` 等），
+  外加六条无尾斜杠的 301；没有走 `try_files`（对目录不走 index 的老坑）。
+- `/filelancet/formats/`、`/filelancet/en/formats/` 这类中间层路径不给页面（404），
+  避免产生只有导航意义的空目录页。
+- `sitemap.xml` 增加六条新 URL（共 11 条），`robots.txt` 不变。
+
+### 7.7 内链方向
+
+| 从哪里 | 到哪里 |
+|---|---|
+| 工具页定位段 | 三页格式页（`entryPrefix` + 三个锚文本） |
+| 常见问题页底部 | 三页格式页 |
+| 每个格式页「相关页面」 | 工具页 / 常见问题页 / 另两个格式页 |
+| 每个格式页页首语言切换 | 另一语言的同一页 |
+
+### 7.8 验收
+
+| 检查 | 预期 |
+|---|---|
+| 六个 URL | 200，`html lang` 与语言一致，canonical 自指，三条 hreflang |
+| 六个无尾斜杠路径 | 301 到带尾斜杠版本 |
+| `/filelancet/formats/cdr/`、`/filelancet/formats/psd/nope`、`/filelancet/en/formats/` | 404 |
+| 静态 HTML（`curl` 直取） | noscript 里有导语、分节标题、字段表与 hex 单元格 |
+| 执行 JS 后 | 页内 h2 与各节标题、字段表与 noscript 一致 |
+| 内链 | 格式页正文含工具页 / 常见问题页 / 另两页链接；工具页与常见问题页含三页入口 |
+
+### 7.9 内链改版与 FAQ 新增问答（2027-01-01 第二轮）
+
+**内链改版**：原先工具页定位段与常见问题页底部各有一行独立的「格式结构专题：A · B · C」入口，
+现在改为把格式页链接做进「支持的文件格式」列表本身。
+
+- `site.ts` 的 `groups` 块条目新增可选 `page`（格式名即链接）与 `linkLabel`
+  （链接不落在格式名上时，说明之后追加锚文本）；`SiteBlocks` 与 `seoPlugin` 的 noscript 渲染同步支持。
+- 列表里只有存在格式页的条目做链接：PSD / PSB → `/filelancet/formats/psd/`（英文 `/filelancet/en/formats/psd/`）、
+  CR2 → `/filelancet/formats/cr2/`；CRW 与 CR2 虽同属相机 RAW，但 CRW 没有格式页，保持纯文本，不造成死链。
+- 文件头对照表没有对应的「格式」，挂在「其它」组的「未列出的格式 / Anything not listed」条目上，
+  链接文字是对照表标题而不是这一行本身（不整句变链接）。
+- 工具页与常见问题页的独立专题行（含 noscript 中的同名文字）全部删除；`FORMAT_CONTENT` 的
+  `entryPrefix`、`FormatPageContent` 的 `entryLabel` 随之移除。
+- 副作用（明确取舍）：工具页没有「支持的文件格式」列表（第二批已把长正文迁到常见问题页），
+  因此工具页不再有直达格式页的链接，路径改为「工具页 → 常见问题页列表 → 格式页」；
+  格式页正文里的互链（工具页 / 常见问题页 / 另两页）保持不动。
+
+**FAQ 新增问答**：常见问题页（中英各一份）新增第一个问答「怎么判断文件格式？ /
+How to tell what format a file is」，问答条目由 6 组变 7 组。
+
+- 回答讲判断方法（与对照表页分工，不复制其正文）：先读文件头签名（魔数）判断内容，
+  再看扩展名；两者不一致时以内容为准并给出类型告警；JSON / XML / HTML 这类文本没有魔数，
+  改看 BOM、零字节分布与 UTF-8 可解码性。答句末尾链到文件头对照表页（按语言给 href）。
+- 数据模型：`SiteQaItem` 增加可选 `link: { page, label }`；React 的 `SiteBlocks` 渲染成锚点，
+  noscript 用生产域绝对地址，`FAQPage` 的 `acceptedAnswer.text` 把锚文本并进纯文本答案，
+  三者文字一致（不是给结构数据另写一份）。
+- 列表里「未列出的格式」指向对照表页的入口保留，两条路径都能进。
+
+验收（e2e `content-pages.mjs` 增补）：常见问题页 `#formats` 里 PSD / CR2 的链接各自恰好一个且文字正确、
+`dd` 里对照表链接一个、无 `crw` 死链、底部专题行不存在、`#faq` 问答数为 7、新问答存在且链到对照表、
+noscript 里同样有这些链接与问答、`FAQPage` 的 `mainEntity` 为 7 组且含新问答；工具页不再有格式页入口与专题行。
+
+### 7.10 工具页概览段改版（2027-01-01 第三轮）
+
+工具页（`/filelancet/`、`/filelancet/en/`）的定位段改为五段式，仍是几行、不承载长文（长文只在常见问题页）：
+
+1. 一句话定位（`summary`，未改）；
+2. 格式判断依据（新增 `detectLine`）：中文「怎么判断格式：以文件头（签名 / 魔数）为准，先看内容、再看扩展名，两者不符时以内容为准。」；
+3. 格式结构专题入口行（`topicsLabel` + 三条链接，放在支持列表**之前**）：锚文本直接取三个格式页的标题
+   （`FORMAT_CONTENT[locale].pages[x].heading`，顺序由 `TOPIC_PAGE_IDS` 给出），因此不会与页面标题漂移；
+4. 支持格式概览：`formatLine` 由字符串改为 `SiteInlinePart[]`，`PSD/PSB` 与 `CR2` 是行内链接，
+   `CR2/CRW` 这个写法里只链 CR2，CRW 保持纯文本（没有格式页，不造死链）；
+5. 常见问题页入口（未改）。
+
+- 每页格式页链接因此变成 5 处：专题行 3 处（psd / cr2 / signature）+ 支持列表 2 处（psd / cr2）。
+- noscript（`renderToolNoscript`）按同一份数据生成：说明句、专题行三条绝对地址链接、
+  支持列表里的行内链接 `<a href="https://artozi.com/…/formats/psd/">PSD/PSB</a>` 全部可点。
+- 体量（`<noscript>` 去标签）：中文 358 → 454 字符（126 → 183 字），英文 631 → 891 字符；
+  增量来自说明句与专题行，没有把常见问题页的长正文搬回来。
+- e2e 断言改为：概览里有专题入口行与文件头说明句；psd / cr2 链接各 2 处、signature 1 处；
+  支持列表里的 `PSD/PSB`、`CR2` 是行内链接；无 `crw` 死链；noscript 里同款说明、专题行、
+  三条绝对地址链接与两条行内链接都在。常见问题页仍无专题行（FAQ 列表内的链接方式不变）。
+
+### 7.11 工具页概览按指定文案替换（2027-01-01 第四轮）
+
+工具页概览整段换成用户给的文案，中文逐字照用，英文按同结构同语序对应；「格式结构专题」入口行随之删除。
+
+- 数据结构：`SiteLocale` 去掉 `detectLine` / `topicsLabel` / `formatLine` / `faqLink`，
+  改用 `overview: SiteInlinePart[][]`（一段一行，带 `page` 的片段即站内链接）；
+  `summary` 只留给常见问题页引言与 `SoftwareApplication.description`。
+- 四段（中文原样）：定位句 → 「怎么判断格式：以文件头（签名 / 魔数）为准，先看内容、再看扩展名，
+  两者不符时以内容为准。详见**文件头（魔数）对照表**。」→ 「支持 **PSD/PSB**、JPEG、TIFF、**CR2**/CRW…
+  」→ 「**更多常见问题与使用说明。**」
+- 链接只落在指定片段：第二段「文件头（魔数）对照表」→ 对照表页；第三段 `PSD/PSB`、`CR2` → 各自格式页
+  （`CR2/CRW` 只链 CR2，CRW 纯文本）；第四段整句 → 常见问题页。每页 4 处链接，无死链。
+- `renderToolNoscript` 改为按 `overview` 渲染四段（`page` 片段用生产域绝对地址），
+  与 React 版 `SiteSummary` 同数据同文案；首段保留正文色，其余段用次级色。
+- `SoftwareApplication.description` 改用概览首段的纯文本，与可见首段一致。
+- 体量（`<noscript>` 去标签）：中文 454 → 408 字符（183 → 169 字），英文 891 → 857 字符；
+  比上一轮略降，因为删掉了专题行与旧的 `summary`/`formatLine` 重复句。
+- e2e 同步：`content-pages.mjs` 断言四段文案（用整页可见文本与去标签 noscript 文本比对，
+  避免链接切句造成的假阴性）、4 条链接的 href 与数量、第四段整句为 FAQ 链接、
+  专题行不存在、noscript 同款四段与链接、无 `crw` 死链；`i18n-smoke.mjs` 的 FAQ 入口名称改为
+  「More FAQ and usage notes.」。常见问题页列表内的格式页链接保持不变。

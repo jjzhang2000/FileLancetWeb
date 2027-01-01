@@ -15,6 +15,7 @@
     "e2e:pdf-preview": "node e2e/pdf-preview.mjs",
     "e2e:image-preview": "node e2e/image-preview.mjs",
     "e2e:i18n": "node e2e/i18n-smoke.mjs",
+    "e2e:content": "node e2e/content-pages.mjs",
     "e2e:install": "node e2e/smoke.mjs --install-browsers --skip-run"
   },
   "dependencies": {

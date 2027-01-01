@@ -184,7 +184,7 @@ try {
   )
 
   // ---------------- 工具页只留定位段：正文与 FAQ 在独立常见问题页 ----------------
-  const faqLink = page.getByRole('link', { name: 'Read the FAQ and full guide' })
+  const faqLink = page.getByRole('link', { name: 'More FAQ and usage notes.' })
   await faqLink.first().waitFor({ timeout: 10000 })
   check((await faqLink.count()) === 1, '工具页有常见问题页入口链接')
   check(

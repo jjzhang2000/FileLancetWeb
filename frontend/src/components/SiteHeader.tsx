@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
+import type { ContentPageKey } from "@/content/site";
 import { useLocale } from "@/i18n";
 import { toolHref } from "@/lib/pages";
 import { FILE_ANALYZED_EVENT, getSiteStats } from "@/services/api";
@@ -18,7 +19,7 @@ const GITHUB_REPO_URL = "https://github.com/jjzhang2000/FileLancetWeb";
  * - `page` 决定语言切换的去向：`tool` 切到对应语言的工具页，`faq` 切到对应语言的常见问题页。
  * - 计数器未就绪（接口失败或未返回）时仍占位 `h-6`，页首高度不抖动。
  */
-export function SiteHeader({ page = "tool" }: { page?: "tool" | "faq" }) {
+export function SiteHeader({ page = "tool" }: { page?: ContentPageKey }) {
   const { locale, t, formatNumber } = useLocale();
   // 累计分析计数：新文件分析完成后由 FILE_ANALYZED_EVENT 触发刷新
   const [analyzedFiles, setAnalyzedFiles] = useState<number | null>(null);

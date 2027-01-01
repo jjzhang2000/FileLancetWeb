@@ -15,17 +15,47 @@
  * 因为 `vite.config.ts` 会在 Node 侧直接 import 它来生成静态 HTML。
  */
 
-/** 正文块：段落 / 列表 / 分类格式说明 / 问答 */
+/**
+ * 站点页面标识：正文块里的内部链接按它指认目标页，实际 href 由语言与页面标识解析，
+ * 文案里不写死路径（中英两套文案共用同一份页面标识）。
+ */
+export type ContentPageKey = "tool" | "faq" | "psd" | "cr2" | "signature"
+
+/** 正文块：段落 / 列表 / 分类格式说明 / 问答 / 字段表 / 相关页面 */
 export type SiteBlock =
   | { type: "p"; text: string }
   | { type: "ul"; items: string[] }
   | { type: "groups"; groups: SiteFormatGroup[] }
-  | { type: "qa"; items: { q: string; a: string }[] }
+  | { type: "qa"; items: SiteQaItem[] }
+  /** 字段表：`columns` 是表头，`rows` 的每一行长度与表头一致 */
+  | { type: "table"; columns: string[]; rows: string[][] }
+  /** 相关页面入口：链接文字走文案，href 由页面标识解析 */
+  | { type: "links"; items: { page: ContentPageKey; label: string }[] }
+
+/** 行内富文本片段：带 `page` 的片段渲染成站内链接（href 由语言与页面标识解析） */
+export type SiteInlinePart = { text: string; page?: ContentPageKey }
+
+/** 问答条目：`link` 给出答句末尾指向的站内页面（FAQ JSON-LD 里以锚文本并进答句） */
+export interface SiteQaItem {
+  q: string
+  a: string
+  link?: { page: ContentPageKey; label: string }
+}
 
 /** 一类格式（图片 / 矢量图 / 压缩包……）及其逐条说明 */
 export interface SiteFormatGroup {
   title: string
-  items: { name: string; detail: string }[]
+  items: {
+    name: string
+    detail: string
+    /** 有专属格式介绍页时给出页面标识：此时格式名本身即链接 */
+    page?: ContentPageKey
+    /**
+     * 链接不落在格式名上时用它：格式名保持纯文本，说明之后追加这条锚文本。
+     * 「未列出的格式」没有对应格式页，只能挂「文件头（魔数）对照表」。
+     */
+    linkLabel?: string
+  }[]
 }
 
 export interface SiteSection {
@@ -51,12 +81,10 @@ export interface SiteLocale {
   url: string
   /** 工具页 noscript 的 H1（站名 + 定位，与页首 h1 同义） */
   h1: string
-  /** 定位句：JSON-LD description、工具页定位段与 noscript 首段 */
+  /** 定位句：JSON-LD description 与常见问题页开头引言 */
   summary: string
-  /** 支持格式的一句话概览：工具页定位段与 noscript 用 */
-  formatLine: string
-  /** 工具页指向常见问题页的锚文本 */
-  faqLink: string
+  /** 工具页概览：四段，一段一行；带 `page` 的片段是站内链接（href 由语言与页面标识解析） */
+  overview: SiteInlinePart[][]
   /** 另一语言版本的锚文本（无脚本时 noscript 里的语言切换就是它） */
   otherLangLabel: string
   /** 常见问题页 */
@@ -74,9 +102,31 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
     h1: "File Lancet · 文件结构解析与预览",
     summary:
       "File Lancet 是免费在线的文件结构解析与预览工具：把文件按字节拆成可展开的结构树，查看每个字段的偏移、长度与取值，并直接预览图片、PDF、电子书与文本内容。",
-    formatLine:
-      "支持 PSD/PSB、JPEG、TIFF、CR2/CRW、PNG、GIF、BMP、PDF、EPUB、ZIP、AI、CDR 与 JSON/XML/HTML/CSS/MD/TXT；未列出的格式按二进制处理，仍可查看 Hex 与哈希。",
-    faqLink: "查看常见问题与使用说明",
+    // 工具页概览：四段文案按用户给定逐字照用，链接只落在指定片段上
+    overview: [
+      [
+        {
+          text: "File Lancet 是免费在线的文件结构解析与预览工具，能把文件拆成可展开的结构树，查看每个字段的偏移、长度与取值，并直接预览图片、PDF、电子书与文本内容。",
+        },
+      ],
+      [
+        {
+          text: "怎么判断格式：以文件头（签名 / 魔数）为准，先看内容、再看扩展名，两者不符时以内容为准。详见",
+        },
+        { text: "文件头（魔数）对照表", page: "signature" },
+        { text: "。" },
+      ],
+      [
+        { text: "支持 " },
+        { text: "PSD/PSB", page: "psd" },
+        { text: "、JPEG、TIFF、" },
+        { text: "CR2", page: "cr2" },
+        {
+          text: "/CRW、PNG、GIF、BMP、PDF、EPUB、ZIP、AI、CDR 与 JSON/XML/HTML/CSS/MD/TXT；未列出的格式按二进制处理，仍可查看 Hex 与哈希。",
+        },
+      ],
+      [{ text: "更多常见问题与使用说明。", page: "faq" }],
+    ],
     otherLangLabel: "English version",
     faq: {
       url: "https://artozi.com/filelancet/faq/",
@@ -149,11 +199,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                   },
                   {
                     name: "PSD / PSB",
+                    page: "psd",
                     detail:
                       "File Header、Color Mode Data、Image Resources（每个资源 ID 带说明）、Layer and Mask Information（图层、通道、混合模式、边界）、Image Data。",
                   },
                   {
                     name: "CR2",
+                    page: "cr2",
                     detail:
                       "CR2 文件头加上 TIFF 结构与 RAW IFD，RAW 数据的偏移可以直接定位。",
                   },
@@ -240,6 +292,8 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "未列出的格式",
+                    page: "signature",
+                    linkLabel: "文件头（魔数）对照表",
                     detail:
                       "按二进制处理：Hex 视图与 MD5 / SHA256，不构建结构树。",
                   },
@@ -315,6 +369,11 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
             type: "qa",
             items: [
               {
+                q: "怎么判断文件格式？",
+                a: "顺序是「先内容、后扩展名」：先读文件开头的签名（魔数）判断内容类型，再看扩展名；两者不一致时以内容为准，并在属性区给出类型告警。JSON、XML、HTML 这类文本没有魔数，改看 BOM、零字节分布与能否按 UTF-8 解码。每种格式的具体签名、偏移与备注在",
+                link: { page: "signature", label: "文件头（魔数）对照表" },
+              },
+              {
                 q: "上传的文件会被保存吗？",
                 a: "不会。文件只写进服务器临时目录，仅在当前会话内可访问，不做持久化，也不会发送给任何第三方。",
               },
@@ -365,9 +424,31 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
     h1: "File Lancet · File Structure Analysis & Preview",
     summary:
       "File Lancet is a free online file structure workbench: expand a file into a browsable byte-level structure tree with offsets, sizes and values, then preview images, PDFs, ebooks and text in the same page.",
-    formatLine:
-      "Covers PSD/PSB, JPEG, TIFF, CR2/CRW, PNG, GIF, BMP, PDF, EPUB, ZIP, AI, CDR and JSON/XML/HTML/CSS/MD/TXT; anything not listed is treated as binary and still gets the hex view and hashes.",
-    faqLink: "Read the FAQ and full guide",
+    // 工具页概览：与中文四段同结构、同语序（说明 → 判断依据 + 对照表链接 → 支持格式 → 常见问题）
+    overview: [
+      [
+        {
+          text: "File Lancet is a free online file structure analysis and preview tool that expands a file into a structure tree you can drill into, showing the offset, length and value of every field, and previews images, PDFs, ebooks and text in place.",
+        },
+      ],
+      [
+        {
+          text: "How the format is decided: the file header (signature / magic number) comes first, content before extension, and content wins whenever the two disagree. See the",
+        },
+        { text: "file signature (magic number) reference", page: "signature" },
+        { text: "." },
+      ],
+      [
+        { text: "Supports " },
+        { text: "PSD/PSB", page: "psd" },
+        { text: ", JPEG, TIFF, " },
+        { text: "CR2", page: "cr2" },
+        {
+          text: "/CRW, PNG, GIF, BMP, PDF, EPUB, ZIP, AI, CDR and JSON/XML/HTML/CSS/MD/TXT; anything not listed is treated as binary and still gets the hex view and hashes.",
+        },
+      ],
+      [{ text: "More FAQ and usage notes.", page: "faq" }],
+    ],
     otherLangLabel: "中文版本",
     faq: {
       url: "https://artozi.com/filelancet/en/faq/",
@@ -440,11 +521,13 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                   },
                   {
                     name: "PSD / PSB",
+                    page: "psd",
                     detail:
                       "File header, colour mode data, image resources (each resource ID carries a description), layer and mask information (layers, channels, blend mode, bounds) and image data.",
                   },
                   {
                     name: "CR2",
+                    page: "cr2",
                     detail:
                       "The CR2 header plus the TIFF structure and RAW IFDs, so RAW data offsets can be located directly.",
                   },
@@ -534,6 +617,8 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                 items: [
                   {
                     name: "Anything not listed",
+                    page: "signature",
+                    linkLabel: "File signature (magic number) reference",
                     detail:
                       "Treated as binary: hex view plus MD5 / SHA256, without a structure tree.",
                   },
@@ -608,6 +693,11 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
           {
             type: "qa",
             items: [
+              {
+                q: "How to tell what format a file is",
+                a: "Content first, extension second: read the signature (magic number) at the start of the file to decide the content type, then compare it with the extension. When the two disagree, the content wins and the properties panel raises a type warning. Text formats such as JSON, XML and HTML have no magic number, so a BOM, the NUL-byte distribution and whether the bytes decode as UTF-8 are used instead. Per-format signatures, offsets and notes are in",
+                link: { page: "signature", label: "the file signature reference" },
+              },
               {
                 q: "Are uploaded files stored?",
                 a: "No. Files are written to the server's temporary directory and are reachable only within the current session; nothing is persisted and nothing is sent to a third party.",

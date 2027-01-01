@@ -41,8 +41,8 @@ export function readQueryLocale(search: string): Locale | null {
 }
 
 /**
- * 路径语言：`/filelancet/` 与 `/filelancet/faq/` 为中文，`/filelancet/en/`
- * 与 `/filelancet/en/faq/` 为英文。路径是最高优先级——否则「曾手选英文」的
+ * 路径语言：`/filelancet/`、`/filelancet/faq/` 与格式介绍页（`formats/*`、`file-signature/`）为中文，
+ * `en/` 下的同构路径为英文。路径是最高优先级——否则「曾手选英文」的
  * 存储值会把中文 URL 顶掉。
  */
 export function readPathLocale(
@@ -55,6 +55,8 @@ export function readPathLocale(
   // 根路径（/filelancet/）、带尾斜杠的中文路径与中文常见问题页都归中文；其余未知路径不表态
   if (!first) return "zh"
   if (first === "faq") return "zh"
+  // 格式介绍页：/filelancet/formats/* 与 /filelancet/file-signature/ 都是中文
+  if (first === "formats" || first === "file-signature") return "zh"
   if (first === "en") return "en"
   return null
 }
