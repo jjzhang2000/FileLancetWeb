@@ -63,7 +63,7 @@ CR2_REFERENCES = (
     ),
     StructureReference(
         label="TIFF 6.0", label_en="TIFF 6.0",
-        url="https://www.adobe.io/open/standards/TIFF.html",
+        url="https://download.osgeo.org/libtiff/doc/TIFF6.pdf",
     ),
 )
 

@@ -700,7 +700,7 @@ def get_raw(file_id: str):
 
 @router.get("/file/{file_id}/image-preview")
 def get_image_preview(file_id: str, request: Request):
-    """图片预览：浏览器不能直接解码的 RAW（CR2 / CRW）取内嵌 JPEG。
+    """图片预览：浏览器不能直接解码的 RAW（CR2 / CRW / DNG / ARW / NEF / RAF）取内嵌 JPEG。
 
     普通图片仍按原始字节下发（与 ``/raw`` 一致，但不带下载文件名）；RAW 容器
     直接下发会让 ``<img>`` 断链，因此由注册表的 ``image_preview_provider`` 按

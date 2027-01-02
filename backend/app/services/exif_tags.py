@@ -133,11 +133,12 @@ _M = i18n.Catalog({
 
 # 标准化含义映射：tag_id → {raw_value: meaning}
 TAG_MEANINGS: dict[int, dict] = {
-    # PhotometricInterpretation
+    # PhotometricInterpretation（ExifTool 列表：32845 是 Pixar LogLuv，34892 才是 LinearRaw）
     0x0106: {
         0: "WhiteIsZero", 1: "BlackIsZero", 2: "RGB", 3: "Palette",
         4: "Transparency Mask", 5: "CMYK", 6: "YCbCr", 8: "CIELab",
-        9: "ICCLab", 10: "ITULab", 32803: "CFA", 32845: "LinearRaw",
+        9: "ICCLab", 10: "ITULab", 32803: "CFA", 32845: "PixarLogLuv",
+        34892: "LinearRaw",
     },
     # ResolutionUnit
     0x0128: {1: _M("无单位"), 2: _M("英寸"), 3: _M("厘米")},

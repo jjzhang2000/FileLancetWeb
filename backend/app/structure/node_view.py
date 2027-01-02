@@ -32,7 +32,7 @@ from app.config import HEX_PAGE_SIZE, TEMP_DIR
 from app import i18n
 from app.services import bytes_view
 from app.structure import registry
-from app.structure.adapters import cdr, epub, lazy_common, zip_tree
+from app.structure.adapters import cdr, epub, lazy_common, rar, seven_zip, zip_tree
 from app.structure.adapters.lazy_common import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -119,6 +119,12 @@ _DEFAULT_PREVIEW_MIMES = {
     "text": "text/plain",
 }
 
+# 容器自带的解压器：ZIP/EPUB 走 inflate，RAR / 7z 交给各自适配器
+_ARCHIVE_DECODERS = {
+    "rar": rar.extract_bytes,
+    "7z": seven_zip.extract_bytes,
+}
+
 # XML 兜底：扩展名不在注册表里（如 .ncx）时按内容首字符判断
 _XML_HEAD_BYTES = 512
 
@@ -177,6 +183,10 @@ def _head_bytes(data, node, meta) -> tuple[bytes, str]:
     if _cmpr(meta) is not None:
         return b"", ""
 
+    archive = _archive(meta)
+    if archive is not None:
+        return _archive_bytes(data, archive, SNIFF_OUTPUT_BYTES)
+
     inflate = meta.get("inflate")
     if isinstance(inflate, dict):
         if meta.get("encrypted"):
@@ -228,6 +238,27 @@ def _cmpr(meta: dict) -> dict | None:
     return cmpr if isinstance(cmpr, dict) else None
 
 
+def _archive(meta: dict) -> dict | None:
+    """RAR / 7z 条目的压缩数据元信息（由对应适配器写入 ``tree_data``）。"""
+    archive = meta.get("archive")
+    return archive if isinstance(archive, dict) else None
+
+
+def _archive_bytes(data, archive: dict, limit: int) -> tuple[bytes, str]:
+    """按适配器声明的方式取条目数据：上限由调用方给出，解压器内部再夹一次。"""
+    decoder = _ARCHIVE_DECODERS.get(str(archive.get("format") or ""))
+    if decoder is None:
+        return b"", _M("{} 不支持解压", str(archive.get("format") or "未知格式"))
+    if archive.get("encrypted"):
+        return b"", _M("条目已加密，无法解压")
+    return decoder(data, archive, limit)
+
+
+def _is_compressed_entry(meta: dict) -> bool:
+    """节点数据是否需要解压才能读（ZIP/EPUB 的 inflate 或 RAR / 7z 条目）。"""
+    return isinstance(meta.get("inflate"), dict) or _archive(meta) is not None
+
+
 def _pdf_payload(
     data, stream: dict, limit: int, input_limit: int | None = None
 ) -> tuple[bytes, str]:
@@ -254,6 +285,11 @@ def _pdf_payload(
 
 def _payload(data, node, meta, limit: int) -> tuple[bytes, str, int | None]:
     """节点数据：压缩条目 / PDF 流 / 普通字节节点统一口径。"""
+    archive = _archive(meta)
+    if archive is not None:
+        raw, error = _archive_bytes(data, archive, limit)
+        declared = archive.get("declared")
+        return raw, error, declared if isinstance(declared, int) else None
     inflate = meta.get("inflate")
     if isinstance(inflate, dict):
         if meta.get("encrypted"):
@@ -340,7 +376,7 @@ def _structure_capability(name: str, meta: dict, head: bytes) -> dict | None:
             "label_en": spec.label_en,
             "page_size": DEFAULT_PAGE_SIZE,
         }
-    if not isinstance(meta.get("inflate"), dict) or meta.get("encrypted"):
+    if not _is_compressed_entry(meta) or meta.get("encrypted"):
         return None
     spec = _structure_spec(name, head)
     if spec is None:
@@ -579,7 +615,7 @@ def node_structure(
     inflate = meta.get("inflate")
     stream = _pdf_stream(meta)
     cmpr = _cmpr(meta)
-    if not isinstance(inflate, dict) and stream is None and cmpr is None:
+    if not _is_compressed_entry(meta) and stream is None and cmpr is None:
         raise NodeViewError(_M("该节点不是压缩条目数据，无法生成解压结构"))
     if meta.get("encrypted"):
         raise NodeViewError(_M("条目已加密，无法解压"))

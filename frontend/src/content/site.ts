@@ -26,6 +26,10 @@ export type ContentPageKey =
   | "cr2"
   | "crw"
   | "tiff"
+  | "dng"
+  | "arw"
+  | "nef"
+  | "raf"
   | "jpeg"
   | "png"
   | "gif"
@@ -34,6 +38,8 @@ export type ContentPageKey =
   | "ai"
   | "cdr"
   | "zip"
+  | "rar"
+  | "7z"
   | "epub"
   | "text"
   | "signature"
@@ -157,6 +163,15 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
         { text: "/" },
         { text: "CRW", page: "crw" },
         { text: "、" },
+        { text: "DNG", page: "dng" },
+        { text: "/" },
+        { text: "ARW", page: "arw" },
+        { text: "/" },
+        { text: "NEF", page: "nef" },
+        { text: "/" },
+        { text: "RAF", page: "raf" },
+        { text: "（RAW）" },
+        { text: "、" },
         { text: "PNG", page: "png" },
         { text: "、" },
         { text: "GIF", page: "gif" },
@@ -168,6 +183,10 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
         { text: "EPUB", page: "epub" },
         { text: "、" },
         { text: "ZIP", page: "zip" },
+        { text: "、" },
+        { text: "RAR", page: "rar" },
+        { text: "、" },
+        { text: "7z", page: "7z" },
         { text: "、" },
         { text: "AI", page: "ai" },
         { text: "、" },
@@ -272,6 +291,30 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                     page: "crw",
                     detail: "CIFF 容器与目录项，按层级展开到具体数据块。",
                   },
+                  {
+                    name: "DNG",
+                    page: "dng",
+                    detail:
+                      "TIFF 容器加 DNG 标签：文件头给出 DNG 版本与唯一机型，SubIFD 展开出 RAW 传感器数据与内嵌 JPEG 预览。",
+                  },
+                  {
+                    name: "ARW",
+                    page: "arw",
+                    detail:
+                      "索尼的 TIFF 容器：相机厂商固定为 SONY，RAW 数据在 SubIFD 里，SR2 私有数据与 MakerNote 只给字节区间。",
+                  },
+                  {
+                    name: "NEF",
+                    page: "nef",
+                    detail:
+                      "尼康的 TIFF 容器：相机厂商为 NIKON CORPORATION，MakerNote 里是拍摄参数与镜头数据，只按字节区间列出。",
+                  },
+                  {
+                    name: "RAF",
+                    page: "raf",
+                    detail:
+                      "富士私有容器：大端定长头给出内嵌 JPEG、CFA 参数表与 CFA 数据三段区间，头部偏移会就地校验目标字节。",
+                  },
                 ],
               },
               {
@@ -298,6 +341,18 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                     page: "zip",
                     detail:
                       "本地文件头、中央目录与条目；条目按需解压，解压出的图片、文本与 HTML 还能接着预览和解析。",
+                  },
+                  {
+                    name: "RAR",
+                    page: "rar",
+                    detail:
+                      "RAR 1.5–4.x 与 RAR 5.0 两套头部链逐块展开；存储条目可直接预览，压缩条目只给结构与说明。",
+                  },
+                  {
+                    name: "7z",
+                    page: "7z",
+                    detail:
+                      "签名头、打包流、文件夹与编码器链、文件条目表；被压缩的头部会先解压再列出条目。",
                   },
                 ],
               },
@@ -519,6 +574,15 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
         { text: "/" },
         { text: "CRW", page: "crw" },
         { text: ", " },
+        { text: "DNG", page: "dng" },
+        { text: "/" },
+        { text: "ARW", page: "arw" },
+        { text: "/" },
+        { text: "NEF", page: "nef" },
+        { text: "/" },
+        { text: "RAF", page: "raf" },
+        { text: " (RAW)" },
+        { text: ", " },
         { text: "PNG", page: "png" },
         { text: ", " },
         { text: "GIF", page: "gif" },
@@ -530,6 +594,10 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
         { text: "EPUB", page: "epub" },
         { text: ", " },
         { text: "ZIP", page: "zip" },
+        { text: ", " },
+        { text: "RAR", page: "rar" },
+        { text: ", " },
+        { text: "7z", page: "7z" },
         { text: ", " },
         { text: "AI", page: "ai" },
         { text: ", " },
@@ -635,6 +703,30 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                     detail:
                       "The CIFF container and its directory entries, expanded down to individual data blocks.",
                   },
+                  {
+                    name: "DNG",
+                    page: "dng",
+                    detail:
+                      "TIFF container plus DNG tags: the header reports the DNG version and unique camera model, and SubIFDs expand into the RAW sensor data and the embedded JPEG preview.",
+                  },
+                  {
+                    name: "ARW",
+                    page: "arw",
+                    detail:
+                      "Sony's TIFF container: the camera make is SONY, the RAW data lives in a SubIFD, and the SR2 private data and MakerNote are reported as byte ranges only.",
+                  },
+                  {
+                    name: "NEF",
+                    page: "nef",
+                    detail:
+                      "Nikon's TIFF container: the camera make is NIKON CORPORATION, and the MakerNote carrying shooting parameters and lens data is listed as a byte range.",
+                  },
+                  {
+                    name: "RAF",
+                    page: "raf",
+                    detail:
+                      "Fujifilm's private container: a big-endian fixed-length header gives the embedded JPEG, CFA header and CFA data ranges, with header offsets checked against the bytes they point at.",
+                  },
                 ],
               },
               {
@@ -662,6 +754,18 @@ export const SITE_CONTENT: Record<"zh" | "en", SiteLocale> = {
                     page: "zip",
                     detail:
                       "Local file headers, the central directory and its entries; entries are decompressed on demand, and the resulting images, text or HTML can be previewed and parsed in turn.",
+                  },
+                  {
+                    name: "RAR",
+                    page: "rar",
+                    detail:
+                      "Both the RAR 1.5–4.x and the RAR 5.0 header chains are walked block by block; stored entries can be previewed while compressed ones report readable notes.",
+                  },
+                  {
+                    name: "7z",
+                    page: "7z",
+                    detail:
+                      "Signature and start headers, packed streams, folders and coder chains, the file table; a compressed header is decoded before the entries are listed.",
                   },
                 ],
               },

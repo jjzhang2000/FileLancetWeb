@@ -12,19 +12,25 @@ from typing import Callable
 from app.services.file_service import mime_family
 from app.structure.adapters import (
     ai,
+    arw,
     bmp,
     cdr,
     cr2,
     crw,
     css_tree,
+    dng,
     epub,
     gif,
     jpeg,
     json_tree,
     markup_tree,
+    nef,
     pdf,
     png,
     psd,
+    raf,
+    rar,
+    seven_zip,
     tiff,
     zip_tree,
 )
@@ -143,6 +149,80 @@ CRW_FORMAT = FormatSpec(
     references=crw.CRW_REFERENCES,
 )
 
+# TIFF 派生的厂商 RAW：DNG / ARW / NEF 与 TIFF 共用同一个文件头签名，因此都不登记
+# detected_mimes，避免把普通 TIFF 抢成 RAW；只有扩展名匹配且内容检测为 TIFF 族时
+# 才优先走各自适配器（见 match()），.tif / .tiff 仍按 TIFF 解析。
+DNG_FORMAT = FormatSpec(
+    id="dng",
+    label="DNG 图片",
+    label_en="DNG image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"dng"}),
+    mimes=frozenset({"image/dng", "image/x-dng", "image/x-adobe-dng"}),
+    signatures=(b"II*\x00", b"MM\x00*"),
+    image_preview=True,
+    paged_builder=dng.build_result,
+    image_preview_provider=dng.preview_jpeg,
+    references=dng.DNG_REFERENCES,
+)
+
+ARW_FORMAT = FormatSpec(
+    id="arw",
+    label="ARW 图片",
+    label_en="ARW image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"arw"}),
+    mimes=frozenset({"image/arw", "image/x-sony-arw"}),
+    signatures=(b"II*\x00", b"MM\x00*"),
+    image_preview=True,
+    paged_builder=arw.build_result,
+    image_preview_provider=arw.preview_jpeg,
+    references=arw.ARW_REFERENCES,
+)
+
+NEF_FORMAT = FormatSpec(
+    id="nef",
+    label="NEF 图片",
+    label_en="NEF image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"nef"}),
+    mimes=frozenset({"image/nef", "image/x-nikon-nef"}),
+    signatures=(b"II*\x00", b"MM\x00*"),
+    image_preview=True,
+    paged_builder=nef.build_result,
+    image_preview_provider=nef.preview_jpeg,
+    references=nef.NEF_REFERENCES,
+)
+
+# RAF 是富士的私有容器：定长头 + 内嵌 TIFF 元数据 + 内嵌 JPEG 预览，
+# 签名与 TIFF / CIFF 都不重合，按扩展名或内容签名都能命中。
+RAF_FORMAT = FormatSpec(
+    id="raf",
+    label="RAF 图片",
+    label_en="RAF image",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"raf"}),
+    mimes=frozenset({"image/raf", "image/x-fuji-raf"}),
+    signatures=(raf.SIGNATURE,),
+    image_preview=True,
+    paged_builder=raf.build_result,
+    image_preview_provider=raf.preview_jpeg,
+    references=raf.RAF_REFERENCES,
+)
+
+# 扩展名 → TIFF 派生 RAW 的注册项（match() 里的内容优先分流用）
+TIFF_RAW_FORMATS: dict[str, FormatSpec] = {
+    "dng": DNG_FORMAT,
+    "arw": ARW_FORMAT,
+    "nef": NEF_FORMAT,
+}
+
+# 内容检测给这些 MIME 时才把 .dng / .arw / .nef 交给各自的适配器
+TIFF_RAW_MIMES = frozenset(
+    {"image/tiff", "image/x-tiff"}
+    | {mime for spec in TIFF_RAW_FORMATS.values() for mime in spec.mimes}
+)
+
 PNG_FORMAT = FormatSpec(
     id="png",
     label="PNG 图片",
@@ -229,6 +309,42 @@ ZIP_FORMAT = FormatSpec(
     signatures=zip_tree.SIGNATURES,
     paged_builder=zip_tree.build_result,
     references=zip_tree.ZIP_REFERENCES,
+)
+
+# RAR：结构按头部链惰性分页；RAR 1.5–4.x 与 RAR 5.0 两套容器由适配器按签名分流。
+# 扩展名推断的 MIME 在各平台会给出 application/vnd.rar 或 application/x-rar-compressed
+RAR_FORMAT = FormatSpec(
+    id="rar",
+    label="RAR 压缩包",
+    label_en="RAR archive",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"rar"}),
+    mimes=frozenset({
+        "application/vnd.rar", "application/x-rar-compressed",
+        "application/x-rar", "application/rar",
+    }),
+    detected_mimes=frozenset({
+        "application/vnd.rar", "application/x-rar-compressed",
+    }),
+    signatures=rar.SIGNATURES,
+    paged_builder=rar.build_result,
+    references=rar.RAR_REFERENCES,
+)
+
+# 7z：签名头 + 打包流 + （通常是压缩过的）头部，结构按头部里的条目表惰性分页
+SEVEN_ZIP_FORMAT = FormatSpec(
+    id="7z",
+    label="7z 压缩包",
+    label_en="7z archive",
+    kind=NodeKind.TREE,
+    extensions=frozenset({"7z"}),
+    mimes=frozenset({
+        "application/x-7z-compressed", "application/7z-compressed",
+    }),
+    detected_mimes=frozenset({"application/x-7z-compressed"}),
+    signatures=seven_zip.SIGNATURES,
+    paged_builder=seven_zip.build_result,
+    references=seven_zip.SEVEN_ZIP_REFERENCES,
 )
 
 # EPUB 是 ZIP 之上的书籍格式：容器层复用 ZIP 适配器，语义层由 epub 适配器补
@@ -384,6 +500,10 @@ FORMATS: tuple[FormatSpec, ...] = (
     TIFF_FORMAT,
     CR2_FORMAT,
     CRW_FORMAT,
+    DNG_FORMAT,
+    ARW_FORMAT,
+    NEF_FORMAT,
+    RAF_FORMAT,
     PNG_FORMAT,
     GIF_FORMAT,
     BMP_FORMAT,
@@ -393,6 +513,8 @@ FORMATS: tuple[FormatSpec, ...] = (
     AI_FORMAT,
     PDF_FORMAT,
     ZIP_FORMAT,
+    RAR_FORMAT,
+    SEVEN_ZIP_FORMAT,
     IMAGE_FORMAT,
     MARKDOWN_FORMAT,
     JSON_FORMAT,
@@ -414,9 +536,9 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     直接走图片字节兜底。
 
     压缩包同样内容优先：ZIP 内容（内容检测为 application/zip）即使命名成 .txt /
-    .html 也按压缩包解析，不按文本格式解出乱码；扩展名为 .zip 而内容不是 ZIP 时
-    仍归 ZIP，由签名校验把结构能力关掉、回退 Hex。内容检测为 EPUB 时先按 EPUB
-    解析（EPUB 也是 ZIP，必须排在 ZIP 之前）。
+    .html 也按压缩包解析，不按文本格式解出乱码；RAR 与 7z 同样按内容检测优先。
+    扩展名为 .zip 而内容不是 ZIP 时仍归 ZIP，由签名校验把结构能力关掉、回退 Hex。
+    内容检测为 EPUB 时先按 EPUB 解析（EPUB 也是 ZIP，必须排在 ZIP 之前）。
 
     PDF 同样内容优先：内容检测为 application/pdf 时按 PDF 解析，与扩展名无关。
     扩展名为 .pdf 而内容是文本族时跳过 PDF，让文本格式命中——把文本文件改名成
@@ -430,8 +552,22 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
     CR2 时按 CR2 解析（TIFF 适配器 + CR2 私有 IFD）；.tif/.tiff 仍按 TIFF
     解析，避免两者互相误判。CRW 是独立的 CIFF 容器，按扩展名或内容签名命中，
     不会被 TIFF / JPEG 认领。
+
+    DNG / ARW / NEF 都是 TIFF 容器，签名与 TIFF 完全重合：只有扩展名为 .dng /
+    .arw / .nef 且内容检测为 TIFF 族（或该格式自己的 MIME）时才走各自适配器，
+    .tif/.tiff 仍按 TIFF 解析。RAF 是富士的独立容器，按扩展名或内容签名命中。
     """
     ext = Path(filename).suffix.lower().lstrip(".")
+
+    # TIFF 派生的厂商 RAW：仅扩展名匹配 + 内容检测为 TIFF 族时优先，
+    # 避免把普通 TIFF 抢成 DNG / ARW / NEF
+    tiff_raw = TIFF_RAW_FORMATS.get(ext)
+    if (
+        tiff_raw is not None
+        and mime_detected is not None
+        and mime_detected in TIFF_RAW_MIMES
+    ):
+        return tiff_raw
 
     # CR2 是 TIFF 变体：只有扩展名为 .cr2 且内容检测为 TIFF / Canon CR2 时
     # 才优先按 CR2 解析；.tif/.tiff 仍走 TIFF，两者不互相误判
@@ -460,6 +596,12 @@ def match(filename: str, mime_type: str, mime_detected: str | None) -> FormatSpe
 
     if mime_detected is not None and mime_detected in ZIP_FORMAT.detected_mimes:
         return ZIP_FORMAT
+
+    if mime_detected is not None and mime_detected in RAR_FORMAT.detected_mimes:
+        return RAR_FORMAT
+
+    if mime_detected is not None and mime_detected in SEVEN_ZIP_FORMAT.detected_mimes:
+        return SEVEN_ZIP_FORMAT
 
     if (
         mime_detected is not None

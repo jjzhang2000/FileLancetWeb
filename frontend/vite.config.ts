@@ -453,7 +453,8 @@ export default defineConfig({
     rollupOptions: {
       // 中英各自独立 URL，且每个页面各自一个产物：
       // 中文 `/filelancet/`、`/filelancet/faq/`、`/filelancet/formats/psd/`、
-      // `/filelancet/formats/cr2/`、`/filelancet/file-signature/`，英文是它们在
+      // `/filelancet/formats/cr2/`、`/filelancet/formats/rar/`、`/filelancet/formats/7z/`、
+      // `/filelancet/file-signature/`，英文是它们在
       // `/filelancet/en/` 下的同构路径。所有入口共用同一份 main.tsx，页面由路径分派，
       // head（title/description/canonical/hreflang/og）分别写在各自 HTML 里，
       // 构建后按入口文件的相对路径产出 dist/<同路径>/index.html。
@@ -464,6 +465,10 @@ export default defineConfig({
         cr2: path.resolve(__dirname, 'formats/cr2/index.html'),
         crw: path.resolve(__dirname, 'formats/crw/index.html'),
         tiff: path.resolve(__dirname, 'formats/tiff/index.html'),
+        dng: path.resolve(__dirname, 'formats/dng/index.html'),
+        arw: path.resolve(__dirname, 'formats/arw/index.html'),
+        nef: path.resolve(__dirname, 'formats/nef/index.html'),
+        raf: path.resolve(__dirname, 'formats/raf/index.html'),
         jpeg: path.resolve(__dirname, 'formats/jpeg/index.html'),
         png: path.resolve(__dirname, 'formats/png/index.html'),
         gif: path.resolve(__dirname, 'formats/gif/index.html'),
@@ -472,6 +477,8 @@ export default defineConfig({
         ai: path.resolve(__dirname, 'formats/ai/index.html'),
         cdr: path.resolve(__dirname, 'formats/cdr/index.html'),
         zip: path.resolve(__dirname, 'formats/zip/index.html'),
+        rar: path.resolve(__dirname, 'formats/rar/index.html'),
+        sevenzip: path.resolve(__dirname, 'formats/7z/index.html'),
         epub: path.resolve(__dirname, 'formats/epub/index.html'),
         text: path.resolve(__dirname, 'formats/text/index.html'),
         signature: path.resolve(__dirname, 'file-signature/index.html'),
@@ -481,6 +488,10 @@ export default defineConfig({
         enCr2: path.resolve(__dirname, 'en/formats/cr2/index.html'),
         enCrw: path.resolve(__dirname, 'en/formats/crw/index.html'),
         enTiff: path.resolve(__dirname, 'en/formats/tiff/index.html'),
+        enDng: path.resolve(__dirname, 'en/formats/dng/index.html'),
+        enArw: path.resolve(__dirname, 'en/formats/arw/index.html'),
+        enNef: path.resolve(__dirname, 'en/formats/nef/index.html'),
+        enRaf: path.resolve(__dirname, 'en/formats/raf/index.html'),
         enJpeg: path.resolve(__dirname, 'en/formats/jpeg/index.html'),
         enPng: path.resolve(__dirname, 'en/formats/png/index.html'),
         enGif: path.resolve(__dirname, 'en/formats/gif/index.html'),
@@ -489,6 +500,8 @@ export default defineConfig({
         enAi: path.resolve(__dirname, 'en/formats/ai/index.html'),
         enCdr: path.resolve(__dirname, 'en/formats/cdr/index.html'),
         enZip: path.resolve(__dirname, 'en/formats/zip/index.html'),
+        enRar: path.resolve(__dirname, 'en/formats/rar/index.html'),
+        enSevenZip: path.resolve(__dirname, 'en/formats/7z/index.html'),
         enEpub: path.resolve(__dirname, 'en/formats/epub/index.html'),
         enText: path.resolve(__dirname, 'en/formats/text/index.html'),
         enSignature: path.resolve(__dirname, 'en/file-signature/index.html'),

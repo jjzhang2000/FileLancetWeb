@@ -468,6 +468,465 @@ export const ARCHIVE_FORMATS: FormatFamilyContent = {
         },
       ],
     },
+    rar: {
+      heading: "RAR 压缩包结构",
+      lead: "RAR 有两代互不兼容的容器：RAR 1.5–4.x 用 7 字节定长块头，RAR 5.0 改用「CRC32 + 变长整数」的自描述头部。两者都是「头部链」——从签名开始一块接一块往前走，文件数据就紧跟在各自的文件头之后。看懂这条链的走法，就能在不整包解压的前提下说清每个条目的位置、压缩方式、校验值与分卷状态。",
+      sections: [
+        {
+          id: "what",
+          heading: "这是什么",
+          blocks: [
+            {
+              type: "p",
+              text: "RAR 没有 ZIP 那样的中央目录：它的索引就是头部链本身。文件从签名开始，主头部紧接着，之后每个文件头自带名称、大小、CRC 与压缩方式，数据区紧跟在该头部之后，最后以一条结束头收尾。所以读 RAR 只能顺着链走一遍；代价是每翻一页都要从签名处重走一遍头部链，好处是不用维护第二份索引，也不会出现「目录与实际数据不一致」的问题。",
+            },
+            {
+              type: "p",
+              text: "两代容器的签名不同：RAR 1.5–4.x 是 7 字节的 `52 61 72 21 1A 07 00`，RAR 5.0 在其后多写 `01 00`，共 8 字节。最后的两个字节既是版本标记，也是本站的分流依据：读到 `… 07 01 00` 就走 RAR 5.0 的变长头部解析，读到 `… 07 00` 就走 1.5–4.x 的定长块头解析。",
+            },
+            {
+              type: "ul",
+              items: [
+                "RAR 5.0 的头部自描述：先 4 字节 CRC32，再用变长整数写出头部多大，头部数据里依次是类型、标志、可选的两个大小字段、正文与扩展区；数据区大小也写在头部里，所以不缺长度字段。",
+                "RAR 1.5–4.x 的头部定长：7 字节块头（CRC16 / 类型 / 标志 / 头部大小）之后是各类型自己的定长正文；文件头正文固定 25 字节，名称再跟在后面。",
+                "两代的压缩信息都是位域：RAR 5.0 把算法版本、固实标记、方法与字典大小塞进一个变长整数，1.5–4.x 则用单独一个方法字节（`0x30` 存储、`0x31`–`0x35` 压缩级别）。",
+                "结束头是可选的：老版本写的包常常在最后一个文件头之后直接结束，没有结束头也不算损坏。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "records",
+          heading: "头部字段",
+          blocks: [
+            {
+              type: "p",
+              text: "RAR 5.0 的通用块格式对五种头部都一样，差别只在「正文」怎么解释。下表的位置都相对该头部起点，长度单位是字节（vint 表示变长整数）。",
+            },
+            {
+              type: "table",
+              columns: ["字段", "偏移", "长度", "说明"],
+              rows: [
+                [
+                  "头部 CRC32",
+                  "0",
+                  "4 B",
+                  "头部数据的 CRC32；原样显示，本站不校验",
+                ],
+                [
+                  "头部大小",
+                  "4",
+                  "1–3 B（vint）",
+                  "从「头部类型」字段起算，到扩展区末尾为止",
+                ],
+                [
+                  "头部类型",
+                  "变长",
+                  "vint",
+                  "1 主头部、2 文件头、3 服务头、4 加密头、5 结束头",
+                ],
+                [
+                  "头部标志",
+                  "变长",
+                  "vint",
+                  "0x0001 有扩展区、0x0002 有数据区、0x0004 更新时跳过、0x0008 续前卷、0x0010 续后卷、0x0020 依赖前一块、0x0040 保留子块",
+                ],
+                ["扩展区大小", "变长", "vint", "仅在头部标志 0x0001 置位时出现"],
+                ["数据区大小", "变长", "vint", "仅在头部标志 0x0002 置位时出现"],
+                ["正文", "变长", "变长", "按头部类型解释，见下一张表"],
+                [
+                  "扩展区",
+                  "头部末尾",
+                  "扩展区大小",
+                  "若干条「大小 + 类型 + 数据」的记录",
+                ],
+                [
+                  "数据区",
+                  "头部之后",
+                  "数据区大小",
+                  "文件内容（压缩或存储），不在头部范围内",
+                ],
+              ],
+            },
+            {
+              type: "p",
+              text: "文件头与服务头的正文按下面的顺序排列，字段宽度由 vint 自己决定，所以同一个字段在不同文件里可能占 1 到 8 个字节。",
+            },
+            {
+              type: "table",
+              columns: ["字段", "编码", "说明"],
+              rows: [
+                [
+                  "文件标志",
+                  "vint",
+                  "0x0001 目录、0x0002 有修改时间、0x0004 有数据 CRC32、0x0008 大小未知",
+                ],
+                ["原始大小", "vint", "解压后字节数"],
+                ["属性", "vint", "宿主系统的文件属性位"],
+                ["修改时间", "4 B", "仅当 0x0002 置位；Unix 秒，按 UTC 显示"],
+                ["数据 CRC32", "4 B", "仅当 0x0004 置位；显示为 8 位大写十六进制"],
+                [
+                  "压缩信息",
+                  "vint",
+                  "低 6 位是算法版本，0x0040 固实，0x0380 是方法（0 = 存储），0x7C00 是字典大小（128 KB × 2ⁿ）",
+                ],
+                ["宿主系统", "vint", "0 Windows、1 Unix"],
+                ["名称长度", "vint", "文件名字节数"],
+                ["文件名", "变长", "按 UTF-8 解码"],
+                [
+                  "扩展区",
+                  "变长",
+                  "每条记录是「大小 vint + 类型 vint + 数据」，大小从类型字段起算",
+                ],
+              ],
+            },
+            {
+              type: "p",
+              text: "RAR 1.5–4.x 换了另一套布局：先是一段所有块共用的 7 字节短块头，再是各类型自己的定长正文。下表把块头与文件头正文合在一起列出。",
+            },
+            {
+              type: "table",
+              columns: ["字段", "偏移", "长度", "说明"],
+              rows: [
+                ["头部 CRC16", "0", "2 B", "头部数据的 CRC16；原样显示，本站不校验"],
+                [
+                  "头部类型",
+                  "2",
+                  "1 B",
+                  "0x73 主头部、0x74 文件头、0x7A 服务头、0x7B 结束头、0x75 旧式注释",
+                ],
+                [
+                  "头部标志",
+                  "3",
+                  "2 B",
+                  "0x0001 续前卷、0x0002 续后卷、0x0004 加密、0x0008 注释、0x0010 固实、0x00E0 窗口大小（0x00E0 同时表示目录）、0x0100 大文件、0x0200 Unicode 名称、0x0400 盐值、0x0800 版本、0x1000 扩展时间、0x8000 长块",
+                ],
+                [
+                  "头部大小",
+                  "5",
+                  "2 B",
+                  "整个头部（含正文与名称）的字节数",
+                ],
+                ["压缩大小", "7", "4 B", "数据区字节数（文件头与服务头才有）"],
+                [
+                  "原始大小",
+                  "11",
+                  "4 B",
+                  "解压后字节数；全 1 时按「大小未知」显示",
+                ],
+                [
+                  "宿主系统",
+                  "15",
+                  "1 B",
+                  "0 MS-DOS、1 OS/2、2 Windows、3 Unix、4 macOS、5 BeOS",
+                ],
+                ["文件 CRC32", "16", "4 B", "未压缩数据的校验值"],
+                [
+                  "修改时间",
+                  "20",
+                  "4 B",
+                  "MS-DOS 日期时间（高 16 位日期、低 16 位时间）",
+                ],
+                ["解压版本", "24", "1 B", "例如 20 表示需要 RAR 2.0 以上"],
+                [
+                  "压缩方法",
+                  "25",
+                  "1 B",
+                  "0x30 存储，0x31–0x35 是五档压缩级别",
+                ],
+                ["名称长度", "26", "2 B", "文件名字节数"],
+                ["属性", "28", "4 B", "宿主系统的文件属性位"],
+                ["文件名", "32", "变长", "按 UTF-8 解码"],
+                [
+                  "高位大小",
+                  "32 + 名称长度",
+                  "8 B",
+                  "仅当标志 0x0100 置位：压缩大小与原始大小各自的高 32 位，拼成 64 位",
+                ],
+                [
+                  "盐值",
+                  "同上",
+                  "8 B",
+                  "仅当标志 0x0400 置位：加密用的盐值",
+                ],
+                [
+                  "扩展时间",
+                  "同上",
+                  "变长",
+                  "仅当标志 0x1000 置位：2 字节标志 + 各时间的精度字节",
+                ],
+              ],
+            },
+          ],
+        },
+        {
+          id: "in-tool",
+          heading: "在工具里能看到什么",
+          blocks: [
+            {
+              type: "p",
+              text: "上传一份 RAR，结构树根层就是「签名 + 主头部 + 每个文件/服务头 + 结束头」，条目的顺序与文件里的顺序一致：",
+            },
+            {
+              type: "ul",
+              items: [
+                "`Signature`：7 或 8 字节签名加一句版本判定——「RAR 4.x 签名（7 字节）」或「RAR 5.0 签名（8 字节）」。",
+                "`主头部`：描述给出归档标志的逐位解释（分卷、固实、恢复记录、锁定）与卷号。",
+                "条目节点名就是条目路径，描述按「目录 / 压缩方式 / 压缩 → 原始大小 / CRC / 时间 / 加密 / 分卷」拼成一行，例如 `存储（无压缩） · 20 B → 20 B · CRC BEC8A242 · 2011-06-26 14:53:46`。",
+                "条目展开后先是一串头部字段（RAR 5.0 还多一个 `扩展区` 节点，按记录类型拆成加密、哈希、时间、版本、重定向、Unix 属主、服务数据），最后是 `数据`。",
+                "`数据` 在树里只给「压缩数据 N B」；点开节点框才按需读 Hex、预览或解压结构。存储条目可以直接预览文本与图片，也能把内容当成新文件继续展开结构。",
+                "压缩条目在描述里直接写明「压缩条目暂不支持解压」，`数据` 节点只剩 Hex，不再提供预览 Tab——不会把压缩后的字节假装成内容。",
+                "`结束头` 展开给出归档 CRC 与卷号（有这两个可选字段时）；目录条目只有字节区间、不可展开。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "neighbors",
+          heading: "与相邻格式的差异",
+          blocks: [
+            {
+              type: "p",
+              text: "RAR 与 ZIP、7z 都属于「把文件装进去」的容器，但索引用的是三条不同的路子，混在一起看最容易出错。",
+            },
+            {
+              type: "ul",
+              items: [
+                "RAR 与 ZIP：ZIP 在文件末尾放一张中央目录当索引，条目可以从中间任意定位；RAR 只有头部链，想找第 N 个条目必须从头走过去。所以 ZIP 的条目顺序来自中央目录，RAR 的条目顺序就是链上顺序。",
+                "RAR 与 7z：7z 用一个定长的签名头指向「头部」的位置，头部本身通常还被 LZMA 压过一道；RAR 的头部从不压缩（加密头之后整体加密是另一回事）。因此 7z 的元数据往往没有对应的文件偏移，RAR 的每一项都落在真实字节上。",
+                "RAR 1.5–4.x 与 RAR 5.0：签名长度、头部编码、时间格式（DOS 时间 vs Unix 秒）、校验宽度（CRC16 vs CRC32）都不同，两代之间没有兼容解析路径。",
+                "RAR 与分卷包：多卷压缩的每一卷都是独立的 RAR 容器，文件名带 `part1` / `r00` 这样的编号；本站按单卷解析，跨卷的条目只标「分卷续块」，不做拼接。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "limits",
+          heading: "本站解析的边界",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "只解压存储条目（RAR 5.0 方法 0、1.5–4.x 方法 `0x30`）。RAR 的压缩算法没有公开的解码器实现可复用，本站**不实现** RAR 解压，压缩条目一律只给结构与「压缩条目暂不支持解压」的说明。",
+                "加密条目（1.5–4.x 标志 0x0004、RAR 5.0 扩展记录 0x01）与分卷续块条目不提供解压数据，只列结构。",
+                "RAR 5.0 的加密头（类型 4）之后，整份头部都以 AES-256 加密，本站遇到即停止，后面不再解析。",
+                "单条目解压输入上限 8 MB、输出上限 256 KB（预览）/ 4 MB（解压结构）；超过上限只给说明，不整包读入内存。",
+                "列表阶段对存储条目在 4 KB 预算内做一次 CRC32 校验，不符只写进描述，不拒绝解析。",
+                "头部 CRC（RAR 5.0 是 CRC32、1.5–4.x 是 CRC16）只显示原值，不做校验：损坏文件的头部照样展开，字段是否可信由你自己判断。",
+                "`LHD_UNICODE` 标志位（0x0200）的名称由 ANSI 半段与 RAR 私有编码表组成，本站没有实现那套编码表，统一按 UTF-8 尽力解码，非 ASCII 名称可能显示为替换字符。",
+                "自解压包（SFX）在 RAR 签名之前还有一段可执行模块，签名不在偏移 0，本站不给结构树，只保留 Hex 与哈希。",
+                "头部链按「头部大小 + 数据区大小」前进；算出的下一块位置不大于当前位置、或大小越界时，给一个可读的截断节点并停止，单个文件最多扫描 10 万个块。",
+                "树里不递归展开嵌套压缩包：要读里层结构，得在节点框的「解压结构」Tab 里再手动展开一层。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "related",
+          heading: "相关页面",
+          blocks: [
+            {
+              type: "links",
+              items: [
+                { page: "tool", label: "上传 RAR，在结构树里逐块展开头部链" },
+                { page: "zip", label: "ZIP 压缩包结构：中央目录式的另一种索引" },
+                { page: "7z", label: "7z 压缩包结构：签名头 + 压缩头部" },
+                { page: "signature", label: "文件头（魔数）对照表" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    "7z": {
+      heading: "7z 压缩包结构",
+      lead: "7z 把「数据」和「目录」分得很开：文件开头是 32 字节的签名头，它只回答一个问题——头部在哪里、有多大；真正的条目表（打包流、文件夹、编码器链、文件名与时间）都放在文件末尾的那块「头部」里，而且默认还被 LZMA 压过一道。所以看 7z 的顺序是：先读签名头，再还原头部，最后才看到文件清单。",
+      sections: [
+        {
+          id: "what",
+          heading: "这是什么",
+          blocks: [
+            {
+              type: "p",
+              text: "7z 的签名头固定 32 字节：6 字节签名 `37 7A BC AF 27 1C`、2 字节格式版本（当前是 0.4）、4 字节起始头 CRC，随后是 20 字节的起始头——`NextHeaderOffset`、`NextHeaderSize`、`NextHeaderCRC`。偏移是相对「签名头之后」的，也就是相对文件偏移 32；所以头部真正的位置是 `32 + NextHeaderOffset`。",
+            },
+            {
+              type: "p",
+              text: "头部有两种形态。普通的 `kHeader`（属性 ID `0x01`）是一段可以直接读的结构；`kEncodedHeader`（`0x17`）则先给一段 StreamsInfo，说明「接下来这段头部数据是用什么方法压的、占多少字节、解压后多大」，然后是压缩过的头部本身。7-Zip 默认就写压缩头部，所以不解这一步，绝大多数 7z 只能看到一个签名——本站会在 8 MB 预算内把它解开再列条目。",
+            },
+            {
+              type: "ul",
+              items: [
+                "打包流（Packed streams）从偏移 32 开始连续排列，`PackInfo` 给出起点与每条流的长度、CRC；文件夹（Folder）通过「打包流索引」指向用到的流。",
+                "文件夹描述一条编码器链：几个编码器、各自的输入输出流数、属性，以及把它们的流绑起来的绑定对；单编码器文件夹就是「一条打包流进、一条解压流出来」。",
+                "子流（SubStreams）把文件夹的解压结果切成文件：`kNumUnPackStream` 给每个文件夹有几个子流，`kSize` 只写前 n−1 个子流的大小，最后一个由文件夹总大小减出来。",
+                "文件条目（FilesInfo）给名称、空流位图、时间与属性；有数据流的文件按顺序占用子流，空流的条目则是目录或空文件。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "records",
+          heading: "头部字段",
+          blocks: [
+            {
+              type: "p",
+              text: "签名头的 32 字节是定长的，偏移可以直接和 Hex 对上。注意 `NextHeaderOffset` 是相对偏移 32，不是文件开头。",
+            },
+            {
+              type: "table",
+              columns: ["字段", "偏移", "长度", "说明"],
+              rows: [
+                ["签名", "0", "6 B", "`37 7A BC AF 27 1C`"],
+                ["格式版本", "6", "2 B", "主版本 + 次版本，当前是 0.4"],
+                [
+                  "起始头 CRC32",
+                  "8",
+                  "4 B",
+                  "后面 20 字节起始头的 CRC32；原样显示，本站不校验",
+                ],
+                [
+                  "下一头部偏移",
+                  "12",
+                  "8 B",
+                  "相对偏移 32 的头部位置；挂载了 SFX 模块的包里这个值同样只算签名头之后",
+                ],
+                ["下一头部大小", "20", "8 B", "头部字节数；为 0 表示空压缩包"],
+                ["下一头部 CRC32", "28", "4 B", "头部数据的 CRC32；原样显示"],
+              ],
+            },
+            {
+              type: "p",
+              text: "头部内部是一串「属性 ID + 数据」的结构，ID 决定后面怎么读。本站按官方属性表解析，其余 ID 按声明的大小整段跳过。",
+            },
+            {
+              type: "table",
+              columns: ["属性", "ID", "内容"],
+              rows: [
+                ["kHeader", "0x01", "头部起点；其后依次是可选的各段，以 kEnd 收尾"],
+                ["kArchiveProperties", "0x02", "「类型 + 大小 + 数据」的自描述序列，跳过"],
+                ["kAdditionalStreamsInfo", "0x03", "附加流；只跳过，不参与文件条目映射"],
+                ["kMainStreamsInfo", "0x04", "主数据流：打包流 + 文件夹 + 子流"],
+                ["kFilesInfo", "0x05", "文件数 + 一组属性（名称、空流、时间、属性）"],
+                [
+                  "kPackInfo",
+                  "0x06",
+                  "`PackPos` + `NumPackStreams`，随后可选 `kSize`（各流长度）与 `kCRC`（各流 CRC）",
+                ],
+                [
+                  "kUnPackInfo",
+                  "0x07",
+                  "`kFolder`（文件夹表）+ `kCodersUnPackSize`（各输出流解压后大小）+ 可选文件夹 CRC",
+                ],
+                [
+                  "kSubStreamsInfo",
+                  "0x08",
+                  "`kNumUnPackStream` + `kSize` + `kCRC`；缺省时每个文件夹算 1 个子流",
+                ],
+                ["kSize / kCRC", "0x09 / 0x0A", "长度表与校验表；CRC 前有一个「是否全部已定义」字节"],
+                ["kNumUnPackStream", "0x0D", "每个文件夹的子流数"],
+                ["kEmptyStream", "0x0E", "按文件数的位图：为 1 表示该文件没有数据流"],
+                ["kEmptyFile", "0x0F", "空流文件的位图：为 1 是空文件，为 0 是目录"],
+                ["kAnti", "0x10", "反文件位图（删除标记）"],
+                ["kName", "0x11", "UTF-16LE 名称，每条以两个零字节结尾"],
+                ["kCTime / kATime / kMTime", "0x12 / 0x13 / 0x14", "时间表：是否全部已定义字节 + 每个 8 字节 FILETIME"],
+                ["kWinAttributes", "0x15", "Windows 属性表（u32）"],
+                ["kEncodedHeader", "0x17", "压缩头部：一段 StreamsInfo + 压缩过的头部数据"],
+              ],
+            },
+            {
+              type: "p",
+              text: "压缩方法 ID 是官方分配的数字，本站按 7-Zip 的方法表显示名称；表外的 ID 直接给十六进制。",
+            },
+            {
+              type: "table",
+              columns: ["方法", "ID", "本站的处理"],
+              rows: [
+                ["Copy（复制）", "`00`", "直接读取打包流，可解压"],
+                ["LZMA", "`03 01 01`", "按 5 字节属性（lc / lp / pb / 字典大小）解压"],
+                ["LZMA2", "`21`", "按 1 字节属性（字典大小）解压"],
+                ["Delta", "`03`", "只显示方法名，不解压"],
+                ["BCJ / BCJ2", "`04` / `03 03 01 1B`", "只显示方法名，不解压"],
+                ["PPMd", "`03 04 01`", "只显示方法名，不解压"],
+                ["Deflate / Deflate64 / BZip2 / ZSTD", "`04 01 08` / `04 01 09` / `04 02 02` / `04 01 5D`", "只显示方法名，不解压"],
+                ["7zAES", "`06 F1 07 01`", "标为「条目已加密，无法解压」"],
+              ],
+            },
+          ],
+        },
+        {
+          id: "in-tool",
+          heading: "在工具里能看到什么",
+          blocks: [
+            {
+              type: "p",
+              text: "上传一份 7z，结构树根层固定是这几块：",
+            },
+            {
+              type: "ul",
+              items: [
+                "`Signature`：6 字节签名加「格式版本 0.4」。",
+                "`起始头`：展开给出起始头 CRC32、下一头部偏移、下一头部大小与 CRC32；描述里直接写出头部在文件中的位置。",
+                "`压缩数据区`：描述给出流数与总字节数，展开后每条打包流一个节点，偏移与长度都是文件里的真实位置。",
+                "`文件夹`：一个文件夹一个节点，描述给编码器个数、解压后大小、打包流字节数、CRC 与子流数；展开后逐个列出编码器（方法名、ID、输入输出流数、属性字节）、绑定对、打包流索引、解压后大小与每条子流的大小/CRC。",
+                "`文件条目`：节点名就是包内路径，描述按「大小 / CRC / 修改时间 / 属性 / 所属文件夹」拼成一行；展开后给出名称、大小、CRC、时间与属性字段，最后是 `数据`。",
+                "`压缩的头部` / `头部`：被压缩过的头部会标成前者，描述写明「头部经 LZMA2 压缩存放，解压后 N B」，并列出解压头部用的打包流位置与方法 ID；普通头部标成 `头部`，节点区间就是头部在文件里的真实字节。",
+                "`数据` 只给压缩数据区间：落在同一文件夹里的多个文件共享同一条打包流，描述会写明「与同文件夹内其余条目共享压缩数据」。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "neighbors",
+          heading: "与相邻格式的差异",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "7z 与 ZIP：ZIP 的中央目录与条目数据都在同一个平面里，偏移都是文件绝对偏移；7z 的条目表住在头部里，头部还可能被压缩，因此文件夹与文件条目的元数据没有对应的文件偏移。",
+                "7z 与 RAR：RAR 的头部链从不压缩，条目元数据都落在真实字节上；7z 把「索引」单独打包成一条流，所以它更省空间，也更依赖解压头部这一步。",
+                "7z 与 TAR 这类归档：7z 有真正的压缩层（文件夹 + 编码器），TAR 只是把文件首尾相接；前者的条目大小来自子流表，后者直接写在每个 512 字节的块头里。",
+                "7z 与加密包：加密是作为链上的一个编码器（7zAES）出现的，因此结构、名称与大小照常可读，只有数据需要口令。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "limits",
+          heading: "本站解析的边界",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "解压只支持「单编码器 + 单打包流」的复制、LZMA、LZMA2 三种；多编码器（例如 BCJ / Delta + LZMA2 的链）、PPMd、BZip2、Deflate、ZSTD 与 7zAES 一律只给结构，并写明原因。",
+                "解压后头部上限 8 MB、解压输入上限 8 MB、单条目输出上限 256 KB（预览）/ 4 MB（解压结构），LZMA 字典上限 64 MB：绝不按头部声明的大小一次性分配内存。",
+                "头部里的文件数与文件夹数各上限 20 万，超过时给可读错误而不是继续解析。",
+                "起始头 CRC32、下一头部 CRC32 与各条流的 CRC 都只显示原值，不做校验；文件内容是否与 CRC 相符由你判断。",
+                "头部被压缩时，`文件夹` 与 `文件条目` 的元数据没有文件内偏移，节点区间一律给 0 并在描述里注明；`压缩数据区` 的偏移仍是真实位置。",
+                "`kAdditionalStreamsInfo`（附加流）只跳过：它不参与文件与子流的对应关系，因此某些工具写入的补充数据不会出现在树里。",
+                "`kStartPos`、`kComment`、`kDummy` 等属性按声明大小整段跳过，不解释内容。",
+                "树里不递归展开嵌套压缩包；要读里层结构，得在节点框的「解压结构」Tab 里再手动展开一层。",
+              ],
+            },
+          ],
+        },
+        {
+          id: "related",
+          heading: "相关页面",
+          blocks: [
+            {
+              type: "links",
+              items: [
+                { page: "tool", label: "上传 7z，在结构树里展开文件夹与文件条目" },
+                { page: "zip", label: "ZIP 压缩包结构：中央目录式索引" },
+                { page: "rar", label: "RAR 压缩包结构：两代头部链" },
+                { page: "signature", label: "文件头（魔数）对照表" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
   },
   en: {
     zip: {
@@ -911,6 +1370,450 @@ export const ARCHIVE_FORMATS: FormatFamilyContent = {
                 { page: "zip", label: "ZIP structure: local headers, central directory, end record" },
                 { page: "pdf", label: "PDF structure: the other kind of book, fixed layout" },
                 { page: "signature", label: "File signature (magic number) reference" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    rar: {
+      heading: "RAR archive structure",
+      lead: "RAR has two incompatible containers: RAR 1.5–4.x writes 7-byte fixed block headers, while RAR 5.0 switched to self-describing headers built from a CRC-32 and variable-length integers. Both are header chains — starting at the signature, one block leads to the next, and each file's data sits right behind its own file header. Once the walk makes sense, you can state where every entry lives, how it is compressed, what its checksum is and whether it continues into another volume, all without unpacking anything.",
+      sections: [
+        {
+          id: "what",
+          heading: "What it is",
+          blocks: [
+            {
+              type: "p",
+              text: "RAR has no central directory as ZIP does: the header chain itself is the index. A file starts with the signature, the main header follows, then every file header carries its own name, sizes, CRC and compression method with the data area immediately behind it, and a final end-of-archive header closes the chain. Reading RAR therefore means walking the chain once — every page request has to walk it again from the signature, but there is no second index that can drift out of sync with the data.",
+            },
+            {
+              type: "p",
+              text: "The two generations differ in their signature. RAR 1.5–4.x uses the 7-byte `52 61 72 21 1A 07 00`; RAR 5.0 appends `01 00` for eight bytes. Those last two bytes are both a version marker and the routing decision here: `… 07 01 00` goes down the variable-length RAR 5.0 parser, `… 07 00` goes down the fixed 1.5–4.x block-header parser.",
+            },
+            {
+              type: "ul",
+              items: [
+                "A RAR 5.0 header describes itself: a 4-byte CRC-32, a variable-length integer for the header size, then type, flags, two optional size fields, the body and an extra area. The size of the data area is also written down, so no length field is ever missing.",
+                "A RAR 1.5–4.x header is fixed: a 7-byte short block header (CRC-16 / type / flags / header size) is followed by that type's own fixed body. A file header body is 25 bytes, with the name appended.",
+                "Compression information is a bit field in both generations: RAR 5.0 packs the algorithm version, solid flag, method and dictionary size into one integer, while 1.5–4.x uses a single method byte (`0x30` stored, `0x31`–`0x35` compression levels).",
+                "The end-of-archive header is optional: archives written by older versions often stop right after the last file header, and that is not corruption.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "records",
+          heading: "Header fields",
+          blocks: [
+            {
+              type: "p",
+              text: "The RAR 5.0 general block format is identical for all five header types; only the body differs. The offsets below are relative to the start of the header, and “vint” means a variable-length integer.",
+            },
+            {
+              type: "table",
+              columns: ["Field", "Offset", "Length", "Notes"],
+              rows: [
+                [
+                  "Header CRC-32",
+                  "0",
+                  "4 B",
+                  "CRC-32 of the header data; shown as-is, not verified here",
+                ],
+                [
+                  "Header size",
+                  "4",
+                  "1–3 B (vint)",
+                  "Counted from the header type field up to the end of the extra area",
+                ],
+                [
+                  "Header type",
+                  "varies",
+                  "vint",
+                  "1 main, 2 file, 3 service, 4 encryption, 5 end of archive",
+                ],
+                [
+                  "Header flags",
+                  "varies",
+                  "vint",
+                  "0x0001 extra area, 0x0002 data area, 0x0004 skip when updating, 0x0008 continues previous volume, 0x0010 continues next volume, 0x0020 depends on previous block, 0x0040 preserve child block",
+                ],
+                ["Extra area size", "varies", "vint", "Only when flag 0x0001 is set"],
+                ["Data area size", "varies", "vint", "Only when flag 0x0002 is set"],
+                ["Body", "varies", "varies", "Interpreted per header type, see the next table"],
+                [
+                  "Extra area",
+                  "end of header",
+                  "extra area size",
+                  "A sequence of “size + type + data” records",
+                ],
+                [
+                  "Data area",
+                  "after the header",
+                  "data area size",
+                  "The file content (stored or compressed), outside the header",
+                ],
+              ],
+            },
+            {
+              type: "p",
+              text: "The file and service header bodies follow the order below. Field widths come from the vint encoding, so the same field can take one to eight bytes depending on the archive.",
+            },
+            {
+              type: "table",
+              columns: ["Field", "Encoding", "Notes"],
+              rows: [
+                [
+                  "File flags",
+                  "vint",
+                  "0x0001 directory, 0x0002 has modification time, 0x0004 has data CRC-32, 0x0008 unknown size",
+                ],
+                ["Unpacked size", "vint", "Byte count after extraction"],
+                ["Attributes", "vint", "Host file attribute bits"],
+                ["Modification time", "4 B", "Only with 0x0002; Unix seconds, shown in UTC"],
+                ["Data CRC-32", "4 B", "Only with 0x0004; shown as eight uppercase hex digits"],
+                [
+                  "Compression information",
+                  "vint",
+                  "Low 6 bits are the algorithm version, 0x0040 solid, 0x0380 the method (0 = stored), 0x7C00 the dictionary size (128 KB × 2ⁿ)",
+                ],
+                ["Host OS", "vint", "0 Windows, 1 Unix"],
+                ["Name length", "vint", "Name byte count"],
+                ["File name", "varies", "Decoded as UTF-8"],
+                [
+                  "Extra area",
+                  "varies",
+                  "Each record is “size vint + type vint + data”; the size counts from the type field",
+                ],
+              ],
+            },
+            {
+              type: "p",
+              text: "RAR 1.5–4.x uses a different layout: a 7-byte short block header shared by all blocks, then each type's fixed body. The table below lists the block header and the file header body together.",
+            },
+            {
+              type: "table",
+              columns: ["Field", "Offset", "Length", "Notes"],
+              rows: [
+                ["Header CRC-16", "0", "2 B", "CRC-16 of the header data; shown as-is, not verified here"],
+                [
+                  "Header type",
+                  "2",
+                  "1 B",
+                  "0x73 main, 0x74 file, 0x7A service, 0x7B end of archive, 0x75 old-style comment",
+                ],
+                [
+                  "Header flags",
+                  "3",
+                  "2 B",
+                  "0x0001 continues previous volume, 0x0002 continues next volume, 0x0004 encrypted, 0x0008 comment, 0x0010 solid, 0x00E0 window size (0x00E0 also means directory), 0x0100 large file, 0x0200 Unicode name, 0x0400 salt, 0x0800 version, 0x1000 extended time, 0x8000 long block",
+                ],
+                ["Header size", "5", "2 B", "Total header bytes, body and name included"],
+                ["Packed size", "7", "4 B", "Data area byte count (file and service headers only)"],
+                [
+                  "Unpacked size",
+                  "11",
+                  "4 B",
+                  "Byte count after extraction; all ones is shown as an unknown size",
+                ],
+                [
+                  "Host OS",
+                  "15",
+                  "1 B",
+                  "0 MS-DOS, 1 OS/2, 2 Windows, 3 Unix, 4 macOS, 5 BeOS",
+                ],
+                ["File CRC-32", "16", "4 B", "Checksum of the uncompressed data"],
+                [
+                  "Modification time",
+                  "20",
+                  "4 B",
+                  "MS-DOS date and time (date in the high word, time in the low word)",
+                ],
+                ["Unpack version", "24", "1 B", "20 means RAR 2.0 or newer is required"],
+                ["Compression method", "25", "1 B", "0x30 stored, 0x31–0x35 the five compression levels"],
+                ["Name length", "26", "2 B", "Name byte count"],
+                ["Attributes", "28", "4 B", "Host file attribute bits"],
+                ["File name", "32", "varies", "Decoded as UTF-8"],
+                [
+                  "High sizes",
+                  "32 + name length",
+                  "8 B",
+                  "Only with flag 0x0100: the high 32 bits of packed and unpacked size, combined into 64 bits",
+                ],
+                ["Salt", "same", "8 B", "Only with flag 0x0400: the encryption salt"],
+                [
+                  "Extended time",
+                  "same",
+                  "varies",
+                  "Only with flag 0x1000: two flag bytes plus the precision bytes of each time",
+                ],
+              ],
+            },
+          ],
+        },
+        {
+          id: "in-tool",
+          heading: "What the tool shows",
+          blocks: [
+            {
+              type: "p",
+              text: "Upload a RAR and the root level is exactly “signature + main header + each file or service header + end header”, in the order they appear in the file:",
+            },
+            {
+              type: "ul",
+              items: [
+                "`Signature`: the 7- or 8-byte signature plus a version verdict — “RAR 4.x signature (7 bytes)” or “RAR 5.0 signature (8 bytes)”.",
+                "`Main archive header`: the description spells out the archive flag bits (multivolume, solid, recovery record, locked) and the volume number.",
+                "An entry node is the entry path, with a one-line description built from directory / compression / packed → unpacked size / CRC / time / encrypted / split flags, for example `Stored (no compression) · 20 B → 20 B · CRC BEC8A242 · 2011-06-26 14:53:46`.",
+                "Expanding an entry lists its header fields (RAR 5.0 adds an `Extra area` node split into encryption, hash, time, version, redirection, Unix owner and service data records) and ends with `Data`.",
+                "`Data` only reports the packed byte count in the tree; the node box reads hex, previews or builds an extracted structure on demand. Stored entries can be previewed as text or images and parsed as a new file.",
+                "A compressed entry says “Compressed RAR entries cannot be extracted here” right in its description, and its `Data` node keeps only the hex view — compressed bytes are never passed off as content.",
+                "`End of archive header` shows the archive CRC and volume number when those optional fields are present; directory entries have a byte range but nothing to expand.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "neighbors",
+          heading: "How it differs from neighbours",
+          blocks: [
+            {
+              type: "p",
+              text: "RAR, ZIP and 7z all pack files into one container, but they index it in three different ways, and mixing them up is the easiest mistake to make.",
+            },
+            {
+              type: "ul",
+              items: [
+                "RAR vs ZIP: ZIP keeps a central directory at the end of the file, so an entry can be located directly; RAR only has a header chain, so reaching the Nth entry means walking there. Entry order in ZIP comes from the central directory, in RAR from the chain.",
+                "RAR vs 7z: 7z uses a fixed-size signature header that points at the header, which is usually LZMA-compressed on top; RAR never compresses its headers (an encryption header followed by AES-encrypted headers is a different matter). 7z metadata therefore often has no file offset of its own, while every RAR field sits on real bytes.",
+                "RAR 1.5–4.x vs RAR 5.0: signature length, header encoding, time format (DOS time vs Unix seconds) and checksum width (CRC-16 vs CRC-32) all differ; there is no shared parsing path between the two.",
+                "RAR vs split volumes: each volume of a multivolume set is an independent RAR container named `part1`, `r00` and so on; this site parses one volume at a time, marks cross-volume entries as split and never stitches them together.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "limits",
+          heading: "Where this parser stops",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "Only stored entries are extracted (RAR 5.0 method 0, 1.5–4.x method `0x30`). There is no reusable open implementation of RAR's compression algorithms, so this site does **not** implement RAR decompression; compressed entries get their structure plus a readable note.",
+                "Encrypted entries (1.5–4.x flag 0x0004, RAR 5.0 extra record 0x01) and split entries get no extracted data, only their structure.",
+                "After a RAR 5.0 encryption header (type 4) every following header is AES-256 encrypted; parsing stops there with a readable note.",
+                "Extraction input is capped at 8 MB and output at 256 KB for previews / 4 MB for extracted structures; beyond that you get a note, never a whole-archive read into memory.",
+                "Stored entries get one CRC-32 check within a 4 KB budget while listing; a mismatch is written into the description but does not reject the archive.",
+                "Header CRCs (CRC-32 for RAR 5.0, CRC-16 for 1.5–4.x) are displayed as stored and never verified: a damaged header still expands, and judging its credibility is up to you.",
+                "The `LHD_UNICODE` flag (0x0200) names consist of an ANSI half plus RAR's private encoding table. That table is not implemented here, so names are best-effort UTF-8 and non-ASCII names may show replacement characters.",
+                "Self-extracting archives (SFX) carry an executable stub before the RAR signature, so the signature is not at offset 0; no structure tree is offered, only the hex view and hashes.",
+                "The chain advances by “header size + data area size”; when the next position does not move forward or a size runs past the end of file, a readable truncated node is emitted and parsing stops, with a hard cap of 100,000 blocks per file.",
+                "Nested archives are not expanded inside the tree: reading the inner structure means opening the `Extracted structure` tab in the node box for one more level.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "related",
+          heading: "Related pages",
+          blocks: [
+            {
+              type: "links",
+              items: [
+                { page: "tool", label: "Upload a RAR and walk the header chain block by block" },
+                { page: "zip", label: "ZIP structure: the central-directory way of indexing" },
+                { page: "7z", label: "7z structure: signature header plus compressed header" },
+                { page: "signature", label: "File signature (magic number) table" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    "7z": {
+      heading: "7z archive structure",
+      lead: "7z separates data from the directory of entries: the file opens with a 32-byte signature header that answers exactly one question — where is the header and how large is it — while the real entry table (packed streams, folders, coder chains, names and times) lives in that header at the end of the file, usually compressed with LZMA on top. So reading 7z goes: signature header, decode the header, and only then the file listing.",
+      sections: [
+        {
+          id: "what",
+          heading: "What it is",
+          blocks: [
+            {
+              type: "p",
+              text: "The 7z signature header is exactly 32 bytes: the 6-byte signature `37 7A BC AF 27 1C`, two format-version bytes (0.4 today), a start header CRC-32, then the 20-byte start header — `NextHeaderOffset`, `NextHeaderSize` and `NextHeaderCRC`. Those offsets are relative to the end of the signature header, that is relative to file offset 32, so the header itself starts at `32 + NextHeaderOffset`.",
+            },
+            {
+              type: "p",
+              text: "The header comes in two shapes. A plain `kHeader` (property ID `0x01`) is a structure you can read directly; a `kEncodedHeader` (`0x17`) first carries a StreamsInfo describing how the following header data was compressed, how many bytes it takes and how large it becomes, then the compressed header itself. 7-Zip writes compressed headers by default, so without this step almost every 7z shows nothing but a signature — this site decodes it within an 8 MB budget before listing entries.",
+            },
+            {
+              type: "ul",
+              items: [
+                "Packed streams start at offset 32 and run consecutively; `PackInfo` gives the start position plus the size and CRC of every stream, and a folder points at the streams it uses through packed-stream indices.",
+                "A folder describes one coder chain: how many coders, their input and output stream counts, their properties, and the bind pairs that connect those streams. A single-coder folder is simply one packed stream in, one unpacked stream out.",
+                "SubStreams split a folder's output into files: `kNumUnPackStream` says how many substreams each folder has, `kSize` writes only the first n−1 sizes, and the last one is the folder total minus those.",
+                "FilesInfo carries names, the empty-stream bitmap, times and attributes. Files with a data stream take substreams in order; entries without a stream are directories or empty files.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "records",
+          heading: "Header fields",
+          blocks: [
+            {
+              type: "p",
+              text: "The 32-byte signature header is fixed, so its offsets line up with the hex view directly. Note that `NextHeaderOffset` is relative to offset 32, not to the start of the file.",
+            },
+            {
+              type: "table",
+              columns: ["Field", "Offset", "Length", "Notes"],
+              rows: [
+                ["Signature", "0", "6 B", "`37 7A BC AF 27 1C`"],
+                ["Format version", "6", "2 B", "Major plus minor version, currently 0.4"],
+                [
+                  "Start header CRC-32",
+                  "8",
+                  "4 B",
+                  "CRC-32 of the following 20 bytes; shown as-is, not verified here",
+                ],
+                [
+                  "Next header offset",
+                  "12",
+                  "8 B",
+                  "Header position relative to offset 32; with an SFX stub attached it still counts from the end of the signature header",
+                ],
+                ["Next header size", "20", "8 B", "Header byte count; 0 means an empty archive"],
+                ["Next header CRC-32", "28", "4 B", "CRC-32 of the header data; shown as-is"],
+              ],
+            },
+            {
+              type: "p",
+              text: "Inside the header everything is “property ID + data”, and the ID decides how to read what follows. This site parses the official IDs and skips the rest by their declared size.",
+            },
+            {
+              type: "table",
+              columns: ["Property", "ID", "Content"],
+              rows: [
+                ["kHeader", "0x01", "Header start; optional sections follow, closed by kEnd"],
+                ["kArchiveProperties", "0x02", "Self-describing “type + size + data” sequence, skipped"],
+                ["kAdditionalStreamsInfo", "0x03", "Additional streams; skipped, not mapped to files"],
+                ["kMainStreamsInfo", "0x04", "Main data streams: packed streams + folders + substreams"],
+                ["kFilesInfo", "0x05", "File count plus properties (names, empty streams, times, attributes)"],
+                [
+                  "kPackInfo",
+                  "0x06",
+                  "`PackPos` + `NumPackStreams`, then optional `kSize` and `kCRC` tables",
+                ],
+                [
+                  "kUnPackInfo",
+                  "0x07",
+                  "`kFolder` (folder table) + `kCodersUnPackSize` (size per output stream) + optional folder CRCs",
+                ],
+                [
+                  "kSubStreamsInfo",
+                  "0x08",
+                  "`kNumUnPackStream` + `kSize` + `kCRC`; without it every folder counts as one substream",
+                ],
+                ["kSize / kCRC", "0x09 / 0x0A", "Size and checksum tables; a CRC table starts with an “all defined” byte"],
+                ["kNumUnPackStream", "0x0D", "Substream count per folder"],
+                ["kEmptyStream", "0x0E", "Per-file bitmap: 1 means the file has no data stream"],
+                ["kEmptyFile", "0x0F", "Bitmap over empty-stream files: 1 is an empty file, 0 a directory"],
+                ["kAnti", "0x10", "Anti-file bitmap (deletion marks)"],
+                ["kName", "0x11", "UTF-16LE names, each terminated by two zero bytes"],
+                ["kCTime / kATime / kMTime", "0x12 / 0x13 / 0x14", "Time tables: an “all defined” byte plus one 8-byte FILETIME each"],
+                ["kWinAttributes", "0x15", "Windows attribute table (u32)"],
+                ["kEncodedHeader", "0x17", "Compressed header: a StreamsInfo plus the compressed header data"],
+              ],
+            },
+            {
+              type: "p",
+              text: "Compression method IDs are numbers allocated by 7-Zip; this site shows the names from the official method table and falls back to hex for anything outside it.",
+            },
+            {
+              type: "table",
+              columns: ["Method", "ID", "What this site does"],
+              rows: [
+                ["Copy", "`00`", "Reads the packed stream directly; extractable"],
+                ["LZMA", "`03 01 01`", "Decoded with its 5-byte properties (lc / lp / pb / dictionary size)"],
+                ["LZMA2", "`21`", "Decoded with its 1-byte property (dictionary size)"],
+                ["Delta", "`03`", "Name only, not extracted"],
+                ["BCJ / BCJ2", "`04` / `03 03 01 1B`", "Name only, not extracted"],
+                ["PPMd", "`03 04 01`", "Name only, not extracted"],
+                ["Deflate / Deflate64 / BZip2 / ZSTD", "`04 01 08` / `04 01 09` / `04 02 02` / `04 01 5D`", "Name only, not extracted"],
+                ["7zAES", "`06 F1 07 01`", "Reported as “Entry is encrypted and cannot be extracted”"],
+              ],
+            },
+          ],
+        },
+        {
+          id: "in-tool",
+          heading: "What the tool shows",
+          blocks: [
+            {
+              type: "p",
+              text: "Upload a 7z and the root level is always these sections:",
+            },
+            {
+              type: "ul",
+              items: [
+                "`Signature`: the 6 bytes plus “Format version 0.4”.",
+                "`Start header`: expands into the start header CRC-32, next header offset, next header size and CRC-32; the description states where the header sits in the file.",
+                "`Packed streams`: the description gives the stream count and total bytes; each packed stream becomes one node whose offset and length are real file positions.",
+                "`Folders`: one node per folder with coder count, unpacked size, packed bytes, CRC and substream count; expanding lists every coder (method name, ID, in/out stream counts, property bytes), the bind pairs, the packed-stream indices, the unpacked sizes and each substream's size and CRC.",
+                "`Files`: the node name is the in-archive path, with a one-line description of size / CRC / modification time / attributes / owning folder; expanding lists name, size, CRC, times and attributes, then `Data`.",
+                "`Encoded header` / `Header`: a compressed header is labelled the former with “Header is stored LZMA2 compressed, N B after decoding”, plus the packed stream position and method ID used to decode it; a plain header is labelled `Header` and its node range is the real header bytes.",
+                "`Data` only reports the packed range: files sharing a folder share one packed stream, and the description says so.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "neighbors",
+          heading: "How it differs from neighbours",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "7z vs ZIP: ZIP's central directory and entry data live in the same plane, so every offset is an absolute file offset; 7z keeps its entry table inside the header, which may itself be compressed, so folder and file metadata has no file offset at all.",
+                "7z vs RAR: RAR headers are never compressed and every metadata field sits on real bytes; 7z packs the whole index into one stream, which saves space but makes decoding the header a required step.",
+                "7z vs plain archives such as TAR: 7z has a real compression layer (folders and coders), while TAR just concatenates files and writes each size into a 512-byte block header.",
+                "7z vs encrypted archives: encryption appears as one more coder (7zAES) in the chain, so structure, names and sizes stay readable and only the data needs a password.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "limits",
+          heading: "Where this parser stops",
+          blocks: [
+            {
+              type: "ul",
+              items: [
+                "Extraction supports single-coder, single-packed-stream entries using copy, LZMA or LZMA2 only; multi-coder chains (for example BCJ or Delta plus LZMA2), PPMd, BZip2, Deflate, ZSTD and 7zAES are structure-only, with the reason written next to the data node.",
+                "Decoded header cap 8 MB, extraction input cap 8 MB, output cap 256 KB for previews / 4 MB for extracted structures, LZMA dictionary cap 64 MB: memory is never allocated from a size the header merely claims.",
+                "File and folder counts are capped at 200,000 each inside the header; beyond that you get a readable error instead of a continued parse.",
+                "The start header CRC-32, next header CRC-32 and all stream CRCs are displayed as stored and never verified; whether the content matches is for you to judge.",
+                "When the header is compressed, folder and file metadata has no in-file offset, so those nodes report a zero range and say so in their description; packed-stream offsets remain real.",
+                "`kAdditionalStreamsInfo` is skipped: it takes no part in mapping files to substreams, so supplementary data written by some tools does not appear in the tree.",
+                "Properties such as `kStartPos`, `kComment` and `kDummy` are skipped by their declared size and not interpreted.",
+                "Nested archives are not expanded inside the tree; reading the inner structure means opening the `Extracted structure` tab in the node box for one more level.",
+              ],
+            },
+          ],
+        },
+        {
+          id: "related",
+          heading: "Related pages",
+          blocks: [
+            {
+              type: "links",
+              items: [
+                { page: "tool", label: "Upload a 7z and expand folders and file entries" },
+                { page: "zip", label: "ZIP structure: central-directory indexing" },
+                { page: "rar", label: "RAR structure: two generations of header chains" },
+                { page: "signature", label: "File signature (magic number) table" },
               ],
             },
           ],

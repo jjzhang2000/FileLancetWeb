@@ -70,6 +70,10 @@ const TYPE_LABEL_KEYS: Record<string, MessageKey> = {
   tiff: "tree.type.tiff",
   cr2: "tree.type.cr2",
   crw: "tree.type.crw",
+  dng: "tree.type.dng",
+  arw: "tree.type.arw",
+  nef: "tree.type.nef",
+  raf: "tree.type.raf",
   ifd: "tree.type.ifd",
   entry: "tree.type.entry",
   data: "tree.type.data",
@@ -160,7 +164,7 @@ function nodeMeta(node: StructureNode): NodeMeta {
 
 /**
  * 惰性结构树：JSON / XML / HTML / CSS / JPEG / TIFF / PNG / GIF / BMP / PSD /
- * AI / CDR / ZIP / EPUB / PDF 共用。
+ * AI / CDR / ZIP / EPUB / PDF / RAW（CR2 / CRW / DNG / ARW / NEF / RAF）共用。
  * 每次只请求一层直接子项，展开与「加载更多」按需拉取，长值点开才取全文；
  * 数据类节点只显示偏移与大小，点击后在结构框下方的节点框里按需查看
  * Hex / 预览 / 解压结构。

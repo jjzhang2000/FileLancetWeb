@@ -87,6 +87,140 @@ const SPECS: Record<FormatPageId, Record<"zh" | "en", SpecLink[]>> = {
     ],
   },
   tiff: { zh: [TIFF_SPEC.zh], en: [TIFF_SPEC.en] },
+  dng: {
+    zh: [
+      {
+        name: "DNG 1.4 规范（Adobe，Wayback 存档）",
+        url: "https://web.archive.org/web/20220130173101/https://www.adobe.com/content/dam/acom/en/products/photoshop/pdfs/dng_spec_1.4.0.0.pdf",
+        note: "Adobe 官方的 DNG 1.4 规范（Adobe 的下载链接对非浏览器请求返回 403，故给出实测可访问的存档副本）：DNGVersion、UniqueCameraModel、SubIFD 组织与 CFA / LinearRaw 都在此定义。",
+      },
+      {
+        name: "DNG 标签表（ExifTool）",
+        url: "https://exiftool.org/TagNames/DNG.html",
+        note: "社区维护、被广泛引用的标签表，用来核对 0xC612 / 0xC614 与其余 DNG 私有标签的编号。",
+      },
+    ],
+    en: [
+      {
+        name: "DNG 1.4 specification (Adobe, Wayback copy)",
+        url: "https://web.archive.org/web/20220130173101/https://www.adobe.com/content/dam/acom/en/products/photoshop/pdfs/dng_spec_1.4.0.0.pdf",
+        note: "Adobe's own DNG 1.4 specification (Adobe's download link returns 403 to non-browser requests, so this is a verified archive copy): DNGVersion, UniqueCameraModel, the SubIFD layout and CFA / LinearRaw are defined here.",
+      },
+      {
+        name: "DNG tag list (ExifTool)",
+        url: "https://exiftool.org/TagNames/DNG.html",
+        note: "A community-maintained, widely cited tag table for cross-checking 0xC612 / 0xC614 and the other DNG-private tag numbers.",
+      },
+    ],
+  },
+  arw: {
+    zh: [
+      {
+        name: "TIFF 6.0 规范（Adobe）",
+        url: TIFF_SPEC.zh.url,
+        note: "ARW 的容器就是 TIFF 6.0：IFD、12 字节条目与条带 / 瓦片标签都沿用这份规范；索尼未公开 ARW 私有标签的规范。",
+      },
+      {
+        name: "ExifTool 的 Sony 标签定义",
+        url: "https://exiftool.org/TagNames/Sony.html",
+        note: "社区维护、被广泛引用的标签表，用来核对 ARW 里索尼私有标签与 MakerNote 覆盖的范围。",
+      },
+      {
+        name: "LibRaw 文档",
+        url: "https://www.libraw.org/docs",
+        note: "最常被引用的公开 RAW 容器说明，用来交叉核对 SubIFD 与条带组织。",
+      },
+    ],
+    en: [
+      {
+        name: "TIFF 6.0 specification (Adobe)",
+        url: TIFF_SPEC.en.url,
+        note: "An ARW container is TIFF 6.0: IFDs, 12-byte entries and the strip / tile tags all follow this specification; Sony does not publish a specification for ARW's private tags.",
+      },
+      {
+        name: "ExifTool Sony tag definitions",
+        url: "https://exiftool.org/TagNames/Sony.html",
+        note: "A community-maintained, widely cited tag table for cross-checking the scope of Sony's private tags and the MakerNote.",
+      },
+      {
+        name: "LibRaw documentation",
+        url: "https://www.libraw.org/docs",
+        note: "The most widely cited public description of RAW containers, useful for cross-checking the SubIFD and strip layout.",
+      },
+    ],
+  },
+  nef: {
+    zh: [
+      {
+        name: "TIFF 6.0 规范（Adobe）",
+        url: TIFF_SPEC.zh.url,
+        note: "NEF 的容器同样是 TIFF 6.0，IFD 与条带 / 瓦片标签沿用这份规范；尼康未公开 NEF 私有标签与 MakerNote 的规范。",
+      },
+      {
+        name: "ExifTool 的 Nikon 标签定义",
+        url: "https://exiftool.org/TagNames/Nikon.html",
+        note: "社区维护、被广泛引用的标签表，含尼康 MakerNote 的私有标签编号，本站只按字节区间列出这一段。",
+      },
+      {
+        name: "LibRaw 文档",
+        url: "https://www.libraw.org/docs",
+        note: "最常被引用的公开 RAW 容器说明，用来交叉核对 SubIFD 与压缩方式。",
+      },
+    ],
+    en: [
+      {
+        name: "TIFF 6.0 specification (Adobe)",
+        url: TIFF_SPEC.en.url,
+        note: "A NEF container is TIFF 6.0 as well, so IFDs and the strip / tile tags follow this specification; Nikon does not publish its private NEF tags or MakerNote layout.",
+      },
+      {
+        name: "ExifTool Nikon tag definitions",
+        url: "https://exiftool.org/TagNames/Nikon.html",
+        note: "A community-maintained, widely cited tag table that includes Nikon's private MakerNote tags; this site only reports that block as a byte range.",
+      },
+      {
+        name: "LibRaw documentation",
+        url: "https://www.libraw.org/docs",
+        note: "The most widely cited public description of RAW containers, useful for cross-checking the SubIFD and compression schemes.",
+      },
+    ],
+  },
+  raf: {
+    zh: [
+      {
+        name: "LibRaw 文档",
+        url: "https://www.libraw.org/docs",
+        note: "富士的大端头部、CFA 参数表记录与 CFA 数据区在 LibRaw 的 `parse_fuji` 里正是这么读的，用来交叉核对偏移 84 / 92 与记录结构。",
+      },
+      {
+        name: "ExifTool 的 FujiFilm 标签定义",
+        url: "https://exiftool.org/TagNames/FujiFilm.html",
+        note: "社区维护、被广泛引用的标签表，含 RAF 段落的公开整理。",
+      },
+      {
+        name: "RAF 容器结构整理（文件格式 wiki）",
+        url: "https://fileformats.archiveteam.org/wiki/Fujifilm_RAF",
+        note: "公开整理的偏移表：0x54 / 0x58 是内嵌 JPEG、0x5C 起是 CFA 参数表、0x64 起是 CFA 数据，整数一律大端。",
+      },
+    ],
+    en: [
+      {
+        name: "LibRaw documentation",
+        url: "https://www.libraw.org/docs",
+        note: "Fujifilm's big-endian header, CFA header records and CFA data area are read exactly this way by LibRaw's `parse_fuji`, which is what the offsets 84 / 92 and the record layout were cross-checked against.",
+      },
+      {
+        name: "ExifTool FujiFilm tag definitions",
+        url: "https://exiftool.org/TagNames/FujiFilm.html",
+        note: "A community-maintained, widely cited tag table that includes the RAF section.",
+      },
+      {
+        name: "RAF container layout notes (file formats wiki)",
+        url: "https://fileformats.archiveteam.org/wiki/Fujifilm_RAF",
+        note: "A public offset table: 0x54 / 0x58 hold the embedded JPEG, 0x5C starts the CFA header and 0x64 starts the CFA data, with every integer big endian.",
+      },
+    ],
+  },
   crw: {
     zh: [
       {
@@ -255,6 +389,58 @@ const SPECS: Record<FormatPageId, Record<"zh" | "en", SpecLink[]>> = {
         name: "ZIP APPNOTE (PKWARE)",
         url: "https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT",
         note: "The authoritative ZIP definition: fields of local headers, the central directory and the EOCD, plus compression methods and CRC.",
+      },
+    ],
+  },
+  rar: {
+    zh: [
+      {
+        name: "RAR 5.0 归档格式（RARLAB 官方技术说明）",
+        url: "https://www.rarlab.com/technote.htm",
+        note: "RAR 5.0 的一手定义：签名、vint 编码、通用块格式与扩展区、主/文件/服务/加密/结束头各字段、DATA 区与压缩信息位域。",
+      },
+      {
+        name: "UnRAR 源码（RARLAB 官方发布）",
+        url: "https://www.rarlab.com/rar_add.htm",
+        note: "RAR 1.5–4.x 的块头、文件头字段顺序与扩展时间编码没有单独的规范文档，官方实现在 UnRAR 源码的 `arcread.cpp` / `headers.hpp` 里，本站按这份代码核对。",
+      },
+    ],
+    en: [
+      {
+        name: "RAR 5.0 archive format (RARLAB technical note)",
+        url: "https://www.rarlab.com/technote.htm",
+        note: "The first-hand RAR 5.0 definition: signature, vint encoding, the general block and extra area formats, the main/file/service/encryption/end headers, the data area and the compression information bits.",
+      },
+      {
+        name: "UnRAR source (published by RARLAB)",
+        url: "https://www.rarlab.com/rar_add.htm",
+        note: "RAR 1.5–4.x has no separate specification document; block headers, the file header field order and the extended time encoding are defined by RARLAB's own implementation in `arcread.cpp` / `headers.hpp`, which is what this site follows.",
+      },
+    ],
+  },
+  "7z": {
+    zh: [
+      {
+        name: "7z 格式说明（7-Zip 官方源码文档 DOC/7zFormat.txt）",
+        url: "https://github.com/ip7z/7zip/blob/main/DOC/7zFormat.txt",
+        note: "7z 的一手定义：签名头与起始头、UINT64 的变长编码、属性 ID，以及 PackInfo / Coders Info / SubStreams Info / FilesInfo 的字段顺序。",
+      },
+      {
+        name: "7-Zip 方法 ID 表（DOC/Methods.txt）",
+        url: "https://github.com/ip7z/7zip/blob/main/DOC/Methods.txt",
+        note: "压缩与加密方法的官方 ID 对照：`00` 复制、`21` LZMA2、`03 01 01` LZMA、`03 04 01` PPMd、`06 F1 07 01` 7zAES 等，页面上的方法名都按这张表。",
+      },
+    ],
+    en: [
+      {
+        name: "7z format description (7-Zip documentation DOC/7zFormat.txt)",
+        url: "https://github.com/ip7z/7zip/blob/main/DOC/7zFormat.txt",
+        note: "The first-hand 7z definition: signature and start headers, the variable-length UINT64 encoding, property IDs and the field order of PackInfo / Coders Info / SubStreams Info / FilesInfo.",
+      },
+      {
+        name: "7-Zip method ID table (DOC/Methods.txt)",
+        url: "https://github.com/ip7z/7zip/blob/main/DOC/Methods.txt",
+        note: "The official compression and encryption method IDs: `00` copy, `21` LZMA2, `03 01 01` LZMA, `03 04 01` PPMd, `06 F1 07 01` 7zAES and so on — the method names on this page come from this table.",
       },
     ],
   },

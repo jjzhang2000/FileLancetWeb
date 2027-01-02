@@ -4,9 +4,9 @@
  * `formats.ts` 只做汇总与地址映射，正文按家族拆在 `formats-*.ts`：
  * - `formats.ts`：PSD / PSB、CR2、文件头对照表（第一批）
  * - `formats-images.ts`：JPEG、PNG、GIF、BMP
- * - `formats-raw.ts`：TIFF、CRW
+ * - `formats-raw.ts`：TIFF、CRW、DNG、ARW、NEF、RAF
  * - `formats-docs.ts`：PDF、AI、CDR
- * - `formats-archive.ts`：ZIP、EPUB
+ * - `formats-archive.ts`：ZIP、RAR、7z、EPUB
  * - `formats-text.ts`：结构化文本与纯文本（JSON / XML / HTML / CSS / Markdown / TXT）
  *
  * 所有正文模块与 `vite.config.ts` 一样是「纯数据」：不 import 任何 React / 浏览器 API。
@@ -20,6 +20,10 @@ export type FormatPageId =
   | "cr2"
   | "crw"
   | "tiff"
+  | "dng"
+  | "arw"
+  | "nef"
+  | "raf"
   | "jpeg"
   | "png"
   | "gif"
@@ -28,6 +32,8 @@ export type FormatPageId =
   | "ai"
   | "cdr"
   | "zip"
+  | "rar"
+  | "7z"
   | "epub"
   | "text"
   | "signature"

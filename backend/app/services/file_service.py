@@ -321,13 +321,29 @@ def mime_family(mime: str) -> str:
     return "other"
 
 
+# TIFF 派生 RAW 的 MIME 写法 → 容器类型：扩展名与内容检测描述的是同一个容器
+_TIFF_CONTAINER_MIMES = {
+    "image/dng": "image/tiff",
+    "image/x-dng": "image/tiff",
+    "image/x-adobe-dng": "image/tiff",
+    "image/arw": "image/tiff",
+    "image/x-sony-arw": "image/tiff",
+    "image/nef": "image/tiff",
+    "image/x-nikon-nef": "image/tiff",
+}
+
+
 def _image_type_key(mime: str) -> str:
     """图片 MIME 归一化：大小写与 x-canon- 厂商前缀不影响「是否同类」判断。
 
     同一格式在不同来源会给出不同写法（扩展名推导 image/CR2、内容检测
     image/x-canon-cr2），统一成小写 image/cr2 后再比较，避免误报类型不符。
+
+    TIFF 派生的厂商 RAW（DNG / ARW / NEF）内容检测一律是 image/tiff，
+    扩展名推导则是 image/DNG 之类，两者语义上同属 TIFF 容器，同样归一化。
     """
-    return mime.lower().replace("image/x-canon-", "image/")
+    key = mime.lower().replace("image/x-canon-", "image/")
+    return _TIFF_CONTAINER_MIMES.get(key, key)
 
 
 def _is_mime_mismatch(

@@ -32,8 +32,8 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = BROWSERS_PATH
 
 /** 全部格式页（`signature` 的目录名是 file-signature） */
 const FORMAT_KEYS = [
-  'psd', 'cr2', 'crw', 'tiff', 'jpeg', 'png', 'gif', 'bmp',
-  'pdf', 'ai', 'cdr', 'zip', 'epub', 'text', 'signature',
+  'psd', 'cr2', 'crw', 'tiff', 'dng', 'arw', 'nef', 'raf', 'jpeg', 'png', 'gif', 'bmp',
+  'pdf', 'ai', 'cdr', 'zip', 'rar', '7z', 'epub', 'text', 'signature',
 ]
 const slugOf = (key) => (key === 'signature' ? 'file-signature/' : `formats/${key}/`)
 
@@ -66,8 +66,11 @@ function check(ok, message) {
 
 const OFFICIAL_HEADING = { zh: '官方规范与定义', en: 'Official specification' }
 
-/** 文件头对照表里有对应格式页的 13 个格式（BigTIFF 等无页面的保持纯文本） */
-const TABLE_FORMATS = ['jpeg', 'tiff', 'cr2', 'crw', 'png', 'gif', 'bmp', 'psd', 'zip', 'epub', 'pdf', 'ai', 'cdr']
+/** 文件头对照表里有对应格式页的 19 个格式（BigTIFF 等无页面的保持纯文本） */
+const TABLE_FORMATS = [
+  'jpeg', 'tiff', 'cr2', 'crw', 'dng', 'arw', 'nef', 'raf',
+  'png', 'gif', 'bmp', 'psd', 'zip', 'rar', '7z', 'epub', 'pdf', 'ai', 'cdr',
+]
 
 const norm = (text) => text.replace(/\s+/g, ' ').trim()
 const urlOf = (relPath) => new URL(relPath, `${ORIGIN}${BASE_PATH}`).href
@@ -137,8 +140,8 @@ async function checkStatic(page, key, locale) {
       ...noscript.matchAll(/<td[^>]*><a href="(https:\/\/artozi\.com[^"]+)"/g),
     ].map((m) => m[1])
     check(
-      cellLinks.length === 13,
-      `${relPath} noscript 对照表每行只剩名称链接，共 13 条（实际 ${cellLinks.length}）`
+      cellLinks.length === TABLE_FORMATS.length,
+      `${relPath} noscript 对照表每行只剩名称链接，共 ${TABLE_FORMATS.length} 条（实际 ${cellLinks.length}）`
     )
     for (const formatKey of TABLE_FORMATS) {
       check(
@@ -147,10 +150,12 @@ async function checkStatic(page, key, locale) {
       )
     }
     // 后缀单元格是纯文本：以 `.` 开头的单元格里不允许出现 <a>
+    // 行数 = 有格式页的行数（对照表里已没有纯文本格式行）
     const suffixCells = [...noscript.matchAll(/<td[^>]*>(\.[\s\S]*?)<\/td>/g)].map((m) => m[1])
     check(
-      suffixCells.length === 13 && suffixCells.every((cell) => !cell.includes('<a ')),
-      `${relPath} noscript 后缀列 13 格均为纯文本（实际 ${suffixCells.length} 格）`
+      suffixCells.length === TABLE_FORMATS.length &&
+        suffixCells.every((cell) => !cell.includes('<a ')),
+      `${relPath} noscript 后缀列 ${TABLE_FORMATS.length} 格均为纯文本（实际 ${suffixCells.length} 格）`
     )
   }
   return new Set(official)
@@ -218,7 +223,7 @@ async function checkRendered(page, key, locale, staticOfficial) {
   // 文件头对照表：每行只留名称链接，后缀为纯文本，且链接都能打开（无死链）
   if (key === 'signature') {
     const cellLinks = await page.locator('article table a').count()
-    check(cellLinks === 13, `${relPath} 渲染版对照表每行 1 条名称链接，共 13 条（实际 ${cellLinks}）`)
+    check(cellLinks === TABLE_FORMATS.length, `${relPath} 渲染版对照表每行 1 条名称链接，共 ${TABLE_FORMATS.length} 条（实际 ${cellLinks}）`)
     for (const formatKey of TABLE_FORMATS) {
       check(
         (await page.locator(`article table a[href="${links[formatKey]}"]`).count()) === 1,
@@ -308,14 +313,14 @@ try {
     zh: {
       p1: 'File Lancet 是免费在线的文件结构解析与预览工具，能把文件拆成可展开的结构树',
       p2: '怎么判断格式：以文件头（签名 / 魔数）为准，先看内容、再看扩展名，两者不符时以内容为准。详见',
-      p3: '支持 PSD/PSB、JPEG、TIFF、CR2/CRW、PNG、GIF、BMP、PDF、EPUB、ZIP、AI、CDR',
+      p3: '支持 PSD/PSB、JPEG、TIFF、CR2/CRW、DNG/ARW/NEF/RAF（RAW）、PNG、GIF、BMP、PDF、EPUB、ZIP、RAR、7z、AI、CDR',
       p4: '更多常见问题与使用说明。',
       topic: '格式结构专题',
     },
     en: {
       p1: 'File Lancet is a free online file structure analysis and preview tool that expands a file into a structure tree',
       p2: 'How the format is decided: the file header (signature / magic number) comes first, content before extension',
-      p3: 'Supports PSD/PSB, JPEG, TIFF, CR2/CRW, PNG, GIF, BMP, PDF, EPUB, ZIP, AI, CDR',
+      p3: 'Supports PSD/PSB, JPEG, TIFF, CR2/CRW, DNG/ARW/NEF/RAF (RAW), PNG, GIF, BMP, PDF, EPUB, ZIP, RAR, 7z, AI, CDR',
       p4: 'More FAQ and usage notes.',
       topic: 'Format deep dives',
     },

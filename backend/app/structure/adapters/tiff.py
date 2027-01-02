@@ -67,7 +67,7 @@ _M = i18n.Catalog({
 
 TIFF_REFERENCES = (
     StructureReference(
-        label="TIFF 6.0", url="https://www.adobe.io/open/standards/TIFF.html"
+        label="TIFF 6.0", url="https://download.osgeo.org/libtiff/doc/TIFF6.pdf"
     ),
     StructureReference(
         label="EXIF 2.3",

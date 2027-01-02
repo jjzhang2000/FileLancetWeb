@@ -339,7 +339,7 @@ export const DOC_FORMATS: FormatFamilyContent = {
                   "扩展名 `.ai` 且文件头为 `%!`：同一适配器的 PostScript 分支",
                 ],
                 [
-                  "PDF",
+                  { text: "PDF", page: "pdf" },
                   "PDF 对象数据库",
                   "扩展名 `.pdf` 或内容检测为 PDF：PDF 适配器，没有 AI 私有数据节点",
                 ],
@@ -905,7 +905,7 @@ export const DOC_FORMATS: FormatFamilyContent = {
                   "Extension `.ai` and a `%!` header: the PostScript branch of the same adapter",
                 ],
                 [
-                  "PDF",
+                  { text: "PDF", page: "pdf" },
                   "PDF object database",
                   "Extension `.pdf` or detected PDF: the PDF adapter, with no AI private data node",
                 ],
